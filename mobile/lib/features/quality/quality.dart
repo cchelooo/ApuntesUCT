@@ -4,6 +4,7 @@ export 'domain/models/quality_models.dart';
 export 'domain/repositories/quality_repository.dart';
 export 'presentation/providers/favorite_action_provider.dart';
 export 'presentation/providers/favorites_provider.dart';
+export 'presentation/providers/material_report_provider.dart';
 export 'presentation/providers/quality_repository_provider.dart';
 export 'presentation/screens/favorites_screen.dart';
 export 'presentation/widgets/favorite_card.dart';
