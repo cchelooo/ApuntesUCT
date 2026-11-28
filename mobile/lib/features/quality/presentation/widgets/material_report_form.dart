@@ -246,6 +246,7 @@ class _MaterialReportFormState extends ConsumerState<MaterialReportForm> {
           DropdownButtonFormField<ReportMotive>(
             key: ValueKey<ReportMotive?>(_selectedMotive),
             initialValue: _selectedMotive,
+            isExpanded: true,
             decoration: const InputDecoration(
               labelText: 'Motivo del reporte *',
               border: OutlineInputBorder(),
