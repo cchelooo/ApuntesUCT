@@ -12,6 +12,7 @@ import 'package:apuntesuct_mobile/features/materials/presentation/validation/mat
 import 'package:apuntesuct_mobile/features/materials/presentation/widgets/material_download_actions.dart';
 import 'package:apuntesuct_mobile/features/materials/presentation/widgets/material_version_history.dart';
 import 'package:apuntesuct_mobile/features/materials/presentation/widgets/material_version_upload_sheet.dart';
+import 'package:apuntesuct_mobile/features/quality/presentation/widgets/material_report_form.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -383,7 +384,43 @@ class MaterialDetailScreen extends StatelessWidget {
           const SizedBox(height: 28),
           if (summary.isPublished)
             MaterialVersionHistory(materialId: materialId, detail: data),
+          if (summary.id.isNotEmpty || materialId.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            OutlinedButton.icon(
+              key: ValueKey(
+                'report-material-detail-${summary.id.isNotEmpty ? summary.id : materialId}',
+              ),
+              onPressed: () => _openReportSheet(context, summary),
+              icon: const Icon(Icons.flag_outlined),
+              label: const Text('Reportar material'),
+            ),
+          ],
         ],
+      ),
+    );
+  }
+
+  void _openReportSheet(BuildContext context, MaterialSummary summary) {
+    final resolvedId = summary.id.isNotEmpty ? summary.id : materialId;
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (sheetContext) => Padding(
+        padding: EdgeInsets.only(
+          left: 16,
+          right: 16,
+          top: 16,
+          bottom: MediaQuery.of(sheetContext).viewInsets.bottom + 24,
+        ),
+        child: SingleChildScrollView(
+          child: MaterialReportForm(
+            materialId: resolvedId,
+            materialTitle: summary.title.isNotEmpty
+                ? summary.title
+                : 'Material #$resolvedId',
+          ),
+        ),
       ),
     );
   }

@@ -111,7 +111,6 @@ class _MaterialReportFormState extends ConsumerState<MaterialReportForm> {
             _descriptionController.clear();
             _draftOwnerUserId = newUserId;
           });
-          _formKey.currentState?.reset();
         } else {
           _draftOwnerUserId = newUserId;
         }
@@ -166,6 +165,7 @@ class _MaterialReportFormState extends ConsumerState<MaterialReportForm> {
           DropdownButtonFormField<ReportMotive>(
             key: ValueKey<ReportMotive?>(_selectedMotive),
             initialValue: _selectedMotive,
+            isExpanded: true,
             decoration: const InputDecoration(
               labelText: 'Motivo del reporte *',
               border: OutlineInputBorder(),
