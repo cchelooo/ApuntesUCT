@@ -57,7 +57,6 @@ void main() {
         });
 
         final repo = _FakeQualityModerationRepository();
-        appRouter.go('/');
 
         await tester.pumpWidget(
           ProviderScope(
@@ -70,6 +69,9 @@ void main() {
             child: const MyApp(),
           ),
         );
+        await tester.pumpAndSettle();
+
+        appRouter.go('/');
         await tester.pumpAndSettle();
 
         expect(
@@ -120,8 +122,6 @@ void main() {
                 total: 1,
               );
 
-        appRouter.go('/');
-
         await tester.pumpWidget(
           ProviderScope(
             overrides: [
@@ -133,6 +133,9 @@ void main() {
             child: const MyApp(),
           ),
         );
+        await tester.pumpAndSettle();
+
+        appRouter.go('/');
         await tester.pumpAndSettle();
 
         final moderationBtn = find.byKey(
@@ -197,8 +200,6 @@ void main() {
             );
           };
 
-        appRouter.go('/moderation');
-
         await tester.pumpWidget(
           ProviderScope(
             overrides: [
@@ -210,6 +211,9 @@ void main() {
             child: const MyApp(),
           ),
         );
+        await tester.pumpAndSettle();
+
+        appRouter.go('/moderation');
         await tester.pumpAndSettle();
 
         expect(find.text('Error interno al consultar Quality'), findsOneWidget);

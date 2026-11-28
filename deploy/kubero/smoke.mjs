@@ -1,3 +1,4 @@
+import { request, expectStatus, checkUnauthorizedMaterial } from './smoke-http.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
@@ -11,16 +12,54 @@ const compose = ['compose', '--env-file', envFile, '-f', `${directory}compose.ya
 const web = `http://127.0.0.1:${process.env.WEB_PORT ?? 18080}`;
 const gateway = `http://127.0.0.1:${process.env.GATEWAY_PORT ?? 13000}`;
 
-async function request(base, path, status = 200, options) {
-  const response = await fetch(`${base}${path}`, {
-    ...options,
-    // Container recreation blocks this process while servers expire idle
-    // keep-alive sockets. Use a fresh connection for each verification.
-    headers: { Connection: 'close', ...options?.headers },
-    signal: AbortSignal.timeout(15000),
-  });
-  assert.equal(response.status, status, `${base}${path}`);
-  return response;
+// Tokens travel over stdin, never command arguments or logs.
+async function checkAuth(base) {
+  const credentials = { email: `smoke-${randomUUID()}@alu.uct.cl`, password: randomUUID() };
+  const registered = await (await request(base, '/api/v1/auth/register', 201, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'Kubero smoke', ...credentials }),
+  })).json();
+  try {
+    assert.deepEqual(Object.keys(registered), ['user']);
+    assert.deepEqual(Object.keys(registered.user).sort(), ['active', 'email', 'id', 'name', 'role']);
+    assert.equal(registered.user.role, 'STUDENT');
+    assert.equal(registered.user.active, true);
+    const login = await (await request(base, '/api/v1/auth/login', 200, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(credentials),
+    })).json();
+    assert.deepEqual(login.user, registered.user);
+    assert.equal(login.tokenType, 'Bearer');
+    assert.equal(login.expiresIn, 3600);
+    execFileSync('docker', [...compose, 'exec', '-T', 'auth', 'node', '-e', `
+      const assert = require('node:assert/strict');
+      const { readFileSync } = require('node:fs');
+      const { createPublicKey } = require('node:crypto');
+      const { verify } = require('jsonwebtoken');
+      const input = JSON.parse(readFileSync(0, 'utf8'));
+      const key = createPublicKey(readFileSync(process.env.JWT_PRIVATE_KEY_PATH));
+      const claims = verify(input.token, key, {
+        algorithms: ['RS256'], issuer: process.env.JWT_ISSUER, audience: process.env.JWT_AUDIENCE,
+      });
+      assert.equal(claims.sub, input.user.id);
+      assert.equal(claims.email, input.user.email);
+      assert.equal(claims.role, input.user.role);
+      assert.equal(claims.exp - claims.iat, 3600);
+      assert.equal(Object.hasOwn(claims, 'mock'), false);
+    `], { input: JSON.stringify({ token: login.accessToken, user: registered.user }), stdio: ['pipe', 'pipe', 'pipe'], timeout: 30000 });
+    await expectStatus(base, '/api/v1/auth/login', 401, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...credentials, password: 'incorrecta' }),
+    });
+  } finally {
+    execFileSync('docker', [...compose, 'exec', '-T', 'auth', 'node', '-e', `
+      const { PrismaClient } = require('.prisma/auth-client');
+      const prisma = new PrismaClient();
+      const email = require('node:fs').readFileSync(0, 'utf8');
+      prisma.user.deleteMany({ where: { email } }).finally(() => prisma.$disconnect())
+        .catch(error => { console.error(error.message); process.exitCode = 1; });
+    `], { input: credentials.email, stdio: ['pipe', 'pipe', 'pipe'], timeout: 30000 });
+  }
 }
 
 // Fixtures are written only to this Compose project's Material database and bucket.
@@ -70,7 +109,7 @@ function materialFixture(action) {
   });
 }
 
-await request(web, '/health');
+await expectStatus(web, '/health');
 const html = await (await request(web, '/materials/upload')).text();
 assert.match(html, /<div id="root">/);
 const asset = html.match(/src="(\/assets\/[^\"]+\.js)"/);
@@ -78,26 +117,16 @@ assert.ok(asset, 'Web serves the built React application');
 const javascript = await (await request(web, asset[1])).text();
 assert.ok(javascript.includes('/api/v1'), 'Web includes the relative Gateway URL');
 assert.ok(!javascript.includes('http://localhost:3000'), 'No localhost API fallback in bundle');
-await request(web, '/assets/missing-file.js', 404);
-await request(web, '/api/v1/not-a-route', 404);
+await expectStatus(web, '/assets/missing-file.js', 404);
+await expectStatus(web, '/api/v1/not-a-route', 404);
 
 for (const base of [gateway, web]) {
-  await request(base, '/api/v1/health');
-  await request(base, '/api/v1/auth/health');
+  await expectStatus(base, '/api/v1/health');
+  await expectStatus(base, '/api/v1/auth/health');
   const catalog = await (await request(base, '/api/v1/catalog')).json();
   assert.ok(Array.isArray(catalog));
-  const login = await (await request(base, '/api/v1/auth/login', 200, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email: 'smoke@alu.uct.cl', password: 'smoke' }),
-  })).json();
-  assert.equal(typeof login.accessToken, 'string');
-  const form = new FormData();
-  form.set('title', 'Unauthorized smoke');
-  form.set('year', '2026');
-  form.set('type', 'LINK');
-  form.set('subjectId', id);
-  form.set('externalLink', 'https://example.com');
-  await request(base, '/api/v1/materials', 401, { method: 'POST', body: form });
+  await checkAuth(base);
+  await checkUnauthorizedMaterial(base);
 }
 
 try {
@@ -124,7 +153,7 @@ try {
     assert.match(download.headers.get('content-disposition'), /kubero-smoke.pdf/);
     assert.equal(await download.text(), content, 'Download streams the actual MinIO object');
   }
-  console.log('PASS: Web routes/assets, Gateway, Auth, Catalog, list/search/detail/download after PostgreSQL and MinIO recreation, production creation guard.');
+  console.log('PASS: Web routes/assets, Gateway, real registration/login and RS256 verification, Catalog, list/search/detail/download after PostgreSQL and MinIO recreation, production creation guard.');
 } finally {
   materialFixture('cleanup');
 }

@@ -8,7 +8,7 @@ const os = require("node:os");
 const net = require("node:net");
 const assert = require("node:assert/strict");
 const { spawn, execFileSync } = require("node:child_process");
-const { randomUUID, createHash } = require("node:crypto");
+const { randomUUID, createHash, generateKeyPairSync } = require("node:crypto");
 const root = path.resolve(__dirname, "../..");
 const backend = path.join(root, "backend");
 const { chromium } = require(process.env.QA_PLAYWRIGHT_MODULE || "playwright");
@@ -48,7 +48,8 @@ const report = {
   pageErrors: [],
   cleanup: [],
 };
-let browser, page, currentFlow;
+const { verify } = require(path.join(backend, "node_modules/jsonwebtoken"));
+let browser, page, currentFlow, keyDirectory;
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 function docker(...args) {
   return execFileSync("docker", args, {
@@ -109,6 +110,20 @@ async function flow(name, fn) {
 }
 async function main() {
   console.log(`Evidencia: ${out}`);
+  // Keep private keys outside both the checkout and uploaded evidence.
+  keyDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "qa-auth-key-"));
+  const { privateKey, publicKey } = generateKeyPairSync("rsa", {
+    modulusLength: 2048,
+  });
+  const keyPath = path.join(keyDirectory, "private.pem");
+  fs.writeFileSync(
+    keyPath,
+    privateKey.export({ type: "pkcs8", format: "pem" }),
+    { mode: 0o600 },
+  );
+  const issuer = "qa-auth",
+    audience = "qa-api";
+  const credentials = { email: `${runId}@alu.uct.cl`, password: randomUUID() };
   const pgName = `${runId}-postgres`,
     minioName = `${runId}-minio`;
   for (const [name, image, args] of [
@@ -215,7 +230,6 @@ async function main() {
   const subject = await catalog.subject.create({
     data: { name: "Asignatura QA268", code: runId, careerId: career.id },
   });
-  const uploader = randomUUID();
   const ports = {};
   for (const name of [
     "gateway",
@@ -235,7 +249,16 @@ async function main() {
     careerId: career.id,
     subjectId: subject.id,
   };
-  const common = { NODE_ENV: "development" };
+  const common = {
+    NODE_ENV: "development",
+    JWT_ACCESS_PUBLIC_KEY: publicKey
+      .export({ type: "spki", format: "pem" })
+      .toString(),
+    JWT_ACCESS_SECRET: "",
+    JWT_ISSUER: issuer,
+    JWT_AUDIENCE: audience,
+    MATERIAL_LOCAL_AUTHOR_ENABLED: "false",
+  };
   for (const service of ["auth", "catalog", "material", "search", "gateway"]) {
     const folder = service === "gateway" ? "api-gateway" : `${service}-service`;
     const entry = fs.existsSync(path.join(backend, folder, "dist/main.js"))
@@ -246,12 +269,15 @@ async function main() {
       PORT: String(ports[service]),
       DATABASE_URL: db(service),
     };
+    if (service === "auth")
+      Object.assign(env, {
+        JWT_PRIVATE_KEY_PATH: keyPath,
+        JWT_ISSUER: issuer,
+        JWT_AUDIENCE: audience,
+      });
     if (service === "material")
       Object.assign(env, {
         CATALOG_SERVICE_URL: `${origin("catalog")}/api/v1`,
-        MATERIAL_LOCAL_AUTHOR_ENABLED: "true",
-        MATERIAL_LOCAL_UPLOADER_ID: uploader,
-        MATERIAL_LOCAL_UNIVERSITY_ID: university.id,
         MINIO_ENDPOINT: "127.0.0.1",
         MINIO_PORT: String(minioPort),
         MINIO_USE_SSL: "false",
@@ -271,6 +297,24 @@ async function main() {
       `${origin(service)}${service === "catalog" ? "/health" : "/api/v1/health"}`,
     );
   }
+  const registration = await fetch(`${gateway}/auth/register`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name: "Estudiante QA", ...credentials }),
+  });
+  assert.equal(registration.status, 201);
+  const registered = await registration.json();
+  assert.deepEqual(Object.keys(registered), ["user"]);
+  assert.deepEqual(Object.keys(registered.user).sort(), [
+    "active",
+    "email",
+    "id",
+    "name",
+    "role",
+  ]);
+  assert.equal(registered.user.role, "STUDENT");
+  assert.equal(registered.user.active, true);
+  report.fixture.auth = { userId: registered.user.id, registrationStatus: 201 };
   start(
     "web",
     process.execPath,
@@ -339,17 +383,42 @@ async function main() {
   });
   await flow("login", async () => {
     await page.goto(`${web}/login`);
-    await page.getByLabel("Correo electrónico").fill("qa268@example.test");
-    await page.getByLabel("Contraseña", { exact: true }).fill("qa-disposable");
+    await page.getByLabel("Correo electrónico").fill(credentials.email);
+    await page
+      .getByLabel("Contraseña", { exact: true })
+      .fill(credentials.password);
     const res = apiResponse("/auth/login", "POST");
     await page.getByRole("button", { name: "Ingresar", exact: true }).click();
     const r = await res;
     assert.equal(r.status(), 200);
     const body = await r.json();
-    assert.equal(
-      JSON.parse(Buffer.from(body.accessToken.split(".")[1], "base64url")).mock,
-      true,
-    );
+    const claims = verify(body.accessToken, publicKey, {
+      algorithms: ["RS256"],
+      issuer,
+      audience,
+    });
+    assert.equal(claims.sub, registered.user.id);
+    assert.equal(claims.email, registered.user.email);
+    assert.equal(claims.role, registered.user.role);
+    assert.equal(claims.exp - claims.iat, body.expiresIn);
+    assert.equal(body.expiresIn, 3600);
+    assert.equal(body.tokenType, "Bearer");
+    assert.deepEqual(body.user, registered.user);
+    assert.equal(Object.hasOwn(claims, "mock"), false);
+    // S3-08 conectará la sesión Web. Mientras tanto, el runner aporta el JWT real
+    // únicamente al POST protegido: no simula respuestas ni cambia el backend.
+    await page.route(gateway + "/materials", async (route) => {
+      const request = route.request();
+      if (request.method() !== "POST") return route.continue();
+      await route.continue({
+        headers: {
+          ...request.headers(),
+          authorization: "Bearer " + body.accessToken,
+        },
+      });
+    });
+    report.fixture.authorizationTransport =
+      "JWT del login real añadido por Playwright solo a POST /materials; sesión Web S3-08 pendiente.";
     await page
       .getByText("Inicio de sesión exitoso.", { exact: true })
       .waitFor();
@@ -357,7 +426,12 @@ async function main() {
       await page.evaluate(() => localStorage.length + sessionStorage.length),
       0,
     );
-    return { http: 200, mock: true, sessionPersisted: false };
+    return {
+      http: 200,
+      signatureVerified: true,
+      identityMatchesRegistration: true,
+      sessionPersisted: false,
+    };
   });
   const title = `Regresion268 ${runId}`;
   report.fixture.title = title;
@@ -415,6 +489,10 @@ async function main() {
     assert.equal(r.status(), 201, JSON.stringify(body));
     materialId = body.data.id;
     report.fixture.materialId = materialId;
+    const persisted = await material.material.findUniqueOrThrow({
+      where: { id: materialId },
+    });
+    assert.equal(persisted.uploaderId, registered.user.id);
     assert.equal(body.data.status, "PENDING_REVIEW");
     await page
       .getByText("¡Material subido exitosamente!", { exact: true })
@@ -423,6 +501,7 @@ async function main() {
       where: { materialId },
     });
     assert.equal(version.versionNumber, 1);
+    assert.equal(version.createdBy, registered.user.id);
     await storage.statObject("qa-materials", version.storageKey);
     return {
       http: 201,
@@ -642,6 +721,7 @@ main()
         process.exitCode = 1;
       }
     }
+    if (keyDirectory) fs.rmSync(keyDirectory, { recursive: true, force: true });
     report.finishedAt = new Date().toISOString();
     fs.writeFileSync(
       path.join(out, "report.json"),
