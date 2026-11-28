@@ -1,15 +1,21 @@
 import 'dart:async';
 
+import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../core/errors/api_exception.dart';
 import '../../../../core/session/session_controller.dart';
 import '../../../../core/session/session_revision.dart';
-import '../../../auth/data/mock_auth_repository.dart' show authStateProvider;
+import '../../../../models/user_model.dart';
+import '../../../auth/data/mock_auth_repository.dart'
+    show AuthStateNotifier, authStateProvider;
 import '../../../materials/domain/models/material_summary.dart';
 import '../../domain/models/favorite_item.dart';
 import '../../domain/models/favorite_model.dart';
+import '../../domain/models/quality_error.dart';
+import 'quality_repository_provider.dart';
 
-/// Estados posibles de la pantalla de favoritos (Criterio 1: carga, datos, vacío, error).
+/// Estados posibles de la pantalla de favoritos (Criterio 1 y 3: carga, datos, vacío, error).
 enum FavoritesStatus {
   initial,
   loading,
@@ -26,22 +32,73 @@ enum FavoritesDemoScenario {
   loading,
 }
 
-/// Estado inmutable de la pantalla de favoritos.
+/// Traduce errores de API/red al consultar el listado personal de favoritos a mensajes en español.
+String favoritesListErrorMessage(Object error) {
+  if (error is DioException && error.type == DioExceptionType.cancel) {
+    return 'Consulta de favoritos cancelada.';
+  }
+
+  ApiException? apiError;
+  if (error is QualityApiException) {
+    apiError = error;
+  } else if (error is DioException && error.error is QualityApiException) {
+    apiError = error.error as QualityApiException;
+  } else if (error is DioException && error.error is ApiException) {
+    apiError = error.error as ApiException;
+  } else if (error is ApiException) {
+    apiError = error;
+  }
+
+  if (apiError == null) {
+    return 'No fue posible conectar con el servicio de favoritos. Verifica tu conexión e intenta nuevamente.';
+  }
+
+  final serverMessage = apiError.message.trim();
+  switch (apiError.statusCode) {
+    case 401:
+      return 'Tu sesión expiró o no es válida. Inicia sesión nuevamente para ver tus favoritos.';
+    case 403:
+      return serverMessage.isNotEmpty
+          ? serverMessage
+          : 'Tu cuenta no tiene permisos para consultar favoritos.';
+    case 502:
+    case 503:
+      return 'El servicio de favoritos no está disponible en este momento. Intenta nuevamente.';
+    default:
+      return serverMessage.isNotEmpty
+          ? serverMessage
+          : 'No fue posible cargar tus favoritos. Intenta nuevamente.';
+  }
+}
+
+/// Estado inmutable de la pantalla de favoritos (#396, #418, #419).
 class FavoritesState {
   final FavoritesStatus status;
   final List<FavoriteItem> items;
   final String? errorMessage;
+  final int? statusCode;
+  final String? errorCode;
   final String? activeUserId;
   final bool isPreparationMode;
   final FavoritesDemoScenario currentScenario;
+  final int page;
+  final int pageSize;
+  final int total;
+  final bool isLoadingMore;
 
   const FavoritesState({
     this.status = FavoritesStatus.initial,
     this.items = const [],
     this.errorMessage,
+    this.statusCode,
+    this.errorCode,
     this.activeUserId,
     this.isPreparationMode = true,
     this.currentScenario = FavoritesDemoScenario.withData,
+    this.page = 1,
+    this.pageSize = 20,
+    this.total = 0,
+    this.isLoadingMore = false,
   });
 
   bool get isLoading => status == FavoritesStatus.loading;
@@ -50,6 +107,7 @@ class FavoritesState {
       status == FavoritesStatus.empty ||
       (status == FavoritesStatus.data && items.isEmpty);
   bool get hasError => status == FavoritesStatus.error;
+  bool get hasNextPage => total > items.length && page * pageSize < total;
 
   bool containsMaterial(String materialId) =>
       items.any((item) => item.materialId == materialId);
@@ -58,17 +116,30 @@ class FavoritesState {
     FavoritesStatus? status,
     List<FavoriteItem>? items,
     String? errorMessage,
+    bool clearError = false,
+    int? statusCode,
+    String? errorCode,
     String? activeUserId,
     bool? isPreparationMode,
     FavoritesDemoScenario? currentScenario,
+    int? page,
+    int? pageSize,
+    int? total,
+    bool? isLoadingMore,
   }) {
     return FavoritesState(
       status: status ?? this.status,
       items: items ?? this.items,
-      errorMessage: errorMessage,
+      errorMessage: clearError ? null : errorMessage,
+      statusCode: clearError ? null : (statusCode ?? this.statusCode),
+      errorCode: clearError ? null : (errorCode ?? this.errorCode),
       activeUserId: activeUserId ?? this.activeUserId,
       isPreparationMode: isPreparationMode ?? this.isPreparationMode,
       currentScenario: currentScenario ?? this.currentScenario,
+      page: page ?? this.page,
+      pageSize: pageSize ?? this.pageSize,
+      total: total ?? this.total,
+      isLoadingMore: isLoadingMore ?? this.isLoadingMore,
     );
   }
 
@@ -80,19 +151,35 @@ class FavoritesState {
           status == other.status &&
           items.length == other.items.length &&
           errorMessage == other.errorMessage &&
+          statusCode == other.statusCode &&
+          errorCode == other.errorCode &&
           activeUserId == other.activeUserId &&
           isPreparationMode == other.isPreparationMode &&
-          currentScenario == other.currentScenario;
+          currentScenario == other.currentScenario &&
+          page == other.page &&
+          pageSize == other.pageSize &&
+          total == other.total &&
+          isLoadingMore == other.isLoadingMore;
 
   @override
   int get hashCode => Object.hash(
         status,
         items.length,
         errorMessage,
+        statusCode,
+        errorCode,
         activeUserId,
         isPreparationMode,
         currentScenario,
+        page,
+        pageSize,
+        total,
+        isLoadingMore,
       );
+}
+
+bool _isMockAuthOverrideActive(Ref ref) {
+  return ref.read(authStateProvider.notifier).runtimeType != AuthStateNotifier;
 }
 
 /// Resuelve el identificador del usuario autenticado activo desde `SessionController` o `authStateProvider`.
@@ -102,10 +189,12 @@ String? resolveActiveQualityUserId(Ref ref) {
   if (sessionUser != null && sessionUser.active) {
     return sessionUser.id;
   }
-  final authState = ref.watch(authStateProvider);
-  final currentUser = authState.value;
-  if (currentUser != null && currentUser.active) {
-    return currentUser.id.isNotEmpty ? currentUser.id : currentUser.email;
+  if (_isMockAuthOverrideActive(ref)) {
+    final authState = ref.watch(authStateProvider);
+    final currentUser = authState.value;
+    if (currentUser != null && currentUser.active) {
+      return currentUser.id.isNotEmpty ? currentUser.id : currentUser.email;
+    }
   }
   return null;
 }
@@ -116,34 +205,65 @@ String? readActiveQualityUserId(Ref ref) {
   if (sessionUser != null && sessionUser.active) {
     return sessionUser.id;
   }
-  final authState = ref.read(authStateProvider);
-  final currentUser = authState.value;
-  if (currentUser != null && currentUser.active) {
-    return currentUser.id.isNotEmpty ? currentUser.id : currentUser.email;
+  if (_isMockAuthOverrideActive(ref)) {
+    final authState = ref.read(authStateProvider);
+    final currentUser = authState.value;
+    if (currentUser != null && currentUser.active) {
+      return currentUser.id.isNotEmpty ? currentUser.id : currentUser.email;
+    }
   }
   return null;
 }
 
-/// Notifier responsable de gestionar los estados del listado de favoritos (#396, #418).
+/// Notifier responsable de gestionar el listado personal de favoritos (#396, #418, #419).
 ///
-/// - Aísla la sesión por usuario activo y limpia la lista al cerrar o cambiar sesión.
-/// - Conserva los favoritos confirmados (agregados o eliminados) en la sesión activa
-///   al refrescar o recargar el listado, evitando que los fixtures sobrescriban las
-///   operaciones confirmadas contra el Gateway.
+/// - En sesiones reales (`SessionController`), consulta `GET /quality/favorites/me` a través
+///   de `qualityRepositoryProvider.getFavorites(page, pageSize)` respetando la paginación.
+/// - Al quitar un favorito, actualiza la lista inmediatamente sin duplicar ni conservar entradas obsoletas.
+/// - Al cerrar o cambiar de sesión, limpia de inmediato los favoritos del usuario anterior
+///   e invalida cualquier petición en vuelo de la sesión previa.
 class FavoritesNotifier extends Notifier<FavoritesState> {
   String? _trackedUserId;
   final Map<String, FavoriteItem> _confirmedAdded = {};
   final Set<String> _confirmedRemoved = {};
+  final Map<String, MaterialSummary> _knownSummaries = {};
+
+  CancelToken? _cancelToken;
+  int _activeOperationId = 0;
+  int? _inFlightOperationId;
+  int? _submittingRevision;
+  String? _submittingUserId;
+  String? _submittingAccessToken;
+  bool _hasRequestedRepositoryLoad = false;
 
   @override
   FavoritesState build() {
-    final authState = ref.watch(authStateProvider);
-    final currentUserId = resolveActiveQualityUserId(ref);
+    ref.onDispose(() => _cancelToken?.cancel());
+
+    ref.listen<int>(sessionRevisionProvider, (previous, next) {
+      _handleSessionChange();
+    });
+    ref.listen<AsyncValue<UserModel?>>(authStateProvider, (previous, next) {
+      _handleSessionChange();
+    });
+
+    final session = ref.read(sessionControllerProvider).current;
+    final authState = ref.read(authStateProvider);
+    final currentUserId = readActiveQualityUserId(ref);
 
     if (_trackedUserId != currentUserId) {
       _confirmedAdded.clear();
       _confirmedRemoved.clear();
       _trackedUserId = currentUserId;
+    }
+
+    if (session != null && session.user.active) {
+      return FavoritesState(
+        status: FavoritesStatus.initial,
+        items: const [],
+        activeUserId: session.user.id,
+        isPreparationMode: false,
+      );
     }
 
     if (authState.isLoading && currentUserId == null) {
@@ -159,6 +279,7 @@ class FavoritesNotifier extends Notifier<FavoritesState> {
         status: FavoritesStatus.empty,
         items: [],
         activeUserId: null,
+        isPreparationMode: false,
       );
     }
 
@@ -167,7 +288,143 @@ class FavoritesNotifier extends Notifier<FavoritesState> {
       status: items.isEmpty ? FavoritesStatus.empty : FavoritesStatus.data,
       items: items,
       activeUserId: currentUserId,
+      isPreparationMode: true,
       currentScenario: FavoritesDemoScenario.withData,
+    );
+  }
+
+  void _handleSessionChange() {
+    final session = ref.read(sessionControllerProvider).current;
+    final currentUserId = readActiveQualityUserId(ref);
+    final currentRevision = ref.read(sessionRevisionProvider);
+    final currentToken = session?.accessToken;
+    final inFlightOpId = _inFlightOperationId;
+
+    final sessionChangedDuringInFlight =
+        inFlightOpId != null &&
+        (currentRevision != _submittingRevision ||
+            currentUserId != _submittingUserId ||
+            currentToken != _submittingAccessToken);
+
+    if (sessionChangedDuringInFlight) {
+      if (currentUserId != null ||
+          (_submittingRevision != null &&
+              currentRevision > _submittingRevision! + 1)) {
+        _cancelToken?.cancel();
+        _cancelToken = null;
+        if (_activeOperationId == inFlightOpId) {
+          ++_activeOperationId;
+        }
+        _inFlightOperationId = null;
+        _submittingRevision = null;
+      }
+    }
+
+    if (currentUserId == null) {
+      _confirmedAdded.clear();
+      _confirmedRemoved.clear();
+      _trackedUserId = null;
+      state = const FavoritesState(
+        status: FavoritesStatus.empty,
+        items: [],
+        activeUserId: null,
+        isPreparationMode: false,
+      );
+      return;
+    }
+
+    if (inFlightOpId != null && !sessionChangedDuringInFlight) {
+      return;
+    }
+
+    final userChanged = _trackedUserId != currentUserId;
+    if (userChanged) {
+      _confirmedAdded.clear();
+      _confirmedRemoved.clear();
+      _trackedUserId = currentUserId;
+    }
+
+    if (session == null) {
+      // Modo legacy S3-M09 (authStateProvider mock sin SessionController)
+      final items = _composeConfirmedItems();
+      state = FavoritesState(
+        status: items.isEmpty ? FavoritesStatus.empty : FavoritesStatus.data,
+        items: items,
+        activeUserId: currentUserId,
+        isPreparationMode: true,
+        currentScenario: FavoritesDemoScenario.withData,
+      );
+      return;
+    }
+
+    if (userChanged ||
+        state.activeUserId != currentUserId ||
+        sessionChangedDuringInFlight ||
+        state.statusCode == 401) {
+      final shouldAutoReload = _hasRequestedRepositoryLoad;
+      state = FavoritesState(
+        status: shouldAutoReload
+            ? FavoritesStatus.loading
+            : FavoritesStatus.initial,
+        items: const [],
+        activeUserId: currentUserId,
+        isPreparationMode: false,
+      );
+      if (shouldAutoReload) {
+        unawaited(loadFavorites());
+      }
+    }
+  }
+
+  /// Registra metadatos de presentación de un material para enriquecer las entradas de favoritos.
+  void registerMaterialSummary(MaterialSummary summary) {
+    if (summary.id.trim().isNotEmpty) {
+      _knownSummaries[summary.id] = summary;
+    }
+  }
+
+  FavoriteItem _mapFavoriteToItem(Favorite favorite) {
+    final summary = _knownSummaries[favorite.materialId];
+    FavoriteItem? existing;
+    for (final item in state.items) {
+      if (item.materialId == favorite.materialId) {
+        existing = item;
+        break;
+      }
+    }
+    existing ??= _confirmedAdded[favorite.materialId];
+    if (existing == null) {
+      for (final fixture in FavoritesFixtures.defaultFavorites) {
+        if (fixture.materialId == favorite.materialId) {
+          existing = fixture;
+          break;
+        }
+      }
+    }
+
+    final resolvedTitle = (summary != null && summary.title.trim().isNotEmpty)
+        ? summary.title
+        : (existing != null && existing.title.trim().isNotEmpty)
+        ? existing.title
+        : (favorite.available
+              ? 'Material guardado'
+              : 'Material no disponible');
+
+    return FavoriteItem(
+      id: favorite.id,
+      materialId: favorite.materialId,
+      title: resolvedTitle,
+      subjectName: summary?.subjectName ?? existing?.subjectName ?? 'General',
+      careerName: summary?.careerName ?? existing?.careerName ?? 'UCT',
+      authorName: summary?.authorName ?? existing?.authorName ?? 'Anónimo',
+      academicYear: summary?.academicYear ?? existing?.academicYear,
+      fileType: (summary != null && summary.fileType.isNotEmpty)
+          ? summary.fileType
+          : (existing?.fileType ?? 'PDF'),
+      rating: summary?.rating ?? existing?.rating ?? 0.0,
+      downloadCount: summary?.downloadCount ?? existing?.downloadCount ?? 0,
+      createdAt: favorite.createdAt,
+      available: favorite.available,
     );
   }
 
@@ -190,22 +447,308 @@ class FavoritesNotifier extends Notifier<FavoritesState> {
     return List<FavoriteItem>.unmodifiable([...newlyAdded, ...baseItems]);
   }
 
-  /// Carga los favoritos según el escenario activo o datos del usuario.
-  Future<void> loadFavorites() async {
-    final userId = state.activeUserId;
+  List<FavoriteItem> _composeServerPageItems(
+    List<Favorite> serverFavorites, {
+    List<FavoriteItem> existingPrefix = const [],
+    bool includeSessionConfirmedAdditions = true,
+  }) {
+    final seenMaterialIds = <String>{};
+    final result = <FavoriteItem>[];
+
+    for (final prev in existingPrefix) {
+      if (_confirmedRemoved.contains(prev.materialId)) continue;
+      if (seenMaterialIds.add(prev.materialId)) {
+        result.add(prev);
+      }
+    }
+
+    final mappedServerItems = <FavoriteItem>[];
+    final serverMaterialIds = <String>{};
+    for (final fav in serverFavorites) {
+      if (_confirmedRemoved.contains(fav.materialId)) continue;
+      serverMaterialIds.add(fav.materialId);
+      if (seenMaterialIds.add(fav.materialId)) {
+        final item = _mapFavoriteToItem(fav);
+        if (_confirmedAdded.containsKey(fav.materialId)) {
+          _confirmedAdded[fav.materialId] = item;
+        }
+        mappedServerItems.add(item);
+      }
+    }
+
+    if (includeSessionConfirmedAdditions && existingPrefix.isEmpty) {
+      final extraConfirmed = _confirmedAdded.values
+          .where(
+            (item) =>
+                !serverMaterialIds.contains(item.materialId) &&
+                !_confirmedRemoved.contains(item.materialId) &&
+                seenMaterialIds.add(item.materialId),
+          )
+          .toList()
+          .reversed;
+      result.addAll(extraConfirmed);
+    }
+
+    result.addAll(mappedServerItems);
+    return List<FavoriteItem>.unmodifiable(result);
+  }
+
+  /// Consulta la primera página del listado personal de favoritos del usuario autenticado (`GET /quality/favorites/me`).
+  Future<void> loadFavorites({int page = 1, int? pageSize}) async {
+    final effectivePageSize = pageSize ?? state.pageSize;
+    final session = ref.read(sessionControllerProvider).current;
+    final userId = readActiveQualityUserId(ref);
+
     if (userId == null) {
-      state = state.copyWith(
+      state = const FavoritesState(
         status: FavoritesStatus.empty,
-        items: const [],
+        items: [],
+        activeUserId: null,
+        isPreparationMode: false,
       );
       return;
     }
-    await _applyScenario(state.currentScenario, userId: userId);
+
+    // Modo de preparación legacy (S3-M09) cuando sólo existe authStateProvider mock sin SessionController
+    if (session == null) {
+      await _applyScenario(state.currentScenario, userId: userId);
+      return;
+    }
+
+    _hasRequestedRepositoryLoad = true;
+    final operationId = ++_activeOperationId;
+    final revision = ref.read(sessionRevisionProvider);
+    final submittingToken = session.accessToken;
+    _inFlightOperationId = operationId;
+    _submittingRevision = revision;
+    _submittingUserId = userId;
+    _submittingAccessToken = submittingToken;
+
+    _cancelToken?.cancel();
+    final cancelToken = CancelToken();
+    _cancelToken = cancelToken;
+
+    state = state.copyWith(
+      status: FavoritesStatus.loading,
+      activeUserId: userId,
+      isPreparationMode: false,
+      clearError: true,
+      isLoadingMore: false,
+    );
+
+    try {
+      final repository = ref.read(qualityRepositoryProvider);
+      final pageResult = await repository.getFavorites(
+        page: page,
+        pageSize: effectivePageSize,
+        cancelToken: cancelToken,
+      );
+
+      if (!ref.mounted ||
+          _activeOperationId != operationId ||
+          ref.read(sessionRevisionProvider) != revision ||
+          readActiveQualityUserId(ref) != userId) {
+        return;
+      }
+
+      final items = _composeServerPageItems(pageResult.items);
+      final effectiveTotal = pageResult.total < items.length
+          ? items.length
+          : pageResult.total;
+
+      state = FavoritesState(
+        status: items.isEmpty ? FavoritesStatus.empty : FavoritesStatus.data,
+        items: items,
+        activeUserId: userId,
+        isPreparationMode: false,
+        page: pageResult.page,
+        pageSize: pageResult.pageSize,
+        total: effectiveTotal,
+        isLoadingMore: false,
+      );
+    } catch (error) {
+      if (!ref.mounted || _activeOperationId != operationId) {
+        return;
+      }
+
+      QualityApiException? qualityErr;
+      ApiException? apiErr;
+      if (error is QualityApiException) {
+        qualityErr = error;
+        apiErr = error;
+      } else if (error is DioException && error.error is QualityApiException) {
+        qualityErr = error.error as QualityApiException;
+        apiErr = qualityErr;
+      } else if (error is DioException && error.error is ApiException) {
+        apiErr = error.error as ApiException;
+      } else if (error is ApiException) {
+        apiErr = error;
+      }
+
+      final currentUserId = readActiveQualityUserId(ref);
+      final activeSession = ref.read(sessionControllerProvider).current;
+      final currentRevision = ref.read(sessionRevisionProvider);
+      final isUnauthorized = apiErr?.statusCode == 401;
+
+      if (isUnauthorized) {
+        if (activeSession != null ||
+            currentUserId != null ||
+            currentRevision > revision + 1) {
+          return;
+        }
+      } else {
+        if (currentRevision != revision || currentUserId != userId) {
+          return;
+        }
+      }
+
+      state = FavoritesState(
+        status: FavoritesStatus.error,
+        items: const [],
+        errorMessage: favoritesListErrorMessage(error),
+        statusCode: apiErr?.statusCode,
+        errorCode:
+            qualityErr?.errorCode ?? (isUnauthorized ? 'UNAUTHENTICATED' : null),
+        activeUserId: isUnauthorized ? null : currentUserId,
+        isPreparationMode: false,
+        page: page,
+        pageSize: effectivePageSize,
+      );
+    } finally {
+      if (identical(_cancelToken, cancelToken)) {
+        _cancelToken = null;
+      }
+      if (_inFlightOperationId == operationId) {
+        _inFlightOperationId = null;
+      }
+      if (_activeOperationId == operationId) {
+        _submittingRevision = null;
+      }
+    }
   }
 
-  /// Reintenta la carga ante un error previo (Criterio 1).
+  /// Carga la siguiente página del listado de favoritos respetando la paginación contractual (#419).
+  Future<void> loadNextPage() async {
+    if (state.isLoading || state.isLoadingMore || !state.hasNextPage) {
+      return;
+    }
+
+    final session = ref.read(sessionControllerProvider).current;
+    final userId = readActiveQualityUserId(ref);
+    if (session == null || userId == null) {
+      return;
+    }
+
+    final nextPage = state.page + 1;
+    final pageSize = state.pageSize;
+    final previousItems = state.items;
+
+    final operationId = ++_activeOperationId;
+    final revision = ref.read(sessionRevisionProvider);
+    final submittingToken = session.accessToken;
+    _inFlightOperationId = operationId;
+    _submittingRevision = revision;
+    _submittingUserId = userId;
+    _submittingAccessToken = submittingToken;
+
+    _cancelToken?.cancel();
+    final cancelToken = CancelToken();
+    _cancelToken = cancelToken;
+
+    state = state.copyWith(
+      isLoadingMore: true,
+      clearError: true,
+    );
+
+    try {
+      final repository = ref.read(qualityRepositoryProvider);
+      final pageResult = await repository.getFavorites(
+        page: nextPage,
+        pageSize: pageSize,
+        cancelToken: cancelToken,
+      );
+
+      if (!ref.mounted ||
+          _activeOperationId != operationId ||
+          ref.read(sessionRevisionProvider) != revision ||
+          readActiveQualityUserId(ref) != userId) {
+        return;
+      }
+
+      final mergedItems = _composeServerPageItems(
+        pageResult.items,
+        existingPrefix: previousItems,
+        includeSessionConfirmedAdditions: false,
+      );
+
+      state = FavoritesState(
+        status: mergedItems.isEmpty
+            ? FavoritesStatus.empty
+            : FavoritesStatus.data,
+        items: mergedItems,
+        activeUserId: userId,
+        isPreparationMode: false,
+        page: pageResult.page,
+        pageSize: pageResult.pageSize,
+        total: pageResult.total,
+        isLoadingMore: false,
+      );
+    } catch (error) {
+      if (!ref.mounted || _activeOperationId != operationId) {
+        return;
+      }
+
+      final currentUserId = readActiveQualityUserId(ref);
+      final currentRevision = ref.read(sessionRevisionProvider);
+      if (currentRevision != revision || currentUserId != userId) {
+        return;
+      }
+
+      state = state.copyWith(
+        isLoadingMore: false,
+        errorMessage: favoritesListErrorMessage(error),
+      );
+    } finally {
+      if (identical(_cancelToken, cancelToken)) {
+        _cancelToken = null;
+      }
+      if (_inFlightOperationId == operationId) {
+        _inFlightOperationId = null;
+      }
+      if (_activeOperationId == operationId) {
+        _submittingRevision = null;
+      }
+    }
+  }
+
+  /// Quita un material de favoritos a través del repositorio de Quality y actualiza el listado (#418, #419).
+  Future<bool> removeFavorite(String materialId) async {
+    final userId = readActiveQualityUserId(ref);
+    if (userId == null) {
+      return false;
+    }
+    final revision = ref.read(sessionRevisionProvider);
+    try {
+      final repository = ref.read(qualityRepositoryProvider);
+      await repository.removeFavorite(materialId);
+      if (!ref.mounted ||
+          ref.read(sessionRevisionProvider) != revision ||
+          readActiveQualityUserId(ref) != userId) {
+        return false;
+      }
+      syncFavoriteRemoved(materialId);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Reintenta la carga ante un error previo (Criterio 1 y 3).
   Future<void> retry() async {
-    if (state.currentScenario == FavoritesDemoScenario.error) {
+    final session = ref.read(sessionControllerProvider).current;
+    if (session == null &&
+        state.isPreparationMode &&
+        state.currentScenario == FavoritesDemoScenario.error) {
       await setScenario(FavoritesDemoScenario.withData);
     } else {
       await loadFavorites();
@@ -214,7 +757,7 @@ class FavoritesNotifier extends Notifier<FavoritesState> {
 
   /// Recarga los datos mediante pull-to-refresh conservando los favoritos confirmados de la sesión.
   Future<void> refresh() async {
-    await loadFavorites();
+    await loadFavorites(page: 1, pageSize: state.pageSize);
   }
 
   /// Cambia explícitamente el escenario visual para propósitos de prueba / QA.
@@ -222,46 +765,55 @@ class FavoritesNotifier extends Notifier<FavoritesState> {
     await _applyScenario(scenario, userId: state.activeUserId);
   }
 
-  /// Sincroniza un favorito confirmado por el servidor en el listado activo (#418).
+  /// Sincroniza un favorito confirmado por el servidor en el listado activo (#418, #419).
   void syncFavoriteAdded(Favorite favorite, {MaterialSummary? summary}) {
-    if (state.activeUserId == null) return;
+    final userId = state.activeUserId ?? readActiveQualityUserId(ref);
+    if (userId == null) return;
+
+    if (summary != null) {
+      registerMaterialSummary(summary);
+    }
+
+    _confirmedRemoved.remove(favorite.materialId);
+    final newItem = _mapFavoriteToItem(favorite);
+    _confirmedAdded[favorite.materialId] = newItem;
+
+    if (state.isPreparationMode &&
+        ref.read(sessionControllerProvider).current == null) {
+      final updated = _composeConfirmedItems();
+      state = state.copyWith(
+        items: updated,
+        status: updated.isEmpty ? FavoritesStatus.empty : FavoritesStatus.data,
+        clearError: true,
+      );
+      return;
+    }
+
     final existingIndex = state.items.indexWhere(
       (item) => item.materialId == favorite.materialId,
     );
-    final previous = existingIndex >= 0
-        ? state.items[existingIndex]
-        : _confirmedAdded[favorite.materialId];
-    final newItem = FavoriteItem(
-      id: favorite.id,
-      materialId: favorite.materialId,
-      title: summary?.title.isNotEmpty == true
-          ? summary!.title
-          : (previous?.title ?? 'Material guardado'),
-      subjectName: summary?.subjectName ?? previous?.subjectName ?? 'General',
-      careerName: summary?.careerName ?? previous?.careerName ?? 'UCT',
-      authorName: summary?.authorName ?? previous?.authorName ?? 'Anónimo',
-      academicYear: summary?.academicYear ?? previous?.academicYear,
-      fileType: summary?.fileType.isNotEmpty == true
-          ? summary!.fileType
-          : (previous?.fileType ?? 'PDF'),
-      rating: summary?.rating ?? previous?.rating ?? 0.0,
-      downloadCount: summary?.downloadCount ?? previous?.downloadCount ?? 0,
-      createdAt: favorite.createdAt,
-      available: favorite.available,
-    );
+    final List<FavoriteItem> updated;
+    int updatedTotal = state.total;
+    if (existingIndex >= 0) {
+      final copy = List<FavoriteItem>.of(state.items);
+      copy[existingIndex] = newItem;
+      updated = List<FavoriteItem>.unmodifiable(copy);
+    } else {
+      updated = List<FavoriteItem>.unmodifiable([newItem, ...state.items]);
+      updatedTotal = updatedTotal + 1;
+    }
 
-    _confirmedRemoved.remove(favorite.materialId);
-    _confirmedAdded[favorite.materialId] = newItem;
-
-    final updated = _composeConfirmedItems();
     state = state.copyWith(
       items: updated,
       status: updated.isEmpty ? FavoritesStatus.empty : FavoritesStatus.data,
-      errorMessage: null,
+      activeUserId: userId,
+      isPreparationMode: false,
+      total: updatedTotal < updated.length ? updated.length : updatedTotal,
+      clearError: true,
     );
   }
 
-  /// Sincroniza la eliminación confirmada de un favorito (#418).
+  /// Sincroniza la eliminación confirmada de un favorito sin duplicar ni dejar entradas obsoletas (#418, #419).
   void syncFavoriteRemoved(String materialId) {
     removeLocalFavorite(materialId);
   }
@@ -270,16 +822,27 @@ class FavoritesNotifier extends Notifier<FavoritesState> {
   void removeLocalFavorite(String materialId) {
     _confirmedAdded.remove(materialId);
     _confirmedRemoved.add(materialId);
-    final updated =
-        state.items.where((item) => item.materialId != materialId).toList();
+    final hadItem = state.items.any((item) => item.materialId == materialId);
+    final updated = state.items
+        .where((item) => item.materialId != materialId)
+        .toList();
+    final updatedTotal = hadItem && state.total > 0
+        ? state.total - 1
+        : state.total;
     state = state.copyWith(
       items: List<FavoriteItem>.unmodifiable(updated),
       status: updated.isEmpty ? FavoritesStatus.empty : FavoritesStatus.data,
+      total: updatedTotal < updated.length ? updated.length : updatedTotal,
     );
   }
 
-  /// Limpia los favoritos cuando se cierra sesión explícitamente (Criterio 3).
+  /// Limpia los favoritos cuando se cierra sesión explícitamente.
   void clearForLogout() {
+    _cancelToken?.cancel();
+    _cancelToken = null;
+    ++_activeOperationId;
+    _inFlightOperationId = null;
+    _submittingRevision = null;
     _confirmedAdded.clear();
     _confirmedRemoved.clear();
     _trackedUserId = null;
@@ -287,6 +850,7 @@ class FavoritesNotifier extends Notifier<FavoritesState> {
       status: FavoritesStatus.empty,
       items: [],
       activeUserId: null,
+      isPreparationMode: false,
     );
   }
 
@@ -297,7 +861,7 @@ class FavoritesNotifier extends Notifier<FavoritesState> {
     state = state.copyWith(
       status: FavoritesStatus.loading,
       currentScenario: scenario,
-      errorMessage: null,
+      clearError: true,
     );
 
     await Future<void>.microtask(() {});
@@ -316,14 +880,14 @@ class FavoritesNotifier extends Notifier<FavoritesState> {
         state = state.copyWith(
           status: items.isEmpty ? FavoritesStatus.empty : FavoritesStatus.data,
           items: items,
-          errorMessage: null,
+          clearError: true,
         );
         break;
       case FavoritesDemoScenario.empty:
         state = state.copyWith(
           status: FavoritesStatus.empty,
           items: const [],
-          errorMessage: null,
+          clearError: true,
         );
         break;
       case FavoritesDemoScenario.error:

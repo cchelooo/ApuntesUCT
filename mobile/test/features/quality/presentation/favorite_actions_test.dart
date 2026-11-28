@@ -22,13 +22,33 @@ class _FavoriteGatewayAdapter implements HttpClientAdapter {
   Future<ResponseBody> Function(RequestOptions options)? handler;
 
   void respondJson(Object? data, {int statusCode = 200}) {
-    handler = (_) async => ResponseBody.fromString(
-      data != null ? jsonEncode(data) : '',
-      statusCode,
-      headers: {
-        Headers.contentTypeHeader: [Headers.jsonContentType],
-      },
-    );
+    handler = (options) async {
+      if (options.method == 'GET' && options.path == '/quality/favorites/me') {
+        final items =
+            data is Map<String, dynamic> && data.containsKey('materialId')
+            ? [data]
+            : const <Object>[];
+        return ResponseBody.fromString(
+          jsonEncode({
+            'items': items,
+            'page': 1,
+            'pageSize': 20,
+            'total': items.length,
+          }),
+          200,
+          headers: {
+            Headers.contentTypeHeader: [Headers.jsonContentType],
+          },
+        );
+      }
+      return ResponseBody.fromString(
+        data != null ? jsonEncode(data) : '',
+        statusCode,
+        headers: {
+          Headers.contentTypeHeader: [Headers.jsonContentType],
+        },
+      );
+    };
   }
 
   @override
