@@ -93,11 +93,11 @@ describe('Login real (e2e)', () => {
       sub: body.user.id,
       email: body.user.email,
       role: 'STUDENT',
+      tokenVersion: 0,
       iat: expect.any(Number),
       exp: expect.any(Number),
       iss: 'test-auth',
       aud: 'test-api',
-      tokenVersion: 0,
     });
     expect(payload.iat).toBeGreaterThanOrEqual(before);
     expect(payload.iat).toBeLessThanOrEqual(Math.floor(Date.now() / 1000));

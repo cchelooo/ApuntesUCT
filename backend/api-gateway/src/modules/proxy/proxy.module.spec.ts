@@ -66,7 +66,7 @@ describe('ProxyModule', () => {
       expect(targets).toContain(expected);
     });
 
-    it('incluye Quality en su origen interno', () => {
+    it('incluye Quality con autorización por ruta en el servicio', () => {
       const { options } = configure();
       const targets = options.map((option) => String(option.target));
       expect(targets).toContain('http://127.0.0.1:3004');

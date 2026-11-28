@@ -52,14 +52,35 @@ export class ModerationController {
     @Param('versionId', ParseUUIDPipe) version: string,
     @Req() req: UserRequest & AuditRequest,
   ) {
-    const f = await this.material.download(id, version, req.identity, req.requestId);
-    req.downloadAuthorized = true;
-    req.res?.once('close', () => f.stream.destroy());
-    return new StreamableFile(f.stream, {
-      type: f.mime,
-      length: f.length,
-      disposition: f.disposition,
-    });
+    const cancellation = new AbortController();
+    const disconnect = () => cancellation.abort();
+    // Registrar antes de esperar las cabeceras del servicio remoto.
+    req.once('aborted', disconnect);
+    req.res?.once('close', disconnect);
+    const cleanup = () => {
+      req.off('aborted', disconnect);
+      req.res?.off('close', disconnect);
+    };
+    if (req.aborted || req.res?.destroyed) disconnect();
+    try {
+      const f = await this.material.download(
+        id,
+        version,
+        req.identity,
+        req.requestId,
+        cancellation.signal,
+      );
+      f.stream.once('close', cleanup);
+      req.downloadAuthorized = true;
+      return new StreamableFile(f.stream, {
+        type: f.mime,
+        length: f.length,
+        disposition: f.disposition,
+      });
+    } catch (error) {
+      cleanup();
+      throw error;
+    }
   }
   @Post('materials/:materialId/decisions')
   @ApiBody({

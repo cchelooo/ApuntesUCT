@@ -1,5 +1,5 @@
 import { Injectable, HttpException } from '@nestjs/common';
-import { Readable } from 'node:stream';
+import { privateDownload } from './private-download';
 import { Actor, serviceToken, fault, uuid } from './service-assertion';
 import { Decision } from './decision';
 export type Snapshot = {
@@ -134,6 +134,7 @@ export class MaterialClient {
     method = 'GET',
     body: unknown = null,
     operationId?: string,
+    signal?: AbortSignal,
   ) {
     const key = process.env.QUALITY_SERVICE_PRIVATE_KEY;
     const base = process.env.MATERIAL_INTERNAL_URL;
@@ -145,7 +146,7 @@ export class MaterialClient {
       const response = await fetch(new URL(resource, base), {
         method,
         redirect: 'error',
-        signal: AbortSignal.timeout(4000),
+        signal: signal ?? AbortSignal.timeout(4000),
         headers: {
           Authorization:
             'Bearer ' +
@@ -276,27 +277,26 @@ export class MaterialClient {
       body,
     );
   }
-  async download(id: string, version: string, actor: Actor, requestId: string) {
-    const r = await this.call(
-      '/internal/v1/quality/materials/' + id + '/versions/' + version + '/download',
-      'material:review:read',
-      actor,
-      requestId,
+  async download(
+    id: string,
+    version: string,
+    actor: Actor,
+    requestId: string,
+    signal?: AbortSignal,
+  ) {
+    return privateDownload(
+      (transferSignal) =>
+        this.call(
+          '/internal/v1/quality/materials/' + id + '/versions/' + version + '/download',
+          'material:review:read',
+          actor,
+          requestId,
+          'GET',
+          null,
+          undefined,
+          transferSignal,
+        ),
+      signal,
     );
-    const mime = r.headers.get('content-type'),
-      length = r.headers.get('content-length'),
-      disposition = r.headers.get('content-disposition');
-    if (
-      !r.body ||
-      !mime ||
-      !length ||
-      !/^\d+$/.test(length) ||
-      !Number.isSafeInteger(Number(length)) ||
-      !disposition?.startsWith('attachment;')
-    ) {
-      await r.body?.cancel();
-      throw fault(502, 'DEPENDENCY_INVALID_RESPONSE', 'Archivo inválido.');
-    }
-    return { stream: Readable.fromWeb(r.body as never), mime, length: Number(length), disposition };
   }
 }
