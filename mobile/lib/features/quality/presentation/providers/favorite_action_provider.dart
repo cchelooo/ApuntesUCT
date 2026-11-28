@@ -508,7 +508,9 @@ class FavoriteActionNotifier extends Notifier<FavoriteActionState> {
       );
 
       // Sincroniza el listado personal para mantener coherencia con tarjeta y detalle
-      ref.read(favoritesProvider.notifier).syncFavoriteRemoved(materialId);
+      await ref
+          .read(favoritesProvider.notifier)
+          .syncFavoriteRemoved(materialId);
 
       return true;
     } catch (error) {

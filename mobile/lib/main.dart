@@ -11,10 +11,11 @@ import 'package:apuntesuct_mobile/features/materials/presentation/screens/materi
 import 'package:apuntesuct_mobile/features/profile/presentation/profile_screen.dart';
 import 'package:apuntesuct_mobile/providers/theme_mode_provider.dart';
 import 'package:apuntesuct_mobile/features/home/presentation/home_screen.dart';
+import 'package:apuntesuct_mobile/features/quality/presentation/screens/moderation_queue_screen.dart';
+import 'package:apuntesuct_mobile/features/quality/presentation/screens/moderation_review_route.dart';
 import 'package:apuntesuct_mobile/features/quality/quality.dart';
 import 'package:apuntesuct_mobile/features/auth/data/mock_auth_repository.dart'
     show authStateProvider;
-
 final GoRouter appRouter = GoRouter(
   initialLocation: const String.fromEnvironment(
     'INITIAL_ROUTE',
@@ -26,16 +27,17 @@ final GoRouter appRouter = GoRouter(
     if (path == '/session') {
       if (auth.isLoading) return null;
       final requested = state.uri.queryParameters['next'];
-      final target =
-          const {
-            '/',
-            '/profile',
-            '/favorites',
-            '/library',
-            '/materials/upload',
-          }.contains(requested)
-          ? requested!
-          : '/';
+      final isAllowedNext =
+          requested != null &&
+          (const {
+                '/',
+                '/profile',
+                '/favorites',
+                '/library',
+                '/materials/upload',
+              }.contains(requested) ||
+              requested.startsWith('/moderation'));
+      final target = isAllowedNext ? requested : '/';
       return auth.asData?.value == null ? '/login' : target;
     }
     final private =
@@ -109,13 +111,27 @@ final GoRouter appRouter = GoRouter(
           builder: (context, state) => const MaterialUploadScreen(),
         ),
         GoRoute(
-          // Declarada después de 'upload' para que /materials/upload no
-          // sea capturado como :id.
           path: ':id',
           name: 'material-detail',
           builder: (context, state) {
             final id = state.pathParameters['id'] ?? '';
             return MaterialDetailRoute(materialId: id);
+          },
+        ),
+      ],
+    ),
+    // Cola privada de moderación y destino de revisión (issue #409)
+    GoRoute(
+      path: '/moderation',
+      name: 'moderation-queue',
+      builder: (context, state) => const ModerationQueueScreen(),
+      routes: [
+        GoRoute(
+          path: 'materials/:id',
+          name: 'moderation-material-review',
+          builder: (context, state) {
+            final id = state.pathParameters['id'] ?? '';
+            return ModerationReviewRoute(materialId: id);
           },
         ),
       ],
