@@ -147,29 +147,51 @@ test(
         },
       );
       await t.test(
-        'repetir migrate deploy conserva los registros y no reaplica la migración',
+        'repetir migrate deploy conserva los registros y no reaplica migraciones',
         async () => {
-          const before = await prisma.$queryRawUnsafe(
-            `SELECT migration_name, finished_at FROM "${schema}"."_prisma_migrations" WHERE rolled_back_at IS NULL ORDER BY migration_name`,
+          const readMigrations = () =>
+            prisma.$queryRawUnsafe(`
+              SELECT id, migration_name, checksum, finished_at
+              FROM "${schema}"."_prisma_migrations"
+              WHERE rolled_back_at IS NULL
+              ORDER BY migration_name, id
+            `);
+
+          const before = await readMigrations();
+
+          assert.ok(before.length > 0);
+          assert.ok(before.every((migration) => migration.finished_at));
+          assert.ok(
+            before.some(
+              (migration) =>
+                migration.migration_name === '20261128000000_reports',
+            ),
           );
+
           deploy();
+
           assert.equal(await prisma.review.count(), 3);
           assert.equal(await prisma.rating.count(), 2);
           assert.equal(await prisma.report.count(), 1);
           assert.equal(
-            (await prisma.favorite.findUniqueOrThrow({ where: { id: favorite.id } })).id,
+            (
+              await prisma.favorite.findUniqueOrThrow({
+                where: { id: favorite.id },
+              })
+            ).id,
             favorite.id,
           );
-          const migrations = await prisma.$queryRawUnsafe(
-            `SELECT migration_name, finished_at FROM "${schema}"."_prisma_migrations" WHERE rolled_back_at IS NULL ORDER BY migration_name`,
+
+          const after = await readMigrations();
+
+          assert.deepEqual(
+            after,
+            before,
+            'Repetir migrate deploy no debe agregar ni modificar migraciones aplicadas.',
           );
-          assert.deepEqual(migrations, before);
-          assert.ok(migrations.every((m) => m.finished_at));
-          assert.equal(migrations.length, 2);
-          assert.ok(migrations.some(m => m.migration_name === '20261128000000_reports'));
-          assert.ok(migrations[0].finished_at);
         },
       );
+
       await t.test(
         'la aplicación inicia con PostgreSQL real y publica salud y Swagger',
         async () => {
