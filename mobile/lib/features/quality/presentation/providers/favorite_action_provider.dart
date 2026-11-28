@@ -139,6 +139,8 @@ class FavoriteActionNotifier extends Notifier<FavoriteActionState> {
   int? _submittingRevision;
   String? _submittingUserId;
   String? _submittingAccessToken;
+  bool _lastFailureWasUncertainTimeout = false;
+  String? _lastUncertainUserId;
 
   @override
   FavoriteActionState build() {
@@ -305,7 +307,27 @@ class FavoriteActionNotifier extends Notifier<FavoriteActionState> {
 
     try {
       final repository = ref.read(qualityRepositoryProvider);
-      final confirmed = await repository.addFavorite(
+      Favorite? confirmed;
+
+      // Issue #431 (S3-M44): Si el intento anterior falló por timeout de red incierto,
+      // comprobar primero en el servidor (GET /quality/favorites/me) si el favorito ya fue registrado
+      // antes de repetir el PUT.
+      if (_lastFailureWasUncertainTimeout && _lastUncertainUserId == userId) {
+        _lastFailureWasUncertainTimeout = false;
+        final page = await repository.getFavorites(
+          page: 1,
+          pageSize: 20,
+          cancelToken: cancelToken,
+        );
+        for (final item in page.items) {
+          if (item.materialId == materialId) {
+            confirmed = item;
+            break;
+          }
+        }
+      }
+
+      confirmed ??= await repository.addFavorite(
         materialId,
         cancelToken: cancelToken,
       );
@@ -317,6 +339,8 @@ class FavoriteActionNotifier extends Notifier<FavoriteActionState> {
         return false;
       }
 
+      _lastFailureWasUncertainTimeout = false;
+      _lastUncertainUserId = null;
       state = FavoriteActionState(
         isFavorite: true,
         isPending: false,
@@ -368,6 +392,12 @@ class FavoriteActionNotifier extends Notifier<FavoriteActionState> {
           return false;
         }
       }
+
+      final isUncertainTimeout =
+          apiErr?.statusCode == null &&
+          (apiErr?.message.contains('Tiempo de espera') ?? false);
+      _lastFailureWasUncertainTimeout = isUncertainTimeout;
+      _lastUncertainUserId = isUncertainTimeout ? userId : null;
 
       // Conserva el estado confirmado previo sin simular que se agregó
       state = FavoriteActionState(
@@ -436,10 +466,29 @@ class FavoriteActionNotifier extends Notifier<FavoriteActionState> {
 
     try {
       final repository = ref.read(qualityRepositoryProvider);
-      await repository.removeFavorite(
-        materialId,
-        cancelToken: cancelToken,
-      );
+      var alreadyRemovedOnServer = false;
+
+      // Issue #431 (S3-M44): Si el intento anterior falló por timeout de red incierto,
+      // comprobar primero en el servidor (GET /quality/favorites/me) si el favorito ya fue eliminado
+      // antes de repetir el DELETE.
+      if (_lastFailureWasUncertainTimeout && _lastUncertainUserId == userId) {
+        _lastFailureWasUncertainTimeout = false;
+        final page = await repository.getFavorites(
+          page: 1,
+          pageSize: 20,
+          cancelToken: cancelToken,
+        );
+        alreadyRemovedOnServer = page.items.every(
+          (item) => item.materialId != materialId,
+        );
+      }
+
+      if (!alreadyRemovedOnServer) {
+        await repository.removeFavorite(
+          materialId,
+          cancelToken: cancelToken,
+        );
+      }
 
       if (!ref.mounted ||
           _activeOperationId != operationId ||
@@ -448,6 +497,8 @@ class FavoriteActionNotifier extends Notifier<FavoriteActionState> {
         return false;
       }
 
+      _lastFailureWasUncertainTimeout = false;
+      _lastUncertainUserId = null;
       state = FavoriteActionState(
         isFavorite: false,
         isPending: false,
@@ -495,6 +546,12 @@ class FavoriteActionNotifier extends Notifier<FavoriteActionState> {
           return false;
         }
       }
+
+      final isUncertainTimeout =
+          apiErr?.statusCode == null &&
+          (apiErr?.message.contains('Tiempo de espera') ?? false);
+      _lastFailureWasUncertainTimeout = isUncertainTimeout;
+      _lastUncertainUserId = isUncertainTimeout ? userId : null;
 
       // Conserva el estado confirmado previo sin simular que se eliminó
       state = FavoriteActionState(

@@ -132,12 +132,18 @@ class MaterialReportNotifier extends Notifier<MaterialReportSubmissionState> {
   int _activeOperationId = 0;
   int? _inFlightOperationId;
   int? _submittingRevision;
+  bool _lastFailureWasUncertainTimeout = false;
+  String? _lastUncertainMaterialId;
+  String? _lastUncertainUserId;
 
   @override
   MaterialReportSubmissionState build() {
     ref.onDispose(() => _cancelToken?.cancel());
 
     ref.listen<int>(sessionRevisionProvider, (previous, next) {
+      _lastFailureWasUncertainTimeout = false;
+      _lastUncertainMaterialId = null;
+      _lastUncertainUserId = null;
       final currentSession = ref.read(sessionControllerProvider).current;
       final inFlightOpId = _inFlightOperationId;
 
@@ -226,6 +232,42 @@ class MaterialReportNotifier extends Notifier<MaterialReportSubmissionState> {
 
     try {
       final repository = ref.read(qualityRepositoryProvider);
+
+      // Issue #431 (S3-M44): Si el intento anterior falló por timeout de red incierto,
+      // comprobar primero en el servidor (GET /quality/reports/me) si el reporte ya se creó
+      // antes de repetir el POST.
+      if (_lastFailureWasUncertainTimeout &&
+          _lastUncertainMaterialId == materialId &&
+          _lastUncertainUserId == submittingUserId) {
+        _lastFailureWasUncertainTimeout = false;
+        final myReports = await repository.getMyReports(
+          page: 1,
+          pageSize: 20,
+          cancelToken: cancelToken,
+        );
+        if (!ref.mounted || _activeOperationId != operationId) return null;
+
+        Report? existingOpenReport;
+        for (final item in myReports.items) {
+          if (item.materialId == materialId &&
+              (item.status == ReportStatus.open ||
+                  item.status == ReportStatus.inReview)) {
+            existingOpenReport = item;
+            break;
+          }
+        }
+        if (existingOpenReport != null) {
+          final activeSession = ref.read(sessionControllerProvider).current;
+          if (ref.read(sessionRevisionProvider) != revision ||
+              activeSession?.user.id != submittingUserId ||
+              activeSession?.accessToken != submittingToken) {
+            return null;
+          }
+          state = MaterialReportSubmissionState.success(existingOpenReport);
+          return existingOpenReport;
+        }
+      }
+
       final report = await repository.createReport(
         materialId,
         motive.toReportCreate(trimmedDetails),
@@ -241,6 +283,9 @@ class MaterialReportNotifier extends Notifier<MaterialReportSubmissionState> {
         return null;
       }
 
+      _lastFailureWasUncertainTimeout = false;
+      _lastUncertainMaterialId = null;
+      _lastUncertainUserId = null;
       state = MaterialReportSubmissionState.success(report);
       return report;
     } catch (error) {
@@ -278,6 +323,13 @@ class MaterialReportNotifier extends Notifier<MaterialReportSubmissionState> {
         }
       }
 
+      final isUncertainTimeout =
+          apiErr?.statusCode == null &&
+          (apiErr?.message.contains('Tiempo de espera') ?? false);
+      _lastFailureWasUncertainTimeout = isUncertainTimeout;
+      _lastUncertainMaterialId = isUncertainTimeout ? materialId : null;
+      _lastUncertainUserId = isUncertainTimeout ? submittingUserId : null;
+
       state = MaterialReportSubmissionState.error(
         message: materialReportErrorMessage(error),
         errorCode:
@@ -307,6 +359,9 @@ class MaterialReportNotifier extends Notifier<MaterialReportSubmissionState> {
   void reset() {
     _cancelToken?.cancel();
     _cancelToken = null;
+    _lastFailureWasUncertainTimeout = false;
+    _lastUncertainMaterialId = null;
+    _lastUncertainUserId = null;
     state = const MaterialReportSubmissionState.idle();
   }
 }
