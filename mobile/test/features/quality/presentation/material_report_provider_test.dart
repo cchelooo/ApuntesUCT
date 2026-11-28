@@ -5,6 +5,9 @@ import 'package:apuntesuct_mobile/core/network/api_client.dart';
 import 'package:apuntesuct_mobile/core/session/auth_session.dart';
 import 'package:apuntesuct_mobile/core/session/session_controller.dart';
 import 'package:apuntesuct_mobile/core/session/session_storage.dart';
+import 'package:apuntesuct_mobile/features/materials/domain/models/material_detail.dart';
+import 'package:apuntesuct_mobile/features/materials/domain/models/material_summary.dart';
+import 'package:apuntesuct_mobile/features/materials/presentation/screens/material_detail_screen.dart';
 import 'package:apuntesuct_mobile/features/quality/quality.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
@@ -864,6 +867,213 @@ void main() {
         final finalState = container.read(materialReportProvider(materialUuid));
         expect(finalState.isSuccess, isTrue);
         expect(finalState.submittedReport?.id, reportUuid);
+      },
+    );
+
+    testWidgets(
+      'Regresión cambio de cuenta con formulario abierto: Tras un 401 de A, si entra otra cuenta B se limpia el borrador anterior y no puede enviar con el motivo de A',
+      (WidgetTester tester) async {
+        const accountAId = '00000000-0000-4000-8000-000000000092';
+        const accountBId = '00000000-0000-4000-8000-000000000093';
+        final adapter = _ReportGatewayAdapter({
+          'statusCode': 401,
+          'code': 'UNAUTHENTICATED',
+          'message': 'Sesión de cuenta A vencida.',
+        }, statusCode: 401);
+
+        final container = await createAuthenticatedContainer(adapter);
+        final sessionController = container.read(sessionControllerProvider);
+        final tokenA = sessionController.current?.accessToken;
+        expect(sessionController.current?.user.id, equals(accountAId));
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: const MaterialApp(
+              home: Scaffold(
+                body: MaterialReportForm(
+                  materialId: materialUuid,
+                  materialTitle: 'Guía de Química',
+                ),
+              ),
+            ),
+          ),
+        );
+
+        // La cuenta A selecciona motivo, redacta borrador y recibe 401
+        await tester.tap(find.byType(DropdownButtonFormField<ReportMotive>));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Recurso dañado o enlace roto').last);
+        await tester.pumpAndSettle();
+
+        const draftAccountA = 'Borrador privado de la cuenta A.';
+        await tester.enterText(find.byType(TextFormField), draftAccountA);
+
+        await tester.tap(find.text('Enviar Reporte'));
+        await tester.pumpAndSettle();
+
+        expect(adapter.requests.length, 1);
+        expect(
+          adapter.requests[0].headers['Authorization'],
+          equals('Bearer $tokenA'),
+        );
+        expect(adapter.requests[0].data, {
+          'reason': 'BROKEN_RESOURCE',
+          'details': draftAccountA,
+        });
+
+        // Entra la cuenta B con el formulario montado
+        final genB = sessionController.beginLogin();
+        await sessionController.accept(
+          AuthSession.fromLogin(
+            loginFixture(
+              id: accountBId,
+              email: 'otra.cuenta@alu.uct.cl',
+              name: 'Otra Estudiante',
+              lifetime: const Duration(hours: 2),
+            ),
+            DateTime.now().toUtc(),
+          ),
+          genB,
+        );
+        final tokenB = sessionController.current?.accessToken;
+        expect(tokenB, isNotNull);
+        expect(tokenB, isNot(equals(tokenA)));
+        await tester.pumpAndSettle();
+
+        // El texto y el motivo de A fueron limpiados
+        expect(find.text(draftAccountA), findsNothing);
+        final textField = tester.widget<TextFormField>(
+          find.byType(TextFormField),
+        );
+        expect(textField.controller?.text, isEmpty);
+
+        // Si B pulsa Enviar Reporte sin elegir motivo, la validación bloquea el envío (NO sale un segundo POST)
+        await tester.tap(find.text('Enviar Reporte'));
+        await tester.pumpAndSettle();
+        expect(adapter.requests.length, 1);
+        expect(
+          find.text('Por favor, seleccione un motivo obligatorio.'),
+          findsOneWidget,
+        );
+
+        // Ahora B selecciona su propio motivo y detalle y envía con su propio token
+        await tester.tap(find.byType(DropdownButtonFormField<ReportMotive>));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Infracción de derechos de autor').last);
+        await tester.pumpAndSettle();
+
+        const draftAccountB = 'Reporte propio de la cuenta B.';
+        await tester.enterText(find.byType(TextFormField), draftAccountB);
+
+        adapter.statusCode = 201;
+        adapter.data = {
+          'id': reportUuid,
+          'materialId': materialUuid,
+          'userId': accountBId,
+          'reason': 'COPYRIGHT',
+          'details': draftAccountB,
+          'status': 'OPEN',
+          'resolutionNote': null,
+          'createdAt': '2026-11-28T10:00:00Z',
+          'updatedAt': '2026-11-28T10:00:00Z',
+        };
+
+        await tester.tap(find.text('Enviar Reporte'));
+        await tester.pumpAndSettle();
+
+        expect(adapter.requests.length, 2);
+        expect(
+          adapter.requests[1].headers['Authorization'],
+          equals('Bearer $tokenB'),
+        );
+        expect(adapter.requests[1].data, {
+          'reason': 'COPYRIGHT',
+          'details': draftAccountB,
+        });
+
+        await sessionController.clear();
+      },
+    );
+
+    testWidgets(
+      'MaterialDetailScreen incluye acción para abrir MaterialReportForm con el ID real del material y enviar el reporte',
+      (WidgetTester tester) async {
+        final adapter = _ReportGatewayAdapter({
+          'id': reportUuid,
+          'materialId': materialUuid,
+          'userId': userUuid,
+          'reason': 'BROKEN_RESOURCE',
+          'details': 'Reportado desde la pantalla de detalle.',
+          'status': 'OPEN',
+          'resolutionNote': null,
+          'createdAt': '2026-11-28T10:15:00Z',
+          'updatedAt': '2026-11-28T10:15:00Z',
+        }, statusCode: 201);
+
+        final container = await createAuthenticatedContainer(adapter);
+        final detail = MaterialDetail(
+          summary: const MaterialSummary(
+            id: materialUuid,
+            title: 'Apuntes de Sistemas Distribuidos',
+            subjectName: 'Sistemas Distribuidos',
+            careerName: 'Ingeniería Civil Informática',
+            authorName: 'Prof. Diego Paredes',
+            academicYear: 2025,
+            materialType: 'DOCUMENT',
+            status: 'PUBLISHED',
+          ),
+        );
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              home: MaterialDetailScreen(detail: detail),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final reportButton = find.byKey(
+          const ValueKey('report-material-detail-$materialUuid'),
+        );
+        expect(reportButton, findsOneWidget);
+        await tester.ensureVisible(reportButton);
+        await tester.pumpAndSettle();
+        await tester.tap(reportButton);
+        await tester.pumpAndSettle();
+
+        // Se abrió el formulario con el título e ID reales del material
+        expect(find.byType(MaterialReportForm), findsOneWidget);
+        expect(
+          find.text('Material: Apuntes de Sistemas Distribuidos'),
+          findsOneWidget,
+        );
+
+        await tester.tap(find.byType(DropdownButtonFormField<ReportMotive>));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Recurso dañado o enlace roto').last);
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.byType(TextFormField),
+          'Reportado desde la pantalla de detalle.',
+        );
+        await tester.tap(find.text('Enviar Reporte'));
+        await tester.pumpAndSettle();
+
+        expect(adapter.requests.length, 1);
+        expect(
+          adapter.lastRequest?.path,
+          '/quality/materials/$materialUuid/reports',
+        );
+        expect(adapter.lastRequest?.data, {
+          'reason': 'BROKEN_RESOURCE',
+          'details': 'Reportado desde la pantalla de detalle.',
+        });
+
+        await container.read(sessionControllerProvider).clear();
       },
     );
   });
