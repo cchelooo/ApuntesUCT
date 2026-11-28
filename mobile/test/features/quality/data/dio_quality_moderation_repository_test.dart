@@ -62,7 +62,7 @@ void main() {
         final repo = DioQualityModerationRepository(_FakeApiClient(dio));
         final result = await repo.listPendingModeration(page: 1, pageSize: 10);
 
-        expect(capturedRequest?.path, '/quality/moderation/pending');
+        expect(capturedRequest?.path, '/quality/moderation/materials');
         expect(capturedRequest?.queryParameters, {'page': 1, 'pageSize': 10});
         expect(result.items, hasLength(1));
 
