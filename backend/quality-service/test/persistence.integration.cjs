@@ -52,7 +52,7 @@ test(
           const rating = await prisma.rating.create({ data: { materialId, userId, score: 5 } });
           assert.equal(rating.score, 5);
           const report = await prisma.report.create({
-            data: { materialId, userId, reason: 'Contenido incorrecto' },
+            data: { materialId, userId, reason: 'INCORRECT_INFORMATION' },
           });
           assert.equal(report.status, 'OPEN');
           favorite = await prisma.favorite.create({ data: { materialId, userId } });
@@ -112,11 +112,17 @@ test(
         },
       );
       await t.test(
-        'no existen claves foráneas ni columnas de estado público de Material',
+        'solo existen relaciones locales de moderación y no estado público autoritativo',
         async () => {
           const foreignKeys =
             await prisma.$queryRaw`SELECT constraint_name FROM information_schema.table_constraints WHERE constraint_schema = ${schema} AND constraint_type = 'FOREIGN KEY'`;
-          assert.equal(foreignKeys.length, 0);
+          assert.deepEqual(foreignKeys.map((k) => k.constraint_name).sort(), [
+            'moderation_outbox_operation_id_fkey',
+            'reviews_operation_id_fkey',
+          ]);
+          const external =
+            await prisma.$queryRaw`SELECT constraint_name FROM information_schema.referential_constraints WHERE constraint_schema = ${schema} AND unique_constraint_schema <> ${schema}`;
+          assert.equal(external.length, 0);
           const columns =
             await prisma.$queryRaw`SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = ${schema} AND table_name IN ('reviews','ratings','reports','favorites')`;
           assert.ok(
@@ -133,29 +139,59 @@ test(
             await prisma.$queryRaw`SELECT e.enumlabel FROM pg_enum e JOIN pg_type t ON t.oid = e.enumtypid JOIN pg_namespace n ON n.oid = t.typnamespace WHERE n.nspname = ${schema}`;
           assert.ok(
             !states.some((state) =>
-              ['PENDING_REVIEW', 'PUBLISHED', 'REJECTED', 'WITHDRAWN'].includes(state.enumlabel),
+              ['PENDING_REVIEW', 'PUBLISHED', 'REJECTED', 'WITHDRAWN', 'RETIRED'].includes(
+                state.enumlabel,
+              ),
             ),
           );
         },
       );
       await t.test(
-        'repetir migrate deploy conserva los registros y no reaplica la migración',
+        'repetir migrate deploy conserva los registros y no reaplica migraciones',
         async () => {
+          const readMigrations = () =>
+            prisma.$queryRawUnsafe(`
+              SELECT id, migration_name, checksum, finished_at
+              FROM "${schema}"."_prisma_migrations"
+              WHERE rolled_back_at IS NULL
+              ORDER BY migration_name, id
+            `);
+
+          const before = await readMigrations();
+
+          assert.ok(before.length > 0);
+          assert.ok(before.every((migration) => migration.finished_at));
+          assert.ok(
+            before.some(
+              (migration) =>
+                migration.migration_name === '20261128000000_reports',
+            ),
+          );
+
           deploy();
+
           assert.equal(await prisma.review.count(), 3);
           assert.equal(await prisma.rating.count(), 2);
           assert.equal(await prisma.report.count(), 1);
           assert.equal(
-            (await prisma.favorite.findUniqueOrThrow({ where: { id: favorite.id } })).id,
+            (
+              await prisma.favorite.findUniqueOrThrow({
+                where: { id: favorite.id },
+              })
+            ).id,
             favorite.id,
           );
-          const migrations = await prisma.$queryRawUnsafe(
-            `SELECT migration_name, finished_at FROM "${schema}"."_prisma_migrations" WHERE rolled_back_at IS NULL`,
+
+          const after = await readMigrations();
+
+          assert.deepEqual(
+            after,
+            before,
+            'Repetir migrate deploy no debe agregar ni modificar migraciones aplicadas.',
           );
-          assert.equal(migrations.length, 1);
-          assert.ok(migrations[0].finished_at);
         },
       );
+
       await t.test(
         'la aplicación inicia con PostgreSQL real y publica salud y Swagger',
         async () => {
