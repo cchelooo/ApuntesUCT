@@ -761,5 +761,113 @@ void main() {
         );
       },
     );
+
+    test(
+      'Regresión carrera refresh vs PUT en vuelo: Si el listado empieza a refrescar y mientras espera un PUT confirma un favorito, la respuesta anterior del listado no borra el favorito ni desmarca la tarjeta',
+      () async {
+        final refreshCompleter = Completer<ResponseBody>();
+        var getCount = 0;
+
+        final adapter = _FavoritesListGatewayAdapter()
+          ..handler = (options) async {
+            if (options.method == 'GET' &&
+                options.path == '/quality/favorites/me') {
+              getCount++;
+              if (getCount == 1) {
+                return refreshCompleter.future;
+              }
+              return ResponseBody.fromString(
+                jsonEncode({
+                  'items': const <Object>[],
+                  'page': 1,
+                  'pageSize': 20,
+                  'total': 0,
+                }),
+                200,
+                headers: {
+                  Headers.contentTypeHeader: [Headers.jsonContentType],
+                },
+              );
+            }
+            if (options.method == 'PUT' &&
+                options.path == '/quality/materials/$mat1Uuid/favorite') {
+              return ResponseBody.fromString(
+                jsonEncode({
+                  'id': fav1Uuid,
+                  'materialId': mat1Uuid,
+                  'createdAt': '2026-11-28T16:00:00Z',
+                  'available': true,
+                }),
+                201,
+                headers: {
+                  Headers.contentTypeHeader: [Headers.jsonContentType],
+                },
+              );
+            }
+            throw StateError(
+              'Petición inesperada: ${options.method} ${options.path}',
+            );
+          };
+
+        final container = await createSessionContainer(adapter);
+        final subFavs = container.listen(favoritesProvider, (_, _) {});
+        final subAct1 = container.listen(
+          favoriteActionProvider(mat1Uuid),
+          (_, _) {},
+        );
+        addTearDown(() {
+          subAct1.close();
+          subFavs.close();
+        });
+
+        final notifier = container.read(favoritesProvider.notifier);
+
+        // 1. El listado empieza a refrescar (GET /quality/favorites/me queda esperando respuesta)
+        final refreshFuture = notifier.refresh();
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        expect(container.read(favoritesProvider).isLoading, isTrue);
+
+        // 2. Mientras el refresh sigue esperando, un PUT confirma el favorito mat1Uuid
+        final addedOk = await container
+            .read(favoriteActionProvider(mat1Uuid).notifier)
+            .addFavorite(summary: mat1Summary);
+        expect(addedOk, isTrue);
+        expect(
+          container.read(favoriteActionProvider(mat1Uuid)).isFavorite,
+          isTrue,
+        );
+        expect(
+          container.read(favoritesProvider).containsMaterial(mat1Uuid),
+          isTrue,
+        );
+
+        // 3. Llega la respuesta anterior del GET /quality/favorites/me (tomada antes del PUT, vacía)
+        refreshCompleter.complete(
+          ResponseBody.fromString(
+            jsonEncode({
+              'items': const <Object>[],
+              'page': 1,
+              'pageSize': 20,
+              'total': 0,
+            }),
+            200,
+            headers: {
+              Headers.contentTypeHeader: [Headers.jsonContentType],
+            },
+          ),
+        );
+        await refreshFuture;
+
+        // La respuesta anterior del listado NO borra el favorito confirmado en vuelo ni desmarca la tarjeta
+        expect(
+          container.read(favoritesProvider).containsMaterial(mat1Uuid),
+          isTrue,
+        );
+        expect(
+          container.read(favoriteActionProvider(mat1Uuid)).isFavorite,
+          isTrue,
+        );
+      },
+    );
   });
 }
