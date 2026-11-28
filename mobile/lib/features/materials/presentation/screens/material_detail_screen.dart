@@ -1,14 +1,20 @@
+import '../widgets/material_publication_badges.dart';
+import '../../../auth/data/mock_auth_repository.dart';
+
 import 'package:apuntesuct_mobile/core/widgets/empty_state.dart';
 import 'package:apuntesuct_mobile/core/errors/api_exception.dart';
 import 'package:apuntesuct_mobile/core/widgets/error_state.dart';
 import 'package:apuntesuct_mobile/core/widgets/loading_state.dart';
 import 'package:apuntesuct_mobile/features/materials/domain/models/material_detail.dart';
+import 'package:apuntesuct_mobile/features/materials/domain/models/material_status.dart';
 import 'package:apuntesuct_mobile/features/materials/domain/models/material_summary.dart';
 import 'package:apuntesuct_mobile/features/materials/presentation/providers/material_detail_provider.dart';
 import 'package:apuntesuct_mobile/features/materials/presentation/validation/material_upload_validation.dart';
 import 'package:apuntesuct_mobile/features/materials/presentation/widgets/material_download_actions.dart';
 import 'package:apuntesuct_mobile/features/materials/presentation/widgets/material_version_history.dart';
 import 'package:apuntesuct_mobile/features/materials/presentation/widgets/material_version_upload_sheet.dart';
+import 'package:apuntesuct_mobile/features/quality/presentation/widgets/material_favorite_button.dart';
+import 'package:apuntesuct_mobile/features/quality/presentation/widgets/material_report_form.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -196,38 +202,7 @@ class MaterialDetailScreen extends StatelessWidget {
                 padding: EdgeInsets.zero,
                 visualDensity: VisualDensity.compact,
               ),
-              Builder(
-                builder: (context) {
-                  final s = summary.status.trim().toUpperCase();
-                  final isPending = s == 'PENDING_REVIEW' || s == 'EN REVISIÓN';
-                  final isApproved = s == 'APROBADO' || s == 'APPROVED';
-                  final label = isPending
-                      ? 'EN REVISIÓN'
-                      : (isApproved ? 'APROBADO' : s);
-
-                  return Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 3,
-                    ),
-                    decoration: BoxDecoration(
-                      color: isApproved
-                          ? Colors.green.withValues(alpha: 0.15)
-                          : Colors.amber.withValues(alpha: 0.15),
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                    child: Text(
-                      label,
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: isApproved
-                            ? Colors.green.shade800
-                            : Colors.amber.shade900,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  );
-                },
-              ),
+              MaterialPublicationBadges(material: summary),
             ],
           ),
           const SizedBox(height: 12),
@@ -378,29 +353,85 @@ class MaterialDetailScreen extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 28),
-          if (summary.materialType.toUpperCase() != 'LINK') ...[
+          if (summary.isPublished ||
+              summary.reviewStatus == MaterialStatus.approved) ...[
+            MaterialFavoriteButton(
+              materialId: materialId,
+              materialSummary: summary,
+              compact: false,
+            ),
+            const SizedBox(height: 12),
+          ],
+          if (summary.canDownload) ...[
             MaterialDownloadActions(
               materialId: materialId,
               versionId: currentVersion?.id,
             ),
             const SizedBox(height: 12),
-            OutlinedButton.icon(
-              onPressed: () => showModalBottomSheet(
-                context: context,
-                isScrollControlled: true,
-                builder: (_) => MaterialVersionUploadSheet(
-                  materialId: materialId,
-                  currentVersionNumber: currentVersion?.versionNumber,
-                  pickFile: versionPickFile,
-                ),
-              ),
-              icon: const Icon(Icons.upload_file_outlined),
-              label: const Text('Subir nueva versión'),
+            Consumer(
+              builder: (context, ref, _) {
+                final user = ref.watch(authStateProvider).asData?.value;
+                if (user == null ||
+                    !user.active ||
+                    user.id != summary.uploaderId) {
+                  return const SizedBox.shrink();
+                }
+                return OutlinedButton.icon(
+                  onPressed: () => showModalBottomSheet(
+                    context: context,
+                    isScrollControlled: true,
+                    builder: (_) => MaterialVersionUploadSheet(
+                      materialId: materialId,
+                      currentVersionNumber: currentVersion?.versionNumber,
+                      pickFile: versionPickFile,
+                    ),
+                  ),
+                  icon: const Icon(Icons.upload_file_outlined),
+                  label: const Text('Subir nueva versión'),
+                );
+              },
             ),
           ],
           const SizedBox(height: 28),
-          MaterialVersionHistory(materialId: materialId, detail: data),
+          if (summary.isPublished)
+            MaterialVersionHistory(materialId: materialId, detail: data),
+          if (summary.id.isNotEmpty || materialId.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            OutlinedButton.icon(
+              key: ValueKey(
+                'report-material-detail-${summary.id.isNotEmpty ? summary.id : materialId}',
+              ),
+              onPressed: () => _openReportSheet(context, summary),
+              icon: const Icon(Icons.flag_outlined),
+              label: const Text('Reportar material'),
+            ),
+          ],
         ],
+      ),
+    );
+  }
+
+  void _openReportSheet(BuildContext context, MaterialSummary summary) {
+    final resolvedId = summary.id.isNotEmpty ? summary.id : materialId;
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (sheetContext) => Padding(
+        padding: EdgeInsets.only(
+          left: 16,
+          right: 16,
+          top: 16,
+          bottom: MediaQuery.of(sheetContext).viewInsets.bottom + 24,
+        ),
+        child: SingleChildScrollView(
+          child: MaterialReportForm(
+            materialId: resolvedId,
+            materialTitle: summary.title.isNotEmpty
+                ? summary.title
+                : 'Material #$resolvedId',
+          ),
+        ),
       ),
     );
   }

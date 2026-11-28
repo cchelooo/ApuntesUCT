@@ -1,4 +1,3 @@
-import 'package:flutter/services.dart';
 import 'package:apuntesuct_mobile/features/auth/data/mock_auth_repository.dart';
 import 'package:apuntesuct_mobile/features/materials/data/material_file_handler.dart';
 import 'package:apuntesuct_mobile/features/materials/domain/models/material_requests.dart';
@@ -8,13 +7,13 @@ import 'package:apuntesuct_mobile/features/quality/domain/models/moderation_mate
 import 'package:apuntesuct_mobile/features/quality/domain/models/pending_moderation_item.dart';
 import 'package:apuntesuct_mobile/features/quality/domain/repositories/quality_moderation_repository.dart';
 import 'package:apuntesuct_mobile/features/quality/presentation/providers/moderation_queue_provider.dart';
-//import 'package:apuntesuct_mobile/features/quality/presentation/providers/moderation_review_provider.dart';
 import 'package:apuntesuct_mobile/features/quality/presentation/screens/moderation_queue_screen.dart';
 import 'package:apuntesuct_mobile/features/quality/presentation/screens/moderation_review_route.dart';
 import 'package:apuntesuct_mobile/features/quality/presentation/screens/moderation_review_screen.dart';
 import 'package:apuntesuct_mobile/main.dart';
 import 'package:apuntesuct_mobile/models/user_model.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -122,7 +121,6 @@ void main() {
           });
 
           final repo = _FakeQualityModerationRepository();
-          appRouter.go('/');
 
           await tester.pumpWidget(
             ProviderScope(
@@ -135,6 +133,9 @@ void main() {
               child: const MyApp(),
             ),
           );
+          await tester.pumpAndSettle();
+
+          appRouter.go('/');
           await tester.pumpAndSettle();
 
           expect(
@@ -211,8 +212,6 @@ void main() {
                   ],
                 );
 
-          appRouter.go('/moderation');
-
           await tester.pumpWidget(
             ProviderScope(
               overrides: [
@@ -226,6 +225,9 @@ void main() {
               child: const MyApp(),
             ),
           );
+          await tester.pumpAndSettle();
+
+          appRouter.go('/moderation');
           await tester.pumpAndSettle();
 
           expect(find.byType(ModerationQueueScreen), findsOneWidget);
@@ -333,8 +335,6 @@ void main() {
                       : 'https://github.com/uct/grafos',
                 );
 
-          appRouter.go('/moderation/materials/mat-link-1');
-
           await tester.pumpWidget(
             ProviderScope(
               overrides: [
@@ -346,6 +346,9 @@ void main() {
               child: const MyApp(),
             ),
           );
+          await tester.pumpAndSettle();
+
+          appRouter.go('/moderation/materials/mat-link-1');
           await tester.pumpAndSettle();
 
           expect(
@@ -409,8 +412,6 @@ void main() {
               throw ModerationMaterialNotFoundException(materialId);
             };
 
-          appRouter.go('/moderation/materials/mat-missing');
-
           await tester.pumpWidget(
             ProviderScope(
               overrides: [
@@ -423,6 +424,9 @@ void main() {
               child: const MyApp(),
             ),
           );
+          await tester.pumpAndSettle();
+
+          appRouter.go('/moderation/materials/mat-missing');
           await tester.pumpAndSettle();
 
           expect(

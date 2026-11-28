@@ -8,6 +8,8 @@ import 'package:apuntesuct_mobile/models/user_model.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../../helpers/auth_session_fixture.dart';
+
 class _StubAdapter implements HttpClientAdapter {
   _StubAdapter(this.handler);
 
@@ -31,20 +33,7 @@ class _StubAdapter implements HttpClientAdapter {
 void main() {
   group('DioAuthRepository', () {
     test('consume POST /api/v1/auth/login y mapea el usuario real', () async {
-      final adapter = _StubAdapter(
-        (_) => _jsonResponse({
-          'accessToken': 'header.payload.',
-          'tokenType': 'Bearer',
-          'expiresIn': 3600,
-          'user': {
-            'id': '00000000-0000-4000-8000-000000000092',
-            'name': 'Estudiante de prueba',
-            'email': 'estudiante@alu.uct.cl',
-            'role': 'STUDENT',
-            'active': true,
-          },
-        }),
-      );
+      final adapter = _StubAdapter((_) => _jsonResponse(loginFixture()));
       final repository = _repository(adapter);
 
       final user = await repository.login(
@@ -66,12 +55,11 @@ void main() {
       expect(user.role, 'STUDENT');
     });
 
-    test('expone el mensaje del Gateway cuando el login falla', () async {
+    test('expone un mensaje comprensible de validación cuando el login falla con 400', () async {
       final adapter = _StubAdapter(
         (_) => _jsonResponse({
           'statusCode': 400,
-          'message':
-              'password must contain at least one non-whitespace character',
+          'message': 'Validation failed: unexpected backend text',
           'error': 'Bad Request',
         }, statusCode: 400),
       );
@@ -85,7 +73,58 @@ void main() {
               .having(
                 (error) => error.message,
                 'message',
-                'password must contain at least one non-whitespace character',
+                'Los datos ingresados no son válidos. Revisa tu correo institucional y contraseña.',
+              ),
+        ),
+      );
+    });
+
+    test('distingue credenciales incorrectas (401) de problemas de conexión o servidor (502)', () async {
+      final unauthorizedAdapter = _StubAdapter(
+        (_) => _jsonResponse({
+          'statusCode': 401,
+          'message': 'Credenciales inválidas',
+          'error': 'Unauthorized',
+        }, statusCode: 401),
+      );
+      final unauthorizedRepo = _repository(unauthorizedAdapter);
+
+      await expectLater(
+        unauthorizedRepo.login(
+          email: 'estudiante@alu.uct.cl',
+          password: 'incorrecta',
+        ),
+        throwsA(
+          isA<ApiException>()
+              .having((error) => error.statusCode, 'statusCode', 401)
+              .having(
+                (error) => error.message,
+                'message',
+                'Credenciales inválidas. Verifica tu correo institucional y contraseña.',
+              ),
+        ),
+      );
+
+      final unavailableAdapter = _StubAdapter(
+        (_) => _jsonResponse({
+          'statusCode': 502,
+          'message': 'Auth Service no disponible',
+        }, statusCode: 502),
+      );
+      final unavailableRepo = _repository(unavailableAdapter);
+
+      await expectLater(
+        unavailableRepo.login(
+          email: 'estudiante@alu.uct.cl',
+          password: 'demo',
+        ),
+        throwsA(
+          isA<ApiException>()
+              .having((error) => error.statusCode, 'statusCode', 502)
+              .having(
+                (error) => error.message,
+                'message',
+                'El servicio de autenticación no está disponible en este momento. Intenta nuevamente más tarde.',
               ),
         ),
       );
@@ -107,36 +146,39 @@ void main() {
           isA<ApiException>().having(
             (error) => error.message,
             'message',
-            'El servidor devolvió una respuesta de login inválida.',
+            'No se pudo establecer una sesión válida y segura.',
           ),
         ),
       );
     });
 
-    test(
-      'delega las operaciones todavía pendientes al repositorio mock',
-      () async {
-        final fallback = _FallbackSpy();
-        final repository = _repository(
-          _StubAdapter((_) => _jsonResponse({})),
-          fallback: fallback,
-        );
+    test('registra por Gateway sin abrir sesión ni delegar al mock', () async {
+      final fallback = _FallbackSpy();
+      final repository = _repository(
+        _StubAdapter(
+          (_) => _jsonResponse({
+            'user': loginFixture(email: 'camila.soto@uct.cl')['user'],
+          }),
+        ),
+        fallback: fallback,
+      );
 
-        final registeredUser = await repository.register(
-          name: 'Camila Soto',
-          email: 'camila.soto@uct.cl',
-          password: 'Apuntes2026',
-        );
-        final currentUser = await repository.getCurrentUser();
-        await repository.logout();
+      final registeredUser = await repository.register(
+        name: 'Camila Soto',
+        email: 'camila.soto@uct.cl',
+        password: 'Apuntes2026',
+      );
+      await expectLater(
+        repository.getCurrentUser(),
+        throwsA(isA<ApiException>().having((e) => e.statusCode, 'status', 401)),
+      );
+      await repository.logout();
 
-        expect(registeredUser.email, 'camila.soto@uct.cl');
-        expect(currentUser.email, 'current@uct.cl');
-        expect(fallback.registerCalls, 1);
-        expect(fallback.currentUserCalls, 1);
-        expect(fallback.logoutCalls, 1);
-      },
-    );
+      expect(registeredUser.email, 'camila.soto@uct.cl');
+      expect(fallback.registerCalls, 0);
+      expect(fallback.currentUserCalls, 0);
+      expect(fallback.logoutCalls, 0);
+    });
   });
 }
 
@@ -151,8 +193,10 @@ DioAuthRepository _repository(
     ),
   )..httpClientAdapter = adapter;
 
+  final client = ApiClient(customDio: dio);
+  addTearDown(client.session.dispose);
   return DioAuthRepository(
-    ApiClient(customDio: dio),
+    client,
     fallback ?? const MockAuthRepository(simulatedDelay: Duration.zero),
   );
 }

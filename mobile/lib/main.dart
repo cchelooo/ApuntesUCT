@@ -13,13 +13,52 @@ import 'package:apuntesuct_mobile/providers/theme_mode_provider.dart';
 import 'package:apuntesuct_mobile/features/home/presentation/home_screen.dart';
 import 'package:apuntesuct_mobile/features/quality/presentation/screens/moderation_queue_screen.dart';
 import 'package:apuntesuct_mobile/features/quality/presentation/screens/moderation_review_route.dart';
-
+import 'package:apuntesuct_mobile/features/quality/quality.dart';
+import 'package:apuntesuct_mobile/features/auth/data/mock_auth_repository.dart'
+    show authStateProvider;
 final GoRouter appRouter = GoRouter(
   initialLocation: const String.fromEnvironment(
     'INITIAL_ROUTE',
     defaultValue: '/login',
   ),
+  redirect: (context, state) {
+    final path = state.uri.path;
+    final auth = ProviderScope.containerOf(context).read(authStateProvider);
+    if (path == '/session') {
+      if (auth.isLoading) return null;
+      final requested = state.uri.queryParameters['next'];
+      final isAllowedNext =
+          requested != null &&
+          (const {
+                '/',
+                '/profile',
+                '/favorites',
+                '/library',
+                '/materials/upload',
+              }.contains(requested) ||
+              requested.startsWith('/moderation'));
+      final target = isAllowedNext ? requested : '/';
+      return auth.asData?.value == null ? '/login' : target;
+    }
+    final private =
+        path == '/' ||
+        path == '/profile' ||
+        path == '/favorites' ||
+        path == '/library' ||
+        path == '/materials/upload' ||
+        path.startsWith('/moderation');
+    if (!private) return null;
+    if (auth.isLoading) {
+      return Uri(path: '/session', queryParameters: {'next': path}).toString();
+    }
+    return auth.asData?.value == null ? '/login' : null;
+  },
   routes: [
+    GoRoute(
+      path: '/session',
+      builder: (context, state) =>
+          const Scaffold(body: Center(child: CircularProgressIndicator())),
+    ),
     GoRoute(
       path: '/',
       name: 'home',
@@ -54,6 +93,11 @@ final GoRouter appRouter = GoRouter(
       path: '/library',
       name: 'library',
       builder: (context, state) => const PendingScreen(title: 'Biblioteca'),
+    ),
+    GoRoute(
+      path: '/favorites',
+      name: 'favorites',
+      builder: (context, state) => const FavoritesScreen(),
     ),
     // Módulo Materiales (issue #279). Convive con /catalog sin reemplazarlo.
     GoRoute(
@@ -96,6 +140,7 @@ final GoRouter appRouter = GoRouter(
 );
 
 void main() {
+  WidgetsFlutterBinding.ensureInitialized();
   runApp(const ProviderScope(child: MyApp()));
 }
 
@@ -104,6 +149,9 @@ class MyApp extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    ref.listen(authStateProvider, (_, next) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => appRouter.refresh());
+    });
     return MaterialApp.router(
       title: 'ApuntesUCT',
       debugShowCheckedModeBanner: false,
