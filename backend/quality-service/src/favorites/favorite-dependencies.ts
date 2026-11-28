@@ -40,8 +40,14 @@ export class FavoriteDependencies {
     }
   }
   private async json(response: Response): Promise<Record<string, unknown>> {
+    let body: string;
     try {
-      const data: unknown = await response.json();
+      body = await response.text();
+    } catch {
+      fail(503, 'DEPENDENCY_UNAVAILABLE', 'No se pudo recibir la respuesta completa.');
+    }
+    try {
+      const data: unknown = JSON.parse(body);
       if (data && typeof data === 'object' && !Array.isArray(data))
         return data as Record<string, unknown>;
     } catch {
