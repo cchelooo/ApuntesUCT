@@ -459,18 +459,42 @@ class FavoritesNotifier extends Notifier<FavoritesState> {
     final result = <FavoriteItem>[];
 
     for (final prev in existingPrefix) {
+      if (_confirmedRemoved.contains(prev.materialId)) continue;
       if (seenMaterialIds.add(prev.materialId)) {
         result.add(prev);
       }
     }
 
+    final mappedServerItems = <FavoriteItem>[];
+    final serverMaterialIds = <String>{};
     for (final fav in serverFavorites) {
+      if (_confirmedRemoved.contains(fav.materialId)) continue;
+      serverMaterialIds.add(fav.materialId);
       if (seenMaterialIds.add(fav.materialId)) {
         final item = _mapFavoriteToItem(fav);
-        result.add(item);
+        if (_confirmedAdded.containsKey(fav.materialId)) {
+          _confirmedAdded[fav.materialId] = item;
+        }
+        mappedServerItems.add(item);
       }
     }
 
+    // Conserva únicamente los favoritos cuyo PUT se confirmó mientras esta consulta
+    // del listado estaba en vuelo y cuya respuesta del servidor es anterior al PUT.
+    if (existingPrefix.isEmpty && _confirmedAdded.isNotEmpty) {
+      final inFlightAdditions = _confirmedAdded.values
+          .where(
+            (item) =>
+                !serverMaterialIds.contains(item.materialId) &&
+                !_confirmedRemoved.contains(item.materialId) &&
+                seenMaterialIds.add(item.materialId),
+          )
+          .toList()
+          .reversed;
+      result.addAll(inFlightAdditions);
+    }
+
+    result.addAll(mappedServerItems);
     return List<FavoriteItem>.unmodifiable(result);
   }
 
@@ -509,6 +533,14 @@ class FavoritesNotifier extends Notifier<FavoritesState> {
     final cancelToken = CancelToken();
     _cancelToken = cancelToken;
 
+    // Al iniciar la consulta de la primera página, el servidor es la fuente de verdad
+    // respecto de operaciones previas; sólo se registrarán en _confirmedAdded / _confirmedRemoved
+    // las mutaciones que se confirmen mientras este GET esté en vuelo.
+    if (page == 1) {
+      _confirmedAdded.clear();
+      _confirmedRemoved.clear();
+    }
+
     state = state.copyWith(
       status: FavoritesStatus.loading,
       activeUserId: userId,
@@ -532,13 +564,7 @@ class FavoritesNotifier extends Notifier<FavoritesState> {
         return;
       }
 
-      // El listado del servidor es la fuente de verdad al cargar o refrescar:
-      // evita conservar favoritos que fueron eliminados desde otro dispositivo.
       final items = _composeServerPageItems(pageResult.items);
-      if (page == 1) {
-        _confirmedAdded.clear();
-        _confirmedRemoved.clear();
-      }
       final effectiveTotal = pageResult.total < items.length
           ? items.length
           : pageResult.total;
