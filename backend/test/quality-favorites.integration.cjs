@@ -59,10 +59,10 @@ test('Favoritos: identidad, visibilidad, aislamiento y concurrencia',{timeout:18
   });
   await t.test('rechaza material inexistente/oculto y UUID inválido',async()=>{
    assert.equal((await put(randomUUID(),student)).status,404);assert.equal((await put('invalid',student)).status,400);assert.equal((await del('invalid',student)).status,400);
-   for(const status of ['PENDING_REVIEW','REJECTED','WITHDRAWN'])assert.equal((await put((await newMaterial(users.author.id,status)).id,student)).status,404);
+   for(const status of ['PENDING_REVIEW','REJECTED','RETIRED'])assert.equal((await put((await newMaterial(users.author.id,status)).id,student)).status,404);
   });
   await t.test('favorito oculto se conserva sin metadatos; PUT repetido pasa a 404',async()=>{
-   await m.material.update({where:{id:material.id},data:{status:'WITHDRAWN'}});
+   await m.material.update({where:{id:material.id},data:{status:'RETIRED'}});
    const result=await list(student);assert.equal(result.status,200);assert.equal(result.body.total,1);assert.deepEqual(result.body.items,[{...favorite,available:false}]);assert.equal((await put(material.id,student)).status,404);
    assert.equal(await q.favorite.count({where:{materialId:material.id,userId:users.student.id}}),1);
    await m.material.update({where:{id:material.id},data:{status:'PUBLISHED'}});assert.deepEqual((await put(material.id,student)).body,favorite);
