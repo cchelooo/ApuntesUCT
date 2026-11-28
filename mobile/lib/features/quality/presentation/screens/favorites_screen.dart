@@ -91,10 +91,10 @@ class FavoritesScreen extends ConsumerWidget {
       body: Column(
         children: [
           // Banner informativo de preparación visual (Criterio 4)
-          _PreparationNoticeBanner(noticeText: FavoritesFixtures.preparationNotice),
-          Expanded(
-            child: _buildBody(context, ref, state),
+          _PreparationNoticeBanner(
+            noticeText: FavoritesFixtures.preparationNotice,
           ),
+          Expanded(child: _buildBody(context, ref, state)),
         ],
       ),
     );
@@ -104,15 +104,12 @@ class FavoritesScreen extends ConsumerWidget {
     switch (state.status) {
       case FavoritesStatus.initial:
       case FavoritesStatus.loading:
-        return const LoadingState(
-          message: 'Cargando favoritos guardados...',
-        );
+        return const LoadingState(message: 'Cargando favoritos guardados...');
 
       case FavoritesStatus.error:
         return ErrorState(
           title: 'No pudimos cargar tus favoritos',
-          message: state.errorMessage ??
-              'Ocurrió un error inesperado al consultar tus materiales guardados.',
+          message: state.errorMessage ?? 'Ocurrió un error inesperado al consultar tus materiales guardados.',
           icon: Icons.bookmark_remove_rounded,
           onRetry: () => ref.read(favoritesProvider.notifier).retry(),
         );
@@ -125,8 +122,7 @@ class FavoritesScreen extends ConsumerWidget {
               children: [
                 const EmptyState(
                   title: 'Sin favoritos guardados',
-                  subtitle:
-                      'Los materiales que marques como favoritos aparecerán aquí para que accedas a ellos rápidamente.',
+                  subtitle: 'Los materiales que marques como favoritos aparecerán aquí para que accedas a ellos rápidamente.',
                   icon: Icons.bookmark_border_rounded,
                 ),
                 const SizedBox(height: 16),
@@ -148,8 +144,7 @@ class FavoritesScreen extends ConsumerWidget {
         if (state.items.isEmpty) {
           return const EmptyState(
             title: 'Sin favoritos guardados',
-            subtitle:
-                'Los materiales que marques como favoritos aparecerán aquí para que accedas a ellos rápidamente.',
+            subtitle: 'Los materiales que marques como favoritos aparecerán aquí para que accedas a ellos rápidamente.',
             icon: Icons.bookmark_border_rounded,
           );
         }

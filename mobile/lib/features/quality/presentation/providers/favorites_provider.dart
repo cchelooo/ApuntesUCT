@@ -10,21 +10,10 @@ import '../../domain/models/favorite_item.dart';
 import '../../domain/models/favorite_model.dart';
 
 /// Estados posibles de la pantalla de favoritos (Criterio 1: carga, datos, vacío, error).
-enum FavoritesStatus {
-  initial,
-  loading,
-  data,
-  empty,
-  error,
-}
+enum FavoritesStatus { initial, loading, data, empty, error }
 
 /// Escenarios de prueba explícitos para verificación visual en fase de preparación (S3-M09).
-enum FavoritesDemoScenario {
-  withData,
-  empty,
-  error,
-  loading,
-}
+enum FavoritesDemoScenario { withData, empty, error, loading }
 
 /// Estado inmutable de la pantalla de favoritos.
 class FavoritesState {
@@ -86,13 +75,13 @@ class FavoritesState {
 
   @override
   int get hashCode => Object.hash(
-        status,
-        items.length,
-        errorMessage,
-        activeUserId,
-        isPreparationMode,
-        currentScenario,
-      );
+    status,
+    items.length,
+    errorMessage,
+    activeUserId,
+    isPreparationMode,
+    currentScenario,
+  );
 }
 
 /// Resuelve el identificador del usuario autenticado activo desde `SessionController` o `authStateProvider`.
@@ -194,10 +183,7 @@ class FavoritesNotifier extends Notifier<FavoritesState> {
   Future<void> loadFavorites() async {
     final userId = state.activeUserId;
     if (userId == null) {
-      state = state.copyWith(
-        status: FavoritesStatus.empty,
-        items: const [],
-      );
+      state = state.copyWith(status: FavoritesStatus.empty, items: const []);
       return;
     }
     await _applyScenario(state.currentScenario, userId: userId);
@@ -270,8 +256,9 @@ class FavoritesNotifier extends Notifier<FavoritesState> {
   void removeLocalFavorite(String materialId) {
     _confirmedAdded.remove(materialId);
     _confirmedRemoved.add(materialId);
-    final updated =
-        state.items.where((item) => item.materialId != materialId).toList();
+    final updated = state.items
+        .where((item) => item.materialId != materialId)
+        .toList();
     state = state.copyWith(
       items: List<FavoriteItem>.unmodifiable(updated),
       status: updated.isEmpty ? FavoritesStatus.empty : FavoritesStatus.data,
@@ -307,9 +294,7 @@ class FavoritesNotifier extends Notifier<FavoritesState> {
 
     switch (scenario) {
       case FavoritesDemoScenario.loading:
-        state = state.copyWith(
-          status: FavoritesStatus.loading,
-        );
+        state = state.copyWith(status: FavoritesStatus.loading);
         break;
       case FavoritesDemoScenario.withData:
         final items = _composeConfirmedItems();
@@ -330,8 +315,7 @@ class FavoritesNotifier extends Notifier<FavoritesState> {
         state = state.copyWith(
           status: FavoritesStatus.error,
           items: const [],
-          errorMessage:
-              'No fue posible conectar con el servicio de favoritos. Verifica tu conexión e intenta nuevamente.',
+          errorMessage: 'No fue posible conectar con el servicio de favoritos. Verifica tu conexión e intenta nuevamente.',
         );
         break;
     }

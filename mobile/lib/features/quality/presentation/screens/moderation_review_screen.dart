@@ -7,9 +7,12 @@ import '../../../../core/errors/api_exception.dart';
 import '../../../materials/data/material_file_handler.dart';
 import '../../../materials/domain/models/material_version.dart';
 import '../../domain/models/moderation_material_detail.dart';
+import '../../domain/models/moderation_model.dart';
+import '../providers/moderation_decision_provider.dart';
 import '../providers/moderation_review_provider.dart';
+import '../widgets/moderation_decision_dialog.dart';
 
-/// Vista de solo lectura de moderación para inspeccionar un material pendiente (#410).
+/// Vista de revisión y resolución inicial de moderación (#410 / #411).
 class ModerationReviewScreen extends ConsumerStatefulWidget {
   final ModerationMaterialDetail detail;
 
@@ -135,6 +138,40 @@ class _ModerationReviewScreenState
     }
   }
 
+  Future<void> _handleDecision(
+    ModerationAction action,
+    ModerationMaterialDetail effectiveDetail,
+  ) async {
+    final currentDecisionState = ref.read(
+      moderationDecisionProvider(effectiveDetail.materialId),
+    );
+    if (currentDecisionState.isSubmitting || !effectiveDetail.isPendingReview) {
+      return;
+    }
+
+    final confirmation = await ModerationDecisionDialog.show(
+      context,
+      action: action,
+      materialTitle: effectiveDetail.title,
+    );
+    if (!mounted || confirmation == null) return;
+
+    final applied = await ref
+        .read(moderationDecisionProvider(effectiveDetail.materialId).notifier)
+        .submitDecision(
+          materialId: effectiveDetail.materialId,
+          action: confirmation.action,
+          expectedRevision: effectiveDetail.revision,
+          reason: confirmation.reason,
+        );
+
+    if (!mounted || applied == null) return;
+    final label = applied.status == QualityMaterialStatus.published
+        ? 'Material aprobado y publicado.'
+        : 'Material rechazado correctamente.';
+    _showSnackBar(label);
+  }
+
   void _goBackToQueue(BuildContext context) {
     if (context.canPop()) {
       context.pop();
@@ -147,7 +184,18 @@ class _ModerationReviewScreenState
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
-    final detail = widget.detail;
+    final decisionState = ref.watch(
+      moderationDecisionProvider(widget.detail.materialId),
+    );
+    final resolved = decisionState.resolvedMaterial;
+    final detail = resolved != null
+        ? widget.detail.copyWith(
+            status: resolved.status.code,
+            verified: resolved.verified,
+            revision: resolved.revision,
+          )
+        : widget.detail;
+
     final currentVersion = detail.currentVersion;
     final downloadState = ref.watch(moderationMaterialDownloadProvider);
     final latestDownload = downloadState.asData?.value;
@@ -205,25 +253,7 @@ class _ModerationReviewScreenState
                     padding: EdgeInsets.zero,
                     visualDensity: VisualDensity.compact,
                   ),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 4,
-                  ),
-                  decoration: BoxDecoration(
-                    color: Colors.amber.withValues(alpha: 0.18),
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: Text(
-                    detail.status.trim().toUpperCase() == 'PENDING_REVIEW'
-                        ? 'EN REVISIÓN'
-                        : detail.status.toUpperCase(),
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: Colors.amber.shade900,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ),
+                _buildStatusBadge(context, detail.status),
               ],
             ),
             const SizedBox(height: 12),
@@ -351,31 +381,10 @@ class _ModerationReviewScreenState
               ),
             ],
             const SizedBox(height: 24),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: colorScheme.surfaceContainerLow,
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: colorScheme.outlineVariant),
-              ),
-              child: Row(
-                children: [
-                  Icon(
-                    Icons.verified_user_outlined,
-                    size: 20,
-                    color: colorScheme.primary,
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      'Modo inspección de moderación: verifica el contenido antes de emitir una resolución.',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+            _buildDecisionSection(
+              context,
+              detail: detail,
+              decisionState: decisionState,
             ),
             const SizedBox(height: 16),
             OutlinedButton.icon(
@@ -384,6 +393,214 @@ class _ModerationReviewScreenState
               icon: const Icon(Icons.arrow_back),
               label: const Text('Volver a la cola'),
             ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStatusBadge(BuildContext context, String rawStatus) {
+    final theme = Theme.of(context);
+    final normalized = rawStatus.trim().toUpperCase();
+
+    final (String label, Color bg, Color fg) = switch (normalized) {
+      'PUBLISHED' => (
+        'PUBLICADO',
+        Colors.green.withValues(alpha: 0.16),
+        Colors.green.shade900,
+      ),
+      'REJECTED' => (
+        'RECHAZADO',
+        Colors.red.withValues(alpha: 0.16),
+        Colors.red.shade900,
+      ),
+      'PENDING_REVIEW' => (
+        'EN REVISIÓN',
+        Colors.amber.withValues(alpha: 0.18),
+        Colors.amber.shade900,
+      ),
+      _ => (
+        normalized,
+        Colors.grey.withValues(alpha: 0.18),
+        Colors.grey.shade800,
+      ),
+    };
+
+    return Container(
+      key: const Key('moderation_review_status_badge'),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Text(
+        label,
+        style: theme.textTheme.labelSmall?.copyWith(
+          color: fg,
+          fontWeight: FontWeight.bold,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDecisionSection(
+    BuildContext context, {
+    required ModerationMaterialDetail detail,
+    required ModerationDecisionState decisionState,
+  }) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final isSubmitting = decisionState.isSubmitting;
+    final isApproveLoading =
+        isSubmitting && decisionState.activeAction == ModerationAction.approve;
+    final isRejectLoading =
+        isSubmitting && decisionState.activeAction == ModerationAction.reject;
+
+    return Card(
+      margin: EdgeInsets.zero,
+      color: colorScheme.surfaceContainerLow,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: colorScheme.outlineVariant),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  Icons.verified_user_outlined,
+                  size: 20,
+                  color: colorScheme.primary,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Resolución de moderación',
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              detail.isPendingReview
+                  ? 'Verifica el contenido antes de aprobar su publicación o rechazarlo con un motivo.'
+                  : 'Este material ya cuenta con una resolución registrada.',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: colorScheme.onSurfaceVariant,
+              ),
+            ),
+            if (decisionState.errorMessage != null) ...[
+              const SizedBox(height: 12),
+              Container(
+                key: const Key('moderation_decision_error_banner'),
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: colorScheme.errorContainer,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      decisionState.isStaleConflict
+                          ? Icons.sync_problem_outlined
+                          : Icons.error_outline,
+                      size: 18,
+                      color: colorScheme.onErrorContainer,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        decisionState.errorMessage!,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: colorScheme.onErrorContainer,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+            if (decisionState.isResolved) ...[
+              const SizedBox(height: 12),
+              Container(
+                key: const Key('moderation_decision_success_banner'),
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: Colors.green.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: Colors.green.withValues(alpha: 0.4),
+                  ),
+                ),
+                child: Text(
+                  detail.status.toUpperCase() == 'PUBLISHED'
+                      ? 'Resolución confirmada: material PUBLICADO.'
+                      : 'Resolución confirmada: material RECHAZADO.',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: Colors.green.shade900,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+            if (detail.isPendingReview && !decisionState.isStaleConflict) ...[
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      key: const Key('moderation_reject_button'),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: colorScheme.error,
+                        side: BorderSide(color: colorScheme.error),
+                      ),
+                      onPressed: isSubmitting
+                          ? null
+                          : () => _handleDecision(
+                              ModerationAction.reject,
+                              detail,
+                            ),
+                      icon: isRejectLoading
+                          ? const SizedBox.square(
+                              dimension: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.cancel_outlined),
+                      label: Text(
+                        isRejectLoading ? 'Rechazando...' : 'Rechazar',
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: FilledButton.icon(
+                      key: const Key('moderation_approve_button'),
+                      onPressed: isSubmitting
+                          ? null
+                          : () => _handleDecision(
+                              ModerationAction.approve,
+                              detail,
+                            ),
+                      icon: isApproveLoading
+                          ? const SizedBox.square(
+                              dimension: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.check_circle_outline),
+                      label: Text(
+                        isApproveLoading ? 'Aprobando...' : 'Aprobar',
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
           ],
         ),
       ),

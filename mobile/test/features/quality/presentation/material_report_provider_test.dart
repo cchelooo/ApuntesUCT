@@ -23,8 +23,7 @@ class _ReportGatewayAdapter implements HttpClientAdapter {
   int statusCode;
   final List<RequestOptions> requests = [];
 
-  RequestOptions? get lastRequest =>
-      requests.isEmpty ? null : requests.last;
+  RequestOptions? get lastRequest => requests.isEmpty ? null : requests.last;
 
   @override
   Future<ResponseBody> fetch(
@@ -58,9 +57,7 @@ void main() {
     final storage = MemorySessionStorage();
     final sessionController = SessionController(storage);
     final generation = sessionController.beginLogin();
-    final loginPayload = loginFixture(
-      email: 'estudiante@alu.uct.cl',
-    );
+    final loginPayload = loginFixture(email: 'estudiante@alu.uct.cl');
     await sessionController.accept(
       AuthSession.fromLogin(loginPayload, DateTime.now().toUtc()),
       generation,
@@ -97,131 +94,117 @@ void main() {
   }
 
   group('Issue #406: Conexión del envío de reportes con Quality (S3-M19)', () {
-    test(
-      'Criterio 1, 2 y 3: Envía el reporte por Gateway con materialId real, sesión compartida y cuerpo contractual',
-      () async {
-        final adapter = _ReportGatewayAdapter({
-          'id': reportUuid,
-          'materialId': materialUuid,
-          'userId': userUuid,
-          'reason': 'BROKEN_RESOURCE',
-          'details': 'El enlace al documento devuelve 404.',
-          'status': 'OPEN',
-          'resolutionNote': null,
-          'createdAt': '2026-11-21T15:00:00Z',
-          'updatedAt': '2026-11-21T15:00:00Z',
-        }, statusCode: 201);
+    test('Criterio 1, 2 y 3: Envía el reporte por Gateway con materialId real, sesión compartida y cuerpo contractual', () async {
+      final adapter = _ReportGatewayAdapter({
+        'id': reportUuid,
+        'materialId': materialUuid,
+        'userId': userUuid,
+        'reason': 'BROKEN_RESOURCE',
+        'details': 'El enlace al documento devuelve 404.',
+        'status': 'OPEN',
+        'resolutionNote': null,
+        'createdAt': '2026-11-21T15:00:00Z',
+        'updatedAt': '2026-11-21T15:00:00Z',
+      }, statusCode: 201);
 
-        final container = await createAuthenticatedContainer(adapter);
-        final notifier = container.read(
-          materialReportProvider(materialUuid).notifier,
-        );
+      final container = await createAuthenticatedContainer(adapter);
+      final notifier = container.read(
+        materialReportProvider(materialUuid).notifier,
+      );
 
-        final created = await notifier.submit(
-          materialId: materialUuid,
-          motive: ReportMotive.brokenResource,
-          details: '  El enlace al documento devuelve 404.  ',
-        );
+      final created = await notifier.submit(
+        materialId: materialUuid,
+        motive: ReportMotive.brokenResource,
+        details: '  El enlace al documento devuelve 404.  ',
+      );
 
-        expect(created, isNotNull);
-        expect(created!.id, reportUuid);
-        expect(created.materialId, materialUuid);
-        expect(created.reason, ReportReason.brokenResource);
-        expect(created.status, ReportStatus.open);
+      expect(created, isNotNull);
+      expect(created!.id, reportUuid);
+      expect(created.materialId, materialUuid);
+      expect(created.reason, ReportReason.brokenResource);
+      expect(created.status, ReportStatus.open);
 
-        final req = adapter.lastRequest;
-        expect(req?.method, 'POST');
-        expect(req?.path, '/quality/materials/$materialUuid/reports');
-        expect(
-          req?.headers['Authorization'] as String?,
-          startsWith('Bearer '),
-        );
-        expect(req?.headers['Idempotency-Key'], isNotNull);
-        expect(req?.data, {
-          'reason': 'BROKEN_RESOURCE',
-          'details': 'El enlace al documento devuelve 404.',
-        });
+      final req = adapter.lastRequest;
+      expect(req?.method, 'POST');
+      expect(req?.path, '/quality/materials/$materialUuid/reports');
+      expect(req?.headers['Authorization'] as String?, startsWith('Bearer '));
+      expect(req?.headers['Idempotency-Key'], isNotNull);
+      expect(req?.data, {
+        'reason': 'BROKEN_RESOURCE',
+        'details': 'El enlace al documento devuelve 404.',
+      });
 
-        final state = container.read(materialReportProvider(materialUuid));
-        expect(state.isSuccess, isTrue);
-        expect(state.submittedReport?.id, reportUuid);
-      },
-    );
+      final state = container.read(materialReportProvider(materialUuid));
+      expect(state.isSuccess, isTrue);
+      expect(state.submittedReport?.id, reportUuid);
+    });
 
-    test(
-      'Criterio 4: Un rechazo o servicio caído no se convierte en un reporte guardado localmente',
-      () async {
-        final adapter = _ReportGatewayAdapter({
-          'statusCode': 503,
-          'code': 'DEPENDENCY_UNAVAILABLE',
-          'message': 'Quality Service no disponible.',
-          'requestId': '11111111-1111-4111-8111-111111111111',
-        }, statusCode: 503);
+    test('Criterio 4: Un rechazo o servicio caído no se convierte en un reporte guardado localmente', () async {
+      final adapter = _ReportGatewayAdapter({
+        'statusCode': 503,
+        'code': 'DEPENDENCY_UNAVAILABLE',
+        'message': 'Quality Service no disponible.',
+        'requestId': '11111111-1111-4111-8111-111111111111',
+      }, statusCode: 503);
 
-        final container = await createAuthenticatedContainer(adapter);
-        final notifier = container.read(
-          materialReportProvider(materialUuid).notifier,
-        );
+      final container = await createAuthenticatedContainer(adapter);
+      final notifier = container.read(
+        materialReportProvider(materialUuid).notifier,
+      );
 
-        final result = await notifier.submit(
-          materialId: materialUuid,
-          motive: ReportMotive.copyright,
-          details: 'Copia textual sin permiso',
-        );
+      final result = await notifier.submit(
+        materialId: materialUuid,
+        motive: ReportMotive.copyright,
+        details: 'Copia textual sin permiso',
+      );
 
-        expect(result, isNull);
-        final state = container.read(materialReportProvider(materialUuid));
-        expect(state.isSuccess, isFalse);
-        expect(state.submittedReport, isNull);
-        expect(state.hasError, isTrue);
-        expect(state.statusCode, 503);
-        expect(state.errorCode, 'DEPENDENCY_UNAVAILABLE');
-      },
-    );
+      expect(result, isNull);
+      final state = container.read(materialReportProvider(materialUuid));
+      expect(state.isSuccess, isFalse);
+      expect(state.submittedReport, isNull);
+      expect(state.hasError, isTrue);
+      expect(state.statusCode, 503);
+      expect(state.errorCode, 'DEPENDENCY_UNAVAILABLE');
+    });
 
-    test(
-      'Cambiar o cerrar sesión reinicia el estado del reporte y evita conservar datos de otra cuenta',
-      () async {
-        final adapter = _ReportGatewayAdapter({
-          'id': reportUuid,
-          'materialId': materialUuid,
-          'userId': userUuid,
-          'reason': 'INAPPROPRIATE_CONTENT',
-          'details': null,
-          'status': 'OPEN',
-          'resolutionNote': null,
-          'createdAt': '2026-11-21T15:00:00Z',
-          'updatedAt': '2026-11-21T15:00:00Z',
-        }, statusCode: 201);
+    test('Cambiar o cerrar sesión reinicia el estado del reporte y evita conservar datos de otra cuenta', () async {
+      final adapter = _ReportGatewayAdapter({
+        'id': reportUuid,
+        'materialId': materialUuid,
+        'userId': userUuid,
+        'reason': 'INAPPROPRIATE_CONTENT',
+        'details': null,
+        'status': 'OPEN',
+        'resolutionNote': null,
+        'createdAt': '2026-11-21T15:00:00Z',
+        'updatedAt': '2026-11-21T15:00:00Z',
+      }, statusCode: 201);
 
-        final container = await createAuthenticatedContainer(adapter);
-        final sub = container.listen(
-          materialReportProvider(materialUuid),
-          (_, _) {},
-        );
-        addTearDown(sub.close);
+      final container = await createAuthenticatedContainer(adapter);
+      final sub = container.listen(
+        materialReportProvider(materialUuid),
+        (_, _) {},
+      );
+      addTearDown(sub.close);
 
-        await container
-            .read(materialReportProvider(materialUuid).notifier)
-            .submit(
-              materialId: materialUuid,
-              motive: ReportMotive.inappropriateContent,
-            );
+      await container
+          .read(materialReportProvider(materialUuid).notifier)
+          .submit(
+            materialId: materialUuid,
+            motive: ReportMotive.inappropriateContent,
+          );
 
-        expect(
-          container.read(materialReportProvider(materialUuid)).isSuccess,
-          isTrue,
-        );
+      expect(
+        container.read(materialReportProvider(materialUuid)).isSuccess,
+        isTrue,
+      );
 
-        await container.read(sessionControllerProvider).clear();
+      await container.read(sessionControllerProvider).clear();
 
-        final afterLogout = container.read(
-          materialReportProvider(materialUuid),
-        );
-        expect(afterLogout.isIdle, isTrue);
-        expect(afterLogout.submittedReport, isNull);
-      },
-    );
+      final afterLogout = container.read(materialReportProvider(materialUuid));
+      expect(afterLogout.isIdle, isTrue);
+      expect(afterLogout.submittedReport, isNull);
+    });
 
     testWidgets(
       'MaterialReportForm conectado a materialReportProvider envía al Gateway real y notifica onReportCreated',
@@ -360,39 +343,41 @@ void main() {
         );
 
         final requests = <RequestOptions>[];
-        final dio = Dio(
-          BaseOptions(
-            baseUrl: 'https://gateway.example.test/api/v1',
-            headers: {
-              'Content-Type': 'application/json',
-              'Accept': 'application/json',
-            },
-          ),
-        )..httpClientAdapter = _CallbackHttpAdapter((options) {
-          requests.add(options);
-          if (requests.length == 1) {
-            return firstRequestCompleter.future;
-          }
-          return Future.value(
-            ResponseBody.fromString(
-              jsonEncode({
-                'id': reportUuid,
-                'materialId': materialUuid,
-                'userId': userUuid,
-                'reason': 'BROKEN_RESOURCE',
-                'details': 'Enlace caído.',
-                'status': 'OPEN',
-                'resolutionNote': null,
-                'createdAt': '2026-11-26T16:00:00Z',
-                'updatedAt': '2026-11-26T16:00:00Z',
-              }),
-              201,
-              headers: {
-                Headers.contentTypeHeader: [Headers.jsonContentType],
-              },
-            ),
-          );
-        });
+        final dio =
+            Dio(
+                BaseOptions(
+                  baseUrl: 'https://gateway.example.test/api/v1',
+                  headers: {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json',
+                  },
+                ),
+              )
+              ..httpClientAdapter = _CallbackHttpAdapter((options) {
+                requests.add(options);
+                if (requests.length == 1) {
+                  return firstRequestCompleter.future;
+                }
+                return Future.value(
+                  ResponseBody.fromString(
+                    jsonEncode({
+                      'id': reportUuid,
+                      'materialId': materialUuid,
+                      'userId': userUuid,
+                      'reason': 'BROKEN_RESOURCE',
+                      'details': 'Enlace caído.',
+                      'status': 'OPEN',
+                      'resolutionNote': null,
+                      'createdAt': '2026-11-26T16:00:00Z',
+                      'updatedAt': '2026-11-26T16:00:00Z',
+                    }),
+                    201,
+                    headers: {
+                      Headers.contentTypeHeader: [Headers.jsonContentType],
+                    },
+                  ),
+                );
+              });
 
         final apiClient = ApiClient(
           baseUrl: 'https://gateway.example.test/api/v1',
@@ -502,18 +487,20 @@ void main() {
         );
 
         final requests = <RequestOptions>[];
-        final dio = Dio(
-          BaseOptions(
-            baseUrl: 'https://gateway.example.test/api/v1',
-            headers: {
-              'Content-Type': 'application/json',
-              'Accept': 'application/json',
-            },
-          ),
-        )..httpClientAdapter = _CallbackHttpAdapter((options) {
-          requests.add(options);
-          return firstRequestCompleter.future;
-        });
+        final dio =
+            Dio(
+                BaseOptions(
+                  baseUrl: 'https://gateway.example.test/api/v1',
+                  headers: {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json',
+                  },
+                ),
+              )
+              ..httpClientAdapter = _CallbackHttpAdapter((options) {
+                requests.add(options);
+                return firstRequestCompleter.future;
+              });
 
         final apiClient = ApiClient(
           baseUrl: 'https://gateway.example.test/api/v1',
@@ -617,18 +604,20 @@ void main() {
         final initialJwt = sessionController.current?.accessToken;
 
         final requests = <RequestOptions>[];
-        final dio = Dio(
-          BaseOptions(
-            baseUrl: 'https://gateway.example.test/api/v1',
-            headers: {
-              'Content-Type': 'application/json',
-              'Accept': 'application/json',
-            },
-          ),
-        )..httpClientAdapter = _CallbackHttpAdapter((options) {
-          requests.add(options);
-          return firstRequestCompleter.future;
-        });
+        final dio =
+            Dio(
+                BaseOptions(
+                  baseUrl: 'https://gateway.example.test/api/v1',
+                  headers: {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json',
+                  },
+                ),
+              )
+              ..httpClientAdapter = _CallbackHttpAdapter((options) {
+                requests.add(options);
+                return firstRequestCompleter.future;
+              });
 
         final apiClient = ApiClient(
           baseUrl: 'https://gateway.example.test/api/v1',
@@ -717,158 +706,157 @@ void main() {
       },
     );
 
-    test(
-      'Regresión respuesta tardía con otro envío en curso: Una respuesta tardía del envío anterior NO modifica el estado mientras hay un nuevo envío vigente',
-      () async {
-        final firstCompleter = Completer<ResponseBody>();
-        final secondCompleter = Completer<ResponseBody>();
-        var callCount = 0;
+    test('Regresión respuesta tardía con otro envío en curso: Una respuesta tardía del envío anterior NO modifica el estado mientras hay un nuevo envío vigente', () async {
+      final firstCompleter = Completer<ResponseBody>();
+      final secondCompleter = Completer<ResponseBody>();
+      var callCount = 0;
 
-        final storage = MemorySessionStorage();
-        final sessionController = SessionController(storage);
-        final gen1 = sessionController.beginLogin();
-        await sessionController.accept(
-          AuthSession.fromLogin(
-            loginFixture(email: 'estudiante@alu.uct.cl'),
-            DateTime.now().toUtc(),
+      final storage = MemorySessionStorage();
+      final sessionController = SessionController(storage);
+      final gen1 = sessionController.beginLogin();
+      await sessionController.accept(
+        AuthSession.fromLogin(
+          loginFixture(email: 'estudiante@alu.uct.cl'),
+          DateTime.now().toUtc(),
+        ),
+        gen1,
+      );
+
+      final dio =
+          Dio(
+              BaseOptions(
+                baseUrl: 'https://gateway.example.test/api/v1',
+                headers: {
+                  'Content-Type': 'application/json',
+                  'Accept': 'application/json',
+                },
+              ),
+            )
+            ..httpClientAdapter = _CallbackHttpAdapter((_) {
+              callCount++;
+              if (callCount == 1) {
+                return firstCompleter.future;
+              }
+              return secondCompleter.future;
+            });
+
+      final apiClient = ApiClient(
+        baseUrl: 'https://gateway.example.test/api/v1',
+        customDio: dio,
+        session: sessionController,
+      );
+
+      final container = ProviderContainer(
+        overrides: [
+          sessionControllerProvider.overrideWithValue(sessionController),
+          apiclientProvider.overrideWithValue(apiClient),
+        ],
+      );
+      final sub = container.listen(
+        materialReportProvider(materialUuid),
+        (_, _) {},
+      );
+      addTearDown(() {
+        sub.close();
+        sessionController.dispose();
+        dio.close(force: true);
+        container.dispose();
+      });
+
+      // 1. Primer envío en la sesión 1 (queda en vuelo)
+      final firstFuture = container
+          .read(materialReportProvider(materialUuid).notifier)
+          .submit(
+            materialId: materialUuid,
+            motive: ReportMotive.brokenResource,
+            details: 'Primer envío.',
+          );
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(
+        container.read(materialReportProvider(materialUuid)).isSubmitting,
+        isTrue,
+      );
+
+      // 2. Cambio de sesión -> desbloquea el formulario para permitir un nuevo envío
+      final gen2 = sessionController.beginLogin();
+      await sessionController.accept(
+        AuthSession.fromLogin(
+          loginFixture(
+            email: 'estudiante@alu.uct.cl',
+            lifetime: const Duration(hours: 2),
           ),
-          gen1,
-        );
+          DateTime.now().toUtc(),
+        ),
+        gen2,
+      );
+      expect(
+        container.read(materialReportProvider(materialUuid)).isSubmitting,
+        isFalse,
+      );
 
-        final dio = Dio(
-          BaseOptions(
-            baseUrl: 'https://gateway.example.test/api/v1',
-            headers: {
-              'Content-Type': 'application/json',
-              'Accept': 'application/json',
-            },
-          ),
-        )..httpClientAdapter = _CallbackHttpAdapter((_) {
-          callCount++;
-          if (callCount == 1) {
-            return firstCompleter.future;
-          }
-          return secondCompleter.future;
-        });
+      // 3. Segundo envío en la sesión 2 (queda en curso como operación vigente)
+      final secondFuture = container
+          .read(materialReportProvider(materialUuid).notifier)
+          .submit(
+            materialId: materialUuid,
+            motive: ReportMotive.copyright,
+            details: 'Segundo envío vigente.',
+          );
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(
+        container.read(materialReportProvider(materialUuid)).isSubmitting,
+        isTrue,
+      );
 
-        final apiClient = ApiClient(
-          baseUrl: 'https://gateway.example.test/api/v1',
-          customDio: dio,
-          session: sessionController,
-        );
+      // 4. Llega la respuesta tardía (502) del primer envío mientras el segundo está en curso
+      firstCompleter.complete(
+        ResponseBody.fromString(
+          jsonEncode({
+            'statusCode': 502,
+            'code': 'DEPENDENCY_INVALID_RESPONSE',
+            'message': 'Fallo tardío del primer envío.',
+          }),
+          502,
+          headers: {
+            Headers.contentTypeHeader: [Headers.jsonContentType],
+          },
+        ),
+      );
+      expect(await firstFuture, isNull);
 
-        final container = ProviderContainer(
-          overrides: [
-            sessionControllerProvider.overrideWithValue(sessionController),
-            apiclientProvider.overrideWithValue(apiClient),
-          ],
-        );
-        final sub = container.listen(
-          materialReportProvider(materialUuid),
-          (_, _) {},
-        );
-        addTearDown(() {
-          sub.close();
-          sessionController.dispose();
-          dio.close(force: true);
-          container.dispose();
-        });
+      // El segundo envío sigue en curso y NO fue sobrescrito por el 502 tardío
+      final midState = container.read(materialReportProvider(materialUuid));
+      expect(midState.isSubmitting, isTrue);
+      expect(midState.hasError, isFalse);
 
-        // 1. Primer envío en la sesión 1 (queda en vuelo)
-        final firstFuture = container
-            .read(materialReportProvider(materialUuid).notifier)
-            .submit(
-              materialId: materialUuid,
-              motive: ReportMotive.brokenResource,
-              details: 'Primer envío.',
-            );
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-        expect(
-          container.read(materialReportProvider(materialUuid)).isSubmitting,
-          isTrue,
-        );
+      // 5. Termina exitosamente el segundo envío
+      secondCompleter.complete(
+        ResponseBody.fromString(
+          jsonEncode({
+            'id': reportUuid,
+            'materialId': materialUuid,
+            'userId': userUuid,
+            'reason': 'COPYRIGHT',
+            'details': 'Segundo envío vigente.',
+            'status': 'OPEN',
+            'resolutionNote': null,
+            'createdAt': '2026-11-27T12:00:00Z',
+            'updatedAt': '2026-11-27T12:00:00Z',
+          }),
+          201,
+          headers: {
+            Headers.contentTypeHeader: [Headers.jsonContentType],
+          },
+        ),
+      );
+      final secondResult = await secondFuture;
+      expect(secondResult, isNotNull);
+      expect(secondResult!.id, reportUuid);
 
-        // 2. Cambio de sesión -> desbloquea el formulario para permitir un nuevo envío
-        final gen2 = sessionController.beginLogin();
-        await sessionController.accept(
-          AuthSession.fromLogin(
-            loginFixture(
-              email: 'estudiante@alu.uct.cl',
-              lifetime: const Duration(hours: 2),
-            ),
-            DateTime.now().toUtc(),
-          ),
-          gen2,
-        );
-        expect(
-          container.read(materialReportProvider(materialUuid)).isSubmitting,
-          isFalse,
-        );
-
-        // 3. Segundo envío en la sesión 2 (queda en curso como operación vigente)
-        final secondFuture = container
-            .read(materialReportProvider(materialUuid).notifier)
-            .submit(
-              materialId: materialUuid,
-              motive: ReportMotive.copyright,
-              details: 'Segundo envío vigente.',
-            );
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-        expect(
-          container.read(materialReportProvider(materialUuid)).isSubmitting,
-          isTrue,
-        );
-
-        // 4. Llega la respuesta tardía (502) del primer envío mientras el segundo está en curso
-        firstCompleter.complete(
-          ResponseBody.fromString(
-            jsonEncode({
-              'statusCode': 502,
-              'code': 'DEPENDENCY_INVALID_RESPONSE',
-              'message': 'Fallo tardío del primer envío.',
-            }),
-            502,
-            headers: {
-              Headers.contentTypeHeader: [Headers.jsonContentType],
-            },
-          ),
-        );
-        expect(await firstFuture, isNull);
-
-        // El segundo envío sigue en curso y NO fue sobrescrito por el 502 tardío
-        final midState = container.read(materialReportProvider(materialUuid));
-        expect(midState.isSubmitting, isTrue);
-        expect(midState.hasError, isFalse);
-
-        // 5. Termina exitosamente el segundo envío
-        secondCompleter.complete(
-          ResponseBody.fromString(
-            jsonEncode({
-              'id': reportUuid,
-              'materialId': materialUuid,
-              'userId': userUuid,
-              'reason': 'COPYRIGHT',
-              'details': 'Segundo envío vigente.',
-              'status': 'OPEN',
-              'resolutionNote': null,
-              'createdAt': '2026-11-27T12:00:00Z',
-              'updatedAt': '2026-11-27T12:00:00Z',
-            }),
-            201,
-            headers: {
-              Headers.contentTypeHeader: [Headers.jsonContentType],
-            },
-          ),
-        );
-        final secondResult = await secondFuture;
-        expect(secondResult, isNotNull);
-        expect(secondResult!.id, reportUuid);
-
-        final finalState = container.read(materialReportProvider(materialUuid));
-        expect(finalState.isSuccess, isTrue);
-        expect(finalState.submittedReport?.id, reportUuid);
-      },
-    );
+      final finalState = container.read(materialReportProvider(materialUuid));
+      expect(finalState.isSuccess, isTrue);
+      expect(finalState.submittedReport?.id, reportUuid);
+    });
 
     testWidgets(
       'Regresión cambio de cuenta con formulario abierto: Tras un 401 de A, si entra otra cuenta B se limpia el borrador anterior y no puede enviar con el motivo de A',
@@ -1028,9 +1016,7 @@ void main() {
         await tester.pumpWidget(
           UncontrolledProviderScope(
             container: container,
-            child: MaterialApp(
-              home: MaterialDetailScreen(detail: detail),
-            ),
+            child: MaterialApp(home: MaterialDetailScreen(detail: detail)),
           ),
         );
         await tester.pumpAndSettle();

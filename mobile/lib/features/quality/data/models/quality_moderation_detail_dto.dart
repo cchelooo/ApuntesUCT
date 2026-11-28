@@ -1,7 +1,7 @@
 import '../../../materials/domain/models/material_version.dart';
 import '../../domain/models/moderation_material_detail.dart';
 
-/// DTO privado de Quality Service para el detalle de moderación (#410).
+/// DTO privado de Quality Service para el detalle de moderación (#410 / #411).
 class QualityModerationDetailDto {
   final String? reviewId;
   final String materialId;
@@ -16,6 +16,8 @@ class QualityModerationDetailDto {
   final String materialType;
   final int? academicYear;
   final String status;
+  final bool verified;
+  final int revision;
   final DateTime? submittedAt;
   final int fileSizeBytes;
   final String? mimeType;
@@ -38,6 +40,8 @@ class QualityModerationDetailDto {
     this.materialType = '',
     this.academicYear,
     this.status = 'PENDING_REVIEW',
+    this.verified = false,
+    this.revision = 0,
     this.submittedAt,
     this.fileSizeBytes = 0,
     this.mimeType,
@@ -78,6 +82,17 @@ class QualityModerationDetailDto {
       if (raw is num) return raw.toInt();
       if (raw is String) return int.tryParse(raw.trim());
       return null;
+    }
+
+    bool readBool(String key) {
+      final raw = json[key] ?? nestedMaterial[key];
+      if (raw is bool) return raw;
+      if (raw is String) {
+        final normalized = raw.trim().toLowerCase();
+        if (normalized == 'true') return true;
+        if (normalized == 'false') return false;
+      }
+      return false;
     }
 
     final materialId =
@@ -205,6 +220,8 @@ class QualityModerationDetailDto {
         ? DateTime.tryParse(rawTimestamp)
         : null;
 
+    final parsedRevision = readInt('revision', 'expectedRevision') ?? 0;
+
     return QualityModerationDetailDto(
       reviewId: reviewId,
       materialId: materialId,
@@ -219,6 +236,8 @@ class QualityModerationDetailDto {
       materialType: readString('materialType', 'type') ?? '',
       academicYear: readInt('academicYear', 'year'),
       status: readString('status') ?? 'PENDING_REVIEW',
+      verified: readBool('verified'),
+      revision: parsedRevision < 0 ? 0 : parsedRevision,
       submittedAt: submittedAt,
       fileSizeBytes: readInt('fileSizeBytes', 'fileSize') ?? 0,
       mimeType: readString('mimeType'),
@@ -244,6 +263,8 @@ class QualityModerationDetailDto {
       materialType: materialType,
       academicYear: academicYear,
       status: status,
+      verified: verified,
+      revision: revision,
       submittedAt: submittedAt,
       fileSizeBytes: fileSizeBytes,
       mimeType: mimeType,

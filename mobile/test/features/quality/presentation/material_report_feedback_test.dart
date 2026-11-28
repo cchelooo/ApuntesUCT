@@ -133,10 +133,7 @@ void main() {
         expect(find.text('Reporte enviado'), findsNothing);
 
         // Criterio 4: Intentar tocar repetidamente o invocar submit no dispara solicitudes duplicadas
-        await tester.tap(
-          find.byType(ElevatedButton),
-          warnIfMissed: false,
-        );
+        await tester.tap(find.byType(ElevatedButton), warnIfMissed: false);
         await container
             .read(materialReportProvider(materialUuid).notifier)
             .submit(
@@ -171,10 +168,7 @@ void main() {
 
         // Criterio 2: La confirmación aparece únicamente tras la respuesta exitosa
         expect(find.text('Reporte enviado'), findsOneWidget);
-        expect(
-          find.textContaining('Apuntes de Redes'),
-          findsOneWidget,
-        );
+        expect(find.textContaining('Apuntes de Redes'), findsOneWidget);
         expect(
           find.text('Motivo: Recurso dañado o enlace roto'),
           findsOneWidget,
@@ -308,10 +302,7 @@ void main() {
         expect(find.text('Inicia sesión para enviar'), findsOneWidget);
 
         // 3. Intentar pulsar el botón o invocar submit sin sesión NO envía un POST sin Authorization
-        await tester.tap(
-          find.byType(ElevatedButton),
-          warnIfMissed: false,
-        );
+        await tester.tap(find.byType(ElevatedButton), warnIfMissed: false);
         await container
             .read(materialReportProvider(materialUuid).notifier)
             .submit(

@@ -29,8 +29,7 @@ class MaterialReportSubmissionState {
 
   const MaterialReportSubmissionState.idle() : this();
 
-  const MaterialReportSubmissionState.submitting()
-    : this(isSubmitting: true);
+  const MaterialReportSubmissionState.submitting() : this(isSubmitting: true);
 
   const MaterialReportSubmissionState.success(Report report)
     : this(submittedReport: report);
@@ -183,8 +182,7 @@ class MaterialReportNotifier extends Notifier<MaterialReportSubmissionState> {
     final currentSession = ref.read(sessionControllerProvider).current;
     if (currentSession == null) {
       state = const MaterialReportSubmissionState.error(
-        message:
-            'Tu sesión expiró o no es válida. Debes iniciar sesión nuevamente para enviar el reporte.',
+        message: 'Tu sesión expiró o no es válida. Debes iniciar sesión nuevamente para enviar el reporte.',
         errorCode: 'UNAUTHENTICATED',
         statusCode: 401,
       );

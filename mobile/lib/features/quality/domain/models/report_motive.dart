@@ -29,11 +29,7 @@ enum ReportMotive {
     'Recurso dañado o enlace roto',
     ReportReason.brokenResource,
   ),
-  other(
-    'OTHER',
-    'Otro motivo',
-    ReportReason.other,
-  );
+  other('OTHER', 'Otro motivo', ReportReason.other);
 
   final String code;
   final String label;
