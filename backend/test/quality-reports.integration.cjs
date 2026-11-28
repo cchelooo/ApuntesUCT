@@ -86,11 +86,17 @@ test('Reportes: creación, consulta, resolución, concurrencia y autorización v
    assert.equal((await m.material.findUnique({where:{id:material.id}})).status,'PUBLISHED');
   });
   await t.test('material retirado después del reporte: consulta y resolución sin filtrar contenido',async()=>{
-   const mat=await newMaterial();const r=(await create(mat.id,student)).body;await m.material.update({where:{id:mat.id},data:{status:'WITHDRAWN'}});
-   assert.equal((await http('/reports/'+r.id,student)).status,200);const resolved=await patch(r,admin,'DISMISSED');assert.equal(resolved.status,200);assert.equal(resolved.body.status,'DISMISSED');assert.ok(!('title' in resolved.body));assert.equal((await m.material.findUnique({where:{id:mat.id}})).status,'WITHDRAWN');
+   const mat=await newMaterial();const r=(await create(mat.id,student)).body;await m.material.update({where:{id:mat.id},data:{status:'RETIRED'}});
+   assert.equal((await http('/reports/'+r.id,student)).status,200);const resolved=await patch(r,admin,'DISMISSED');assert.equal(resolved.status,200);assert.equal(resolved.body.status,'DISMISSED');assert.ok(!('title' in resolved.body));assert.equal((await m.material.findUnique({where:{id:mat.id}})).status,'RETIRED');
   });
   await t.test('5 creaciones concurrentes: misma clave, un registro y un historial',async()=>{
    const mat=await newMaterial(),k=randomUUID();const results=await Promise.all(Array.from({length:5},()=>create(mat.id,student,k)));assert.equal(results.filter(r=>r.status===201).length,1);assert.equal(results.filter(r=>r.status===200).length,4);assert.equal(new Set(results.map(r=>r.body.id)).size,1);assert.equal(await q.report.count({where:{materialId:mat.id}}),1);
+   assert.equal(
+    await q.reportHistory.count({
+        where: { reportId: results[0].body.id },
+    }),
+    1,
+    );
   });
   await t.test('la misma clave en usuarios distintos no comparte respuestas',async()=>{
    const mat=await newMaterial(),k=randomUUID();const first=await create(mat.id,student,k);const second=await create(mat.id,other,k);assert.equal(first.status,201);assert.equal(second.status,201);assert.notEqual(first.body.id,second.body.id);assert.equal(second.body.userId,users.other.id);
@@ -115,7 +121,7 @@ test('Reportes: creación, consulta, resolución, concurrencia y autorización v
    await a.user.update({where:{id:users.moderator.id},data:{role:'STUDENT'}});assert.equal((await http('/moderation/reports',moderator)).status,403);await a.user.update({where:{id:users.moderator.id},data:{role:'MODERATOR'}});
   });
   await t.test('reporte legado sin autoría: oculto falla cerrado; público puede conciliarse',async()=>{
-   const mat=await newMaterial(users.author.id,'WITHDRAWN');const legacy=await q.report.create({data:{materialId:mat.id,userId:users.student.id,reason:'OTHER'}});
+   const mat=await newMaterial(users.author.id,'RETIRED');const legacy=await q.report.create({data:{materialId:mat.id,userId:users.student.id,reason:'OTHER'}});
    const r=(await http('/reports/'+legacy.id,student)).body;assert.equal((await patch(r,admin)).status,503);await m.material.update({where:{id:mat.id},data:{status:'PUBLISHED'}});assert.equal((await patch(r,author)).status,403);assert.equal((await patch(r,admin)).status,200);
   });
   await t.test('Material no disponible: nueva creación 503; replay sigue siendo histórico',async()=>{

@@ -1,3 +1,5 @@
+import { QualityErrorFilter } from './infrastructure/moderation/quality-error.filter';
+import { installModerationAudit } from './infrastructure/moderation/access-audit';
 import { HttpAdapterHost } from '@nestjs/core';
 import { ReportRoutingErrorFilter } from './reports/report-error.filter';
 import { INestApplication, ValidationPipe } from '@nestjs/common';
@@ -6,6 +8,8 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 export function setupApp(app: INestApplication): void {
   app.useGlobalFilters(new ReportRoutingErrorFilter(app.get(HttpAdapterHost).httpAdapter));
   app.setGlobalPrefix('api/v1', { exclude: ['health'] });
+  installModerationAudit(app, 'quality-service');
+  app.useGlobalFilters(new QualityErrorFilter());
   app.useGlobalPipes(
     new ValidationPipe({ transform: true, whitelist: true, forbidNonWhitelisted: true }),
   );
@@ -17,6 +21,7 @@ export function setupApp(app: INestApplication): void {
         'no modifican por sí solas el estado público ni verified de Material.',
     )
     .setVersion('0.0.1')
+    .addBearerAuth()
     .addBearerAuth()
     .build();
   const document = SwaggerModule.createDocument(app, config);
