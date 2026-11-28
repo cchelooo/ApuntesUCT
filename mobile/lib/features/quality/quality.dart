@@ -10,3 +10,4 @@ export 'presentation/screens/favorites_screen.dart';
 export 'presentation/widgets/favorite_card.dart';
 export 'presentation/widgets/material_favorite_button.dart';
 export 'presentation/widgets/material_report_form.dart';
+export 'presentation/widgets/material_report_sheet.dart';
