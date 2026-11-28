@@ -236,6 +236,9 @@ class FavoritesNotifier extends Notifier<FavoritesState> {
   String? _submittingAccessToken;
   bool _hasRequestedRepositoryLoad = false;
 
+  /// Indica si el listado ya fue consultado al menos una vez contra el repositorio en la sesión actual.
+  bool get hasLoadedFromRepository => _hasRequestedRepositoryLoad;
+
   @override
   FavoritesState build() {
     ref.onDispose(() => _cancelToken?.cancel());
@@ -254,6 +257,7 @@ class FavoritesNotifier extends Notifier<FavoritesState> {
     if (_trackedUserId != currentUserId) {
       _confirmedAdded.clear();
       _confirmedRemoved.clear();
+      _hasRequestedRepositoryLoad = false;
       _trackedUserId = currentUserId;
     }
 
@@ -450,46 +454,23 @@ class FavoritesNotifier extends Notifier<FavoritesState> {
   List<FavoriteItem> _composeServerPageItems(
     List<Favorite> serverFavorites, {
     List<FavoriteItem> existingPrefix = const [],
-    bool includeSessionConfirmedAdditions = true,
   }) {
     final seenMaterialIds = <String>{};
     final result = <FavoriteItem>[];
 
     for (final prev in existingPrefix) {
-      if (_confirmedRemoved.contains(prev.materialId)) continue;
       if (seenMaterialIds.add(prev.materialId)) {
         result.add(prev);
       }
     }
 
-    final mappedServerItems = <FavoriteItem>[];
-    final serverMaterialIds = <String>{};
     for (final fav in serverFavorites) {
-      if (_confirmedRemoved.contains(fav.materialId)) continue;
-      serverMaterialIds.add(fav.materialId);
       if (seenMaterialIds.add(fav.materialId)) {
         final item = _mapFavoriteToItem(fav);
-        if (_confirmedAdded.containsKey(fav.materialId)) {
-          _confirmedAdded[fav.materialId] = item;
-        }
-        mappedServerItems.add(item);
+        result.add(item);
       }
     }
 
-    if (includeSessionConfirmedAdditions && existingPrefix.isEmpty) {
-      final extraConfirmed = _confirmedAdded.values
-          .where(
-            (item) =>
-                !serverMaterialIds.contains(item.materialId) &&
-                !_confirmedRemoved.contains(item.materialId) &&
-                seenMaterialIds.add(item.materialId),
-          )
-          .toList()
-          .reversed;
-      result.addAll(extraConfirmed);
-    }
-
-    result.addAll(mappedServerItems);
     return List<FavoriteItem>.unmodifiable(result);
   }
 
@@ -551,7 +532,13 @@ class FavoritesNotifier extends Notifier<FavoritesState> {
         return;
       }
 
+      // El listado del servidor es la fuente de verdad al cargar o refrescar:
+      // evita conservar favoritos que fueron eliminados desde otro dispositivo.
       final items = _composeServerPageItems(pageResult.items);
+      if (page == 1) {
+        _confirmedAdded.clear();
+        _confirmedRemoved.clear();
+      }
       final effectiveTotal = pageResult.total < items.length
           ? items.length
           : pageResult.total;
@@ -678,7 +665,6 @@ class FavoritesNotifier extends Notifier<FavoritesState> {
       final mergedItems = _composeServerPageItems(
         pageResult.items,
         existingPrefix: previousItems,
-        includeSessionConfirmedAdditions: false,
       );
 
       state = FavoritesState(
@@ -721,7 +707,7 @@ class FavoritesNotifier extends Notifier<FavoritesState> {
     }
   }
 
-  /// Quita un material de favoritos a través del repositorio de Quality y actualiza el listado (#418, #419).
+  /// Quita un material de favoritos a través del repositorio de Quality y recarga la primera página (#418, #419).
   Future<bool> removeFavorite(String materialId) async {
     final userId = readActiveQualityUserId(ref);
     if (userId == null) {
@@ -736,7 +722,7 @@ class FavoritesNotifier extends Notifier<FavoritesState> {
           readActiveQualityUserId(ref) != userId) {
         return false;
       }
-      syncFavoriteRemoved(materialId);
+      await syncFavoriteRemoved(materialId, reloadFirstPage: true);
       return true;
     } catch (_) {
       return false;
@@ -813,9 +799,18 @@ class FavoritesNotifier extends Notifier<FavoritesState> {
     );
   }
 
-  /// Sincroniza la eliminación confirmada de un favorito sin duplicar ni dejar entradas obsoletas (#418, #419).
-  void syncFavoriteRemoved(String materialId) {
+  /// Sincroniza la eliminación confirmada de un favorito sin duplicar ni dejar entradas obsoletas,
+  /// y vuelve a cargar la primera página del servidor cuando el listado está activo para mantener
+  /// accesibles los elementos de las páginas siguientes (#418, #419).
+  Future<void> syncFavoriteRemoved(
+    String materialId, {
+    bool reloadFirstPage = false,
+  }) async {
     removeLocalFavorite(materialId);
+    final session = ref.read(sessionControllerProvider).current;
+    if (session != null && (reloadFirstPage || _hasRequestedRepositoryLoad)) {
+      await loadFavorites(page: 1, pageSize: state.pageSize);
+    }
   }
 
   /// Elimina un favorito localmente y registra la baja confirmada en la sesión activa.

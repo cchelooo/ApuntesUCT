@@ -29,10 +29,12 @@ class _FavoritesScreenState extends ConsumerState<FavoritesScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final current = ref.read(favoritesProvider);
+      final notifier = ref.read(favoritesProvider.notifier);
       if (!current.isPreparationMode &&
-          current.status == FavoritesStatus.initial &&
-          current.activeUserId != null) {
-        ref.read(favoritesProvider.notifier).loadFavorites();
+          current.activeUserId != null &&
+          (current.status == FavoritesStatus.initial ||
+              !notifier.hasLoadedFromRepository)) {
+        notifier.loadFavorites();
       }
     });
   }

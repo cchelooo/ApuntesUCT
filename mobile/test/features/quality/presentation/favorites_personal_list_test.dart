@@ -256,31 +256,33 @@ void main() {
     );
 
     test(
-      'Criterio 2: Quitar un favorito actualiza la lista sin duplicar ni conservar entradas obsoletas',
+      'Criterio 2: Quitar un favorito actualiza la lista sin duplicar ni conservar entradas obsoletas y recarga la primera página',
       () async {
+        final serverFavorites = <Map<String, dynamic>>[
+          {
+            'id': fav1Uuid,
+            'materialId': mat1Uuid,
+            'createdAt': '2026-11-27T11:00:00Z',
+            'available': true,
+          },
+          {
+            'id': fav2Uuid,
+            'materialId': mat2Uuid,
+            'createdAt': '2026-11-27T11:05:00Z',
+            'available': true,
+          },
+        ];
+
         final adapter = _FavoritesListGatewayAdapter()
           ..handler = (options) async {
             if (options.method == 'GET' &&
                 options.path == '/quality/favorites/me') {
               return ResponseBody.fromString(
                 jsonEncode({
-                  'items': [
-                    {
-                      'id': fav1Uuid,
-                      'materialId': mat1Uuid,
-                      'createdAt': '2026-11-27T11:00:00Z',
-                      'available': true,
-                    },
-                    {
-                      'id': fav2Uuid,
-                      'materialId': mat2Uuid,
-                      'createdAt': '2026-11-27T11:05:00Z',
-                      'available': true,
-                    },
-                  ],
+                  'items': serverFavorites,
                   'page': 1,
                   'pageSize': 20,
-                  'total': 2,
+                  'total': serverFavorites.length,
                 }),
                 200,
                 headers: {
@@ -290,6 +292,9 @@ void main() {
             }
             if (options.method == 'DELETE' &&
                 options.path == '/quality/materials/$mat1Uuid/favorite') {
+              serverFavorites.removeWhere(
+                (item) => item['materialId'] == mat1Uuid,
+              );
               return ResponseBody.fromString('', 204);
             }
             throw StateError('Petición inesperada: ${options.method} ${options.path}');
@@ -409,29 +414,31 @@ void main() {
     testWidgets(
       'Criterio 2 y 4: Conserva navegación por ID, maneja material que dejó de estar disponible (available: false) y permite quitarlo',
       (WidgetTester tester) async {
+        final serverFavorites = <Map<String, dynamic>>[
+          {
+            'id': fav1Uuid,
+            'materialId': mat1Uuid,
+            'createdAt': '2026-11-27T12:00:00Z',
+            'available': true,
+          },
+          {
+            'id': fav3Uuid,
+            'materialId': mat3UnavailableUuid,
+            'createdAt': '2026-11-27T12:05:00Z',
+            'available': false,
+          },
+        ];
+
         final adapter = _FavoritesListGatewayAdapter()
           ..handler = (options) async {
             if (options.method == 'GET' &&
                 options.path == '/quality/favorites/me') {
               return ResponseBody.fromString(
                 jsonEncode({
-                  'items': [
-                    {
-                      'id': fav1Uuid,
-                      'materialId': mat1Uuid,
-                      'createdAt': '2026-11-27T12:00:00Z',
-                      'available': true,
-                    },
-                    {
-                      'id': fav3Uuid,
-                      'materialId': mat3UnavailableUuid,
-                      'createdAt': '2026-11-27T12:05:00Z',
-                      'available': false,
-                    },
-                  ],
+                  'items': serverFavorites,
                   'page': 1,
                   'pageSize': 20,
-                  'total': 2,
+                  'total': serverFavorites.length,
                 }),
                 200,
                 headers: {
@@ -442,6 +449,9 @@ void main() {
             if (options.method == 'DELETE' &&
                 options.path ==
                     '/quality/materials/$mat3UnavailableUuid/favorite') {
+              serverFavorites.removeWhere(
+                (item) => item['materialId'] == mat3UnavailableUuid,
+              );
               return ResponseBody.fromString('', 204);
             }
             return ResponseBody.fromString('{}', 200);
@@ -623,6 +633,132 @@ void main() {
         expect(finalState.activeUserId, equals(userBId));
         expect(finalState.items.length, 1);
         expect(finalState.items.single.materialId, mat2Uuid);
+      },
+    );
+
+    test(
+      'Regresión sincronización multi-dispositivo y paginación al borrar: Usa el servidor como fuente de verdad al refrescar y recarga la primera página tras confirmar una baja',
+      () async {
+        final serverFavorites = <Map<String, dynamic>>[
+          {
+            'id': fav1Uuid,
+            'materialId': mat1Uuid,
+            'createdAt': '2026-11-28T10:00:00Z',
+            'available': true,
+          },
+          {
+            'id': fav2Uuid,
+            'materialId': mat2Uuid,
+            'createdAt': '2026-11-28T10:05:00Z',
+            'available': true,
+          },
+          {
+            'id': fav3Uuid,
+            'materialId': mat3UnavailableUuid,
+            'createdAt': '2026-11-28T10:10:00Z',
+            'available': true,
+          },
+        ];
+
+        final adapter = _FavoritesListGatewayAdapter()
+          ..handler = (options) async {
+            if (options.method == 'GET' &&
+                options.path == '/quality/favorites/me') {
+              final page = options.queryParameters['page'] as int? ?? 1;
+              final pageSize = options.queryParameters['pageSize'] as int? ?? 2;
+              final start = (page - 1) * pageSize;
+              final end = (start + pageSize) > serverFavorites.length
+                  ? serverFavorites.length
+                  : (start + pageSize);
+              final slice = start < serverFavorites.length
+                  ? serverFavorites.sublist(start, end)
+                  : const <Map<String, dynamic>>[];
+
+              return ResponseBody.fromString(
+                jsonEncode({
+                  'items': slice,
+                  'page': page,
+                  'pageSize': pageSize,
+                  'total': serverFavorites.length,
+                }),
+                200,
+                headers: {
+                  Headers.contentTypeHeader: [Headers.jsonContentType],
+                },
+              );
+            }
+            if (options.method == 'DELETE' &&
+                options.path == '/quality/materials/$mat1Uuid/favorite') {
+              serverFavorites.removeWhere(
+                (item) => item['materialId'] == mat1Uuid,
+              );
+              return ResponseBody.fromString('', 204);
+            }
+            throw StateError(
+              'Petición inesperada: ${options.method} ${options.path}',
+            );
+          };
+
+        final container = await createSessionContainer(adapter);
+        final subFavs = container.listen(favoritesProvider, (_, _) {});
+        final subAct2 = container.listen(
+          favoriteActionProvider(mat2Uuid),
+          (_, _) {},
+        );
+        addTearDown(() {
+          subAct2.close();
+          subFavs.close();
+        });
+
+        final notifier = container.read(favoritesProvider.notifier)
+          ..registerMaterialSummary(mat1Summary)
+          ..registerMaterialSummary(mat2Summary)
+          ..registerMaterialSummary(mat3Summary);
+
+        // 1. Cargar primera página con pageSize = 2 -> contiene [mat1Uuid, mat2Uuid], y mat3 está en página 2
+        await notifier.loadFavorites(page: 1, pageSize: 2);
+        expect(
+          container.read(favoritesProvider).items.map((e) => e.materialId).toList(),
+          [mat1Uuid, mat2Uuid],
+        );
+
+        // 2. Borrar mat1Uuid de la primera página -> recarga automáticamente la página 1 desde el servidor,
+        // trayendo mat3UnavailableUuid desde la página siguiente sin que quede inaccesible
+        final removed = await container
+            .read(favoriteActionProvider(mat1Uuid).notifier)
+            .removeFavorite();
+        expect(removed, isTrue);
+
+        final afterDeleteState = container.read(favoritesProvider);
+        expect(
+          afterDeleteState.items.map((e) => e.materialId).toList(),
+          [mat2Uuid, mat3UnavailableUuid],
+        );
+        expect(afterDeleteState.total, 2);
+
+        // 3. Simular que desde otro dispositivo se eliminan todos los favoritos en el servidor
+        // (incluso si mat2Uuid había sido confirmado localmente con syncFavoriteAdded)
+        notifier.syncFavoriteAdded(
+          Favorite(
+            id: fav2Uuid,
+            materialId: mat2Uuid,
+            createdAt: DateTime.utc(2026, 11, 28, 10, 5),
+            available: true,
+          ),
+          summary: mat2Summary,
+        );
+        serverFavorites.clear();
+
+        // Al refrescar, el servidor devuelve lista vacía y actúa como fuente de verdad
+        await notifier.refresh();
+        final afterRemoteClear = container.read(favoritesProvider);
+        expect(afterRemoteClear.items, isEmpty);
+        expect(afterRemoteClear.isEmpty, isTrue);
+        expect(afterRemoteClear.total, 0);
+        expect(
+          container.read(favoriteActionProvider(mat2Uuid)).isFavorite,
+          isFalse,
+        );
       },
     );
   });
