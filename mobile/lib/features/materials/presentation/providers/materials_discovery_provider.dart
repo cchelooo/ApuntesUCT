@@ -12,9 +12,29 @@ import 'package:apuntesuct_mobile/features/materials/domain/repositories/materia
 import 'package:apuntesuct_mobile/features/materials/domain/repositories/search_repository.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+/// Extensión opcional de [MaterialsRepository] que admite `sortBy` y `order` publicados por Search (#420).
+abstract interface class SortableMaterialsRepository
+    extends MaterialsRepository {
+  @override
+  Future<List<MaterialSummary>> getMaterials({
+    String? query,
+    String? subject,
+    String? universityId,
+    String? careerId,
+    String? subjectId,
+    String? professorId,
+    int? year,
+    String? type,
+    String? sortBy,
+    String? order,
+    int page = 1,
+    int pageSize = 10,
+  });
+}
+
 /// Consumo de Discovery mediante Gateway. Los mocks requieren un override
 /// explícito y nunca se usan para recuperar silenciosamente errores HTTP.
-class DioMaterialsDiscoveryRepository implements MaterialsRepository {
+class DioMaterialsDiscoveryRepository implements SortableMaterialsRepository {
   final SearchRepository _searchRepo;
   final MaterialRepository _materialRepo;
   final CatalogSelectorRepository _catalogRepo;
@@ -35,6 +55,8 @@ class DioMaterialsDiscoveryRepository implements MaterialsRepository {
     String? professorId,
     int? year,
     String? type,
+    String? sortBy,
+    String? order,
     int page = 1,
     int pageSize = 10,
   }) async {
@@ -61,6 +83,24 @@ class DioMaterialsDiscoveryRepository implements MaterialsRepository {
     final cleanType = (type != null && type.trim().isNotEmpty)
         ? type.trim()
         : null;
+    final cleanSortBy = (sortBy != null && sortBy.trim().isNotEmpty)
+        ? sortBy.trim()
+        : null;
+    final cleanOrder = (order != null && order.trim().isNotEmpty)
+        ? order.trim()
+        : null;
+
+    if (cleanSortBy != null &&
+        !SearchSortOption.isPublishedSortBy(cleanSortBy)) {
+      throw ArgumentError(
+        'El campo sortBy "$cleanSortBy" no está publicado por Search Service.',
+      );
+    }
+    if (cleanOrder != null && !SearchSortOption.isPublishedOrder(cleanOrder)) {
+      throw ArgumentError(
+        'La dirección order "$cleanOrder" no está publicada por Search Service.',
+      );
+    }
 
     final hasFilter =
         cleanQuery.isNotEmpty ||
@@ -69,9 +109,11 @@ class DioMaterialsDiscoveryRepository implements MaterialsRepository {
         cleanCareerId != null ||
         cleanProfessorId != null ||
         year != null ||
-        cleanType != null;
+        cleanType != null ||
+        cleanSortBy != null ||
+        cleanOrder != null;
 
-    // 1. Si hay texto o algún filtro jerárquico/académico, consultar a Search Service vía Gateway
+    // 1. Si hay texto, algún filtro jerárquico/académico u orden explícito, consultar a Search Service vía Gateway
     if (hasFilter) {
       final pageResult = await _searchRepo.search(
         MaterialSearchQuery(
@@ -82,6 +124,8 @@ class DioMaterialsDiscoveryRepository implements MaterialsRepository {
           professorId: cleanProfessorId,
           year: year,
           type: cleanType,
+          sortBy: cleanSortBy,
+          order: cleanOrder,
         ),
         page: page,
         pageSize: pageSize,
@@ -89,7 +133,7 @@ class DioMaterialsDiscoveryRepository implements MaterialsRepository {
       return pageResult.items;
     }
 
-    // 2. Listado general sin filtros: consultar a Material Service vía Gateway
+    // 2. Listado general sin filtros ni orden personalizado: consultar a Material Service vía Gateway
     final pageResult = await _materialRepo.list(page: page, pageSize: pageSize);
     return pageResult.items;
   }
@@ -142,6 +186,8 @@ class DiscoveryMaterialsState {
   final String? selectedProfessorId;
   final int? selectedYear;
   final String? selectedType;
+  final String? selectedSortBy;
+  final String? selectedOrder;
   final String? selectedUniversityName;
   final String? selectedCareerName;
   final String? selectedSubjectName;
@@ -163,6 +209,8 @@ class DiscoveryMaterialsState {
     this.selectedProfessorId,
     this.selectedYear,
     this.selectedType,
+    this.selectedSortBy,
+    this.selectedOrder,
     this.selectedUniversityName,
     this.selectedCareerName,
     this.selectedSubjectName,
@@ -180,7 +228,21 @@ class DiscoveryMaterialsState {
       (selectedType != null && selectedType!.isNotEmpty) ||
       (selectedSubject != null && selectedSubject!.isNotEmpty);
 
-  bool get isSearchActive => query.trim().isNotEmpty || hasHierarchyFilters;
+  bool get hasCustomSort =>
+      (selectedSortBy != null && selectedSortBy!.isNotEmpty) ||
+      (selectedOrder != null && selectedOrder!.isNotEmpty);
+
+  SearchSortOption? get selectedSortOption =>
+      SearchSortOption.fromQueryParameters(
+        sortBy: selectedSortBy,
+        order: selectedOrder,
+      );
+
+  SearchSortOption get activeSortOption =>
+      selectedSortOption ?? SearchSortOption.newest;
+
+  bool get isSearchActive =>
+      query.trim().isNotEmpty || hasHierarchyFilters || hasCustomSort;
 
   int get activeFiltersCount {
     var count = 0;
@@ -221,6 +283,10 @@ class DiscoveryMaterialsState {
     bool clearYear = false,
     String? selectedType,
     bool clearType = false,
+    String? selectedSortBy,
+    bool clearSortBy = false,
+    String? selectedOrder,
+    bool clearOrder = false,
     String? selectedUniversityName,
     bool clearUniversityName = false,
     String? selectedCareerName,
@@ -257,6 +323,10 @@ class DiscoveryMaterialsState {
           : (selectedProfessorId ?? this.selectedProfessorId),
       selectedYear: clearYear ? null : (selectedYear ?? this.selectedYear),
       selectedType: clearType ? null : (selectedType ?? this.selectedType),
+      selectedSortBy: clearSortBy
+          ? null
+          : (selectedSortBy ?? this.selectedSortBy),
+      selectedOrder: clearOrder ? null : (selectedOrder ?? this.selectedOrder),
       selectedUniversityName: clearUniversityName
           ? null
           : (selectedUniversityName ?? this.selectedUniversityName),
@@ -286,13 +356,12 @@ class DiscoveryMaterialsNotifier extends Notifier<DiscoveryMaterialsState> {
     return state;
   }
 
-  Future<void> _loadInitial() async {
-    final requestId = ++_activeRequestId;
-    state = state.copyWith(isLoadingMore: false, clearError: true);
-    final repo = ref.read(materialsRepositoryProvider);
-
-    try {
-      final results = await repo.getMaterials(
+  Future<List<MaterialSummary>> _fetchFromRepository(
+    MaterialsRepository repo, {
+    required int page,
+  }) {
+    if (repo is SortableMaterialsRepository) {
+      return repo.getMaterials(
         query: state.query,
         subject: state.selectedSubject,
         universityId: state.selectedUniversityId,
@@ -301,13 +370,37 @@ class DiscoveryMaterialsNotifier extends Notifier<DiscoveryMaterialsState> {
         professorId: state.selectedProfessorId,
         year: state.selectedYear,
         type: state.selectedType,
-        page: 1,
+        sortBy: state.selectedSortBy,
+        order: state.selectedOrder,
+        page: page,
         pageSize: pageSize,
       );
+    }
+    return repo.getMaterials(
+      query: state.query,
+      subject: state.selectedSubject,
+      universityId: state.selectedUniversityId,
+      careerId: state.selectedCareerId,
+      subjectId: state.selectedSubjectId,
+      professorId: state.selectedProfessorId,
+      year: state.selectedYear,
+      type: state.selectedType,
+      page: page,
+      pageSize: pageSize,
+    );
+  }
+
+  Future<void> _loadInitial() async {
+    final requestId = ++_activeRequestId;
+    state = state.copyWith(isLoadingMore: false, clearError: true);
+    final repo = ref.read(materialsRepositoryProvider);
+
+    try {
+      final results = await _fetchFromRepository(repo, page: 1);
 
       if (requestId != _activeRequestId) return;
 
-      // Deduplicación preventiva en carga inicial
+      // Deduplicación preventiva en carga inicial conservando el orden exacto de Search
       final seenIds = <String>{};
       final uniqueResults = results
           .where((item) => seenIds.add(item.id))
@@ -507,6 +600,72 @@ class DiscoveryMaterialsNotifier extends Notifier<DiscoveryMaterialsState> {
     await _loadInitial();
   }
 
+  /// Aplica una opción de ordenamiento publicada por Search Service (#420).
+  ///
+  /// - Reinicia la paginación a la página 1 e invalida respuestas en vuelo anteriores.
+  /// - Conserva texto, jerarquía académica, año y tipo.
+  /// - Rechaza opciones no publicadas sin simular ordenamiento local en Mobile.
+  Future<void> setSortOption(SearchSortOption option) async {
+    if (!option.isPublished) {
+      throw ArgumentError(
+        'La opción "${option.label}" (${option.sortBy}) no está publicada por Search Service.',
+      );
+    }
+    await setSort(sortBy: option.sortBy, order: option.order);
+  }
+
+  /// Establece `sortBy` y `order` publicados por Search Service (#420).
+  Future<void> setSort({String? sortBy, String? order}) async {
+    final cleanSort = (sortBy != null && sortBy.trim().isNotEmpty)
+        ? sortBy.trim()
+        : null;
+    final cleanOrder = (order != null && order.trim().isNotEmpty)
+        ? order.trim()
+        : null;
+
+    if (cleanSort != null && !SearchSortOption.isPublishedSortBy(cleanSort)) {
+      throw ArgumentError(
+        'El criterio sortBy "$cleanSort" no está publicado por Search Service.',
+      );
+    }
+    if (cleanOrder != null && !SearchSortOption.isPublishedOrder(cleanOrder)) {
+      throw ArgumentError(
+        'La dirección order "$cleanOrder" no está publicada por Search Service.',
+      );
+    }
+
+    if (state.selectedSortBy == cleanSort &&
+        state.selectedOrder == cleanOrder) {
+      return;
+    }
+
+    state = state.copyWith(
+      selectedSortBy: cleanSort,
+      clearSortBy: cleanSort == null,
+      selectedOrder: cleanOrder,
+      clearOrder: cleanOrder == null,
+      isLoading: true,
+      isLoadingMore: false,
+      page: 1,
+      clearError: true,
+    );
+    await _loadInitial();
+  }
+
+  /// Restablece el ordenamiento al valor por defecto conservando los demás filtros (#420).
+  Future<void> clearSort() async {
+    if (!state.hasCustomSort) return;
+    state = state.copyWith(
+      clearSortBy: true,
+      clearOrder: true,
+      isLoading: true,
+      isLoadingMore: false,
+      page: 1,
+      clearError: true,
+    );
+    await _loadInitial();
+  }
+
   Future<void> clearFilters() async {
     ref.read(academicHierarchyProvider.notifier).resetSelection();
     state = state.copyWith(
@@ -518,6 +677,8 @@ class DiscoveryMaterialsNotifier extends Notifier<DiscoveryMaterialsState> {
       clearProfessorId: true,
       clearYear: true,
       clearType: true,
+      clearSortBy: true,
+      clearOrder: true,
       clearUniversityName: true,
       clearCareerName: true,
       clearSubjectName: true,
@@ -543,18 +704,7 @@ class DiscoveryMaterialsNotifier extends Notifier<DiscoveryMaterialsState> {
     final repo = ref.read(materialsRepositoryProvider);
 
     try {
-      final nextItems = await repo.getMaterials(
-        query: state.query,
-        subject: state.selectedSubject,
-        universityId: state.selectedUniversityId,
-        careerId: state.selectedCareerId,
-        subjectId: state.selectedSubjectId,
-        professorId: state.selectedProfessorId,
-        year: state.selectedYear,
-        type: state.selectedType,
-        page: nextPage,
-        pageSize: pageSize,
-      );
+      final nextItems = await _fetchFromRepository(repo, page: nextPage);
 
       if (requestId != _activeRequestId) return;
 
