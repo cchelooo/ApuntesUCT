@@ -100,14 +100,15 @@ class DioQualityModerationRepository implements QualityModerationRepository {
     }
 
     final normalizedVersion = versionId?.trim();
+    if (normalizedVersion == null || normalizedVersion.isEmpty) {
+      throw ArgumentError(
+        'El identificador de la versión no puede estar vacío.',
+      );
+    }
 
     try {
       final response = await _apiClient.dio.get<List<int>>(
-        '/quality/moderation/materials/${Uri.encodeComponent(normalizedId)}/download',
-        queryParameters:
-            (normalizedVersion == null || normalizedVersion.isEmpty)
-            ? null
-            : {'versionId': normalizedVersion},
+        '/quality/moderation/materials/${Uri.encodeComponent(normalizedId)}/versions/${Uri.encodeComponent(normalizedVersion)}/download',
         options: Options(responseType: ResponseType.bytes),
       );
       return MaterialDownload(

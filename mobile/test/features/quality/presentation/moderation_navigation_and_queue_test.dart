@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:apuntesuct_mobile/features/auth/data/mock_auth_repository.dart';
 import 'package:apuntesuct_mobile/features/materials/data/material_file_handler.dart';
 import 'package:apuntesuct_mobile/features/materials/domain/models/material_requests.dart';
@@ -7,7 +8,7 @@ import 'package:apuntesuct_mobile/features/quality/domain/models/moderation_mate
 import 'package:apuntesuct_mobile/features/quality/domain/models/pending_moderation_item.dart';
 import 'package:apuntesuct_mobile/features/quality/domain/repositories/quality_moderation_repository.dart';
 import 'package:apuntesuct_mobile/features/quality/presentation/providers/moderation_queue_provider.dart';
-import 'package:apuntesuct_mobile/features/quality/presentation/providers/moderation_review_provider.dart';
+//import 'package:apuntesuct_mobile/features/quality/presentation/providers/moderation_review_provider.dart';
 import 'package:apuntesuct_mobile/features/quality/presentation/screens/moderation_queue_screen.dart';
 import 'package:apuntesuct_mobile/features/quality/presentation/screens/moderation_review_route.dart';
 import 'package:apuntesuct_mobile/features/quality/presentation/screens/moderation_review_screen.dart';
@@ -278,19 +279,48 @@ void main() {
       );
 
       testWidgets(
-        'material tipo LINK: valida URL segura, permite abrir enlace y bloquea esquemas inseguros',
+        'material tipo LINK: abre navegador con comportamiento predeterminado, mantiene copia separada y bloquea esquemas inseguros',
         (tester) async {
           tester.view.devicePixelRatio = 1;
           tester.view.physicalSize = const Size(390, 844);
+          final launchedCalls = <MethodCall>[];
+          String? clipboardText;
+
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+              .setMockMethodCallHandler(
+                const MethodChannel('plugins.flutter.io/url_launcher'),
+                (call) async {
+                  launchedCalls.add(call);
+                  if (call.method == 'canLaunch') return true;
+                  if (call.method == 'launch') return true;
+                  return null;
+                },
+              );
+
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+              .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+                if (call.method == 'Clipboard.setData') {
+                  clipboardText =
+                      (call.arguments as Map<dynamic, dynamic>)['text']
+                          as String?;
+                }
+                return null;
+              });
+
           addTearDown(() {
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+                .setMockMethodCallHandler(
+                  const MethodChannel('plugins.flutter.io/url_launcher'),
+                  null,
+                );
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+                .setMockMethodCallHandler(SystemChannels.platform, null);
             tester.view.resetPhysicalSize();
             tester.view.resetDevicePixelRatio();
             appRouter.go('/login');
           });
 
-          Uri? openedUri;
           var unsafe = false;
-
           final repo = _FakeQualityModerationRepository()
             ..onGetPendingMaterialDetail = (materialId) async =>
                 ModerationMaterialDetail(
@@ -309,11 +339,6 @@ void main() {
             ProviderScope(
               overrides: [
                 qualityModerationRepositoryProvider.overrideWithValue(repo),
-                moderationExternalLinkOpenerProvider.overrideWithValue((
-                  uri,
-                ) async {
-                  openedUri = uri;
-                }),
                 authStateProvider.overrideWith(
                   () => _FakeAuthStateNotifier(UserModel.mock(role: 'ADMIN')),
                 ),
@@ -327,12 +352,32 @@ void main() {
             find.byKey(const Key('moderation_external_link_url')),
             findsOneWidget,
           );
+
+          // 1. Botón "Abrir enlace externo" dispara url_launcher sin tocar portapapeles
           await tester.tap(
             find.byKey(const Key('moderation_open_link_button')),
           );
           await tester.pumpAndSettle();
-          expect(openedUri.toString(), 'https://github.com/uct/grafos');
 
+          expect(
+            launchedCalls.any(
+              (call) =>
+                  call.method == 'launch' &&
+                  (call.arguments as Map<dynamic, dynamic>)['url'] ==
+                      'https://github.com/uct/grafos',
+            ),
+            isTrue,
+          );
+          expect(clipboardText, isNull);
+
+          // 2. Botón separado "Copiar enlace" copia al portapapeles
+          await tester.tap(
+            find.byKey(const Key('moderation_copy_link_button')),
+          );
+          await tester.pumpAndSettle();
+          expect(clipboardText, 'https://github.com/uct/grafos');
+
+          // 3. Bloqueo de esquema inseguro
           unsafe = true;
           appRouter.go('/moderation/materials/mat-link-2');
           await tester.pumpAndSettle();

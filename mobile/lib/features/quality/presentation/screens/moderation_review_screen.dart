@@ -66,14 +66,22 @@ class _ModerationReviewScreenState
   }
 
   Future<void> _downloadFile({String? versionId}) async {
+    final targetVersionId = versionId ?? widget.detail.currentVersion?.id;
+    if (targetVersionId == null || targetVersionId.trim().isEmpty) {
+      setState(() {
+        _actionError = 'No hay una versión disponible para descargar.';
+      });
+      return;
+    }
+
     setState(() {
       _actionError = null;
-      _busyVersionId = versionId;
+      _busyVersionId = targetVersionId;
     });
     try {
       final result = await ref
           .read(moderationMaterialDownloadProvider.notifier)
-          .download(widget.detail.materialId, versionId: versionId);
+          .download(widget.detail.materialId, versionId: targetVersionId);
       if (!mounted || result == null) return;
       _showSnackBar('Archivo listo para revisión: ${result.download.fileName}');
     } catch (error) {
@@ -107,12 +115,21 @@ class _ModerationReviewScreenState
 
   Future<void> _openExternalLink(Uri uri) async {
     try {
-      await ref.read(moderationExternalLinkOpenerProvider)(uri);
-      _showSnackBar('Enlace preparado: ${uri.host}');
+      final launched = await ref.read(moderationExternalLinkOpenerProvider)(
+        uri,
+      );
+      if (!mounted) return;
+      if (!launched) {
+        setState(() {
+          _actionError = 'No se pudo abrir el enlace externo en el navegador.';
+        });
+        return;
+      }
+      _showSnackBar('Abriendo enlace en el navegador: ${uri.host}');
     } catch (_) {
       if (mounted) {
         setState(() {
-          _actionError = 'No se pudo abrir el enlace externo.';
+          _actionError = 'No se pudo abrir el enlace externo en el navegador.';
         });
       }
     }

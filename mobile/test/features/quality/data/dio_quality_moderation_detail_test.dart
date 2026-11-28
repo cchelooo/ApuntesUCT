@@ -134,7 +134,7 @@ void main() {
         },
       );
 
-      test('descarga binario autorizado desde /quality/moderation/materials/:id/download', () async {
+      test('descarga binario autorizado desde /quality/moderation/materials/:id/versions/:versionId/download', () async {
         late RequestOptions captured;
         final dio = Dio(BaseOptions(baseUrl: 'http://localhost:8080/api/v1'));
         dio.httpClientAdapter = _StubAdapter((options) async {
@@ -157,8 +157,15 @@ void main() {
           versionId: 'ver-2',
         );
 
-        expect(captured.path, '/quality/moderation/materials/mat-700/download');
-        expect(captured.queryParameters, {'versionId': 'ver-2'});
+        expect(
+          captured.path,
+          '/quality/moderation/materials/mat-700/versions/ver-2/download',
+        );
+        expect(
+          captured.uri.toString(),
+          'http://localhost:8080/api/v1/quality/moderation/materials/mat-700/versions/ver-2/download',
+        );
+        expect(captured.queryParameters, isEmpty);
         expect(download.fileName, 'guia pendiente.pdf');
         expect(download.mimeType, 'application/pdf');
         expect(download.bytes, [1, 2, 3, 4]);

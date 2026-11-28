@@ -1,8 +1,7 @@
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../core/errors/api_exception.dart';
-// import '../../../materials/data/material_file_handler.dart';
 import '../../../materials/domain/models/material_requests.dart';
 import '../../../materials/presentation/providers/material_download_provider.dart';
 import '../../domain/models/moderation_material_detail.dart';
@@ -88,11 +87,11 @@ final moderationMaterialDownloadProvider =
       AsyncValue<ModerationDownloadResult?>
     >(ModerationMaterialDownloadNotifier.new);
 
-/// Mecanismo inyectable para abrir enlaces externos validados (`http`/`https`).
-typedef ModerationExternalLinkOpener = Future<void> Function(Uri uri);
+/// Mecanismo predeterminado para abrir enlaces externos validados (`http`/`https`) en el navegador.
+typedef ModerationExternalLinkOpener = Future<bool> Function(Uri uri);
 
 final moderationExternalLinkOpenerProvider =
     Provider<ModerationExternalLinkOpener>(
       (_) =>
-          (uri) => Clipboard.setData(ClipboardData(text: uri.toString())),
+          (uri) => launchUrl(uri, mode: LaunchMode.externalApplication),
     );
