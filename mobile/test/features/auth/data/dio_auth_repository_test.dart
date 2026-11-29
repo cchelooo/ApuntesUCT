@@ -331,6 +331,54 @@ void main() {
         ),
       );
     });
+
+    test('rechaza un 200 con cuerpo vacío {} o inválido en forgot-password, reset-password y register', () async {
+      for (final invalidBody in <Map<String, dynamic>>[
+        {},
+        {'message': 'Otro mensaje inesperado'},
+        {'user': {}},
+      ]) {
+        final invalidAdapter = _StubAdapter((_) => _jsonResponse(invalidBody));
+        final repo = _repository(invalidAdapter);
+
+        await expectLater(
+          repo.requestPasswordRecovery(email: 'camila@alu.uct.cl'),
+          throwsA(
+            isA<ApiException>().having(
+              (e) => e.message,
+              'message',
+              'No fue posible procesar la solicitud de recuperación en este momento.',
+            ),
+          ),
+        );
+
+        await expectLater(
+          repo.resetPassword(token: 'a' * 64, password: 'nueva clave segura'),
+          throwsA(
+            isA<ApiException>().having(
+              (e) => e.message,
+              'message',
+              'No fue posible restablecer la contraseña en este momento.',
+            ),
+          ),
+        );
+
+        await expectLater(
+          repo.register(
+            name: 'Camila Soto',
+            email: 'camila@alu.uct.cl',
+            password: 'nueva clave segura',
+          ),
+          throwsA(
+            isA<ApiException>().having(
+              (e) => e.message,
+              'message',
+              'El servidor devolvió un registro inválido.',
+            ),
+          ),
+        );
+      }
+    });
   });
 }
 

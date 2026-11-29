@@ -145,7 +145,20 @@ class DioAuthRepository implements AuthRepository {
       );
       final data = response.data;
       if (data is! Map || data['user'] is! Map) throw const FormatException();
-      return UserModel.fromJson(Map<String, dynamic>.from(data['user'] as Map));
+      final userMap = Map<String, dynamic>.from(data['user'] as Map);
+      if (userMap['active'] is! bool || !userMap['active']) {
+        throw const FormatException();
+      }
+      final user = UserModel.fromJson(userMap);
+      if (!RegExp(
+            r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+          ).hasMatch(user.id) ||
+          user.name.trim().isEmpty ||
+          user.email != email.trim().toLowerCase() ||
+          !['STUDENT', 'MODERATOR', 'ADMIN'].contains(user.role)) {
+        throw const FormatException();
+      }
+      return user;
     } on DioException catch (error) {
       throw _mapRegisterDioError(error);
     } on ApiException {
@@ -233,12 +246,12 @@ class DioAuthRepository implements AuthRepository {
         data: ForgotPasswordRequestModel(email: email).toJson(),
       );
       final data = response.data;
-      if (data is Map &&
-          data['message'] is String &&
-          (data['message'] as String).trim().isNotEmpty) {
-        return (data['message'] as String).trim();
+      if (data is! Map ||
+          data['message'] is! String ||
+          (data['message'] as String).trim() != expectedForgotPasswordMessage) {
+        throw const FormatException();
       }
-      return 'Si el correo corresponde a una cuenta habilitada, recibirás instrucciones para recuperar tu contraseña.';
+      return expectedForgotPasswordMessage;
     } on DioException catch (error) {
       throw _mapForgotPasswordDioError(error);
     } on ApiException {
@@ -328,12 +341,12 @@ class DioAuthRepository implements AuthRepository {
         ).toJson(),
       );
       final data = response.data;
-      if (data is Map &&
-          data['message'] is String &&
-          (data['message'] as String).trim().isNotEmpty) {
-        return (data['message'] as String).trim();
+      if (data is! Map ||
+          data['message'] is! String ||
+          (data['message'] as String).trim() != expectedResetPasswordMessage) {
+        throw const FormatException();
       }
-      return 'Contraseña restablecida correctamente.';
+      return expectedResetPasswordMessage;
     } on DioException catch (error) {
       throw _mapResetPasswordDioError(error);
     } on ApiException {

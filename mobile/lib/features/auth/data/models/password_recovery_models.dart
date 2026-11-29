@@ -1,3 +1,11 @@
+/// Respuesta esperada de `POST /auth/forgot-password` en Auth Service.
+const String expectedForgotPasswordMessage =
+    'Si el correo corresponde a una cuenta habilitada, recibirás instrucciones para recuperar tu contraseña.';
+
+/// Respuesta esperada de `POST /auth/reset-password` en Auth Service.
+const String expectedResetPasswordMessage =
+    'Contraseña restablecida correctamente.';
+
 /// Cuerpo de la petición `POST /auth/forgot-password`.
 class ForgotPasswordRequestModel {
   final String email;

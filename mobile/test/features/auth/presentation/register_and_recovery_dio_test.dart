@@ -361,6 +361,127 @@ void main() {
         );
       },
     );
+
+    testWidgets(
+      'mantiene el formulario abierto con error si Auth devuelve 200 con {} en recuperación o restablecimiento y alinea el conteo de longitud con Auth (65 emojis válidos, >128 rechazados)',
+      (tester) async {
+        await tester.binding.setSurfaceSize(const Size(390, 844));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+
+        final validToken = 'b' * 64;
+        final emoji65 = '😀' * 65; // 65 emojis, 130 UTF-16 code units
+        final emoji7 = '😀' * 7; // 7 emojis, 14 UTF-16 code units
+        final emoji129 = '😀' * 129; // 129 emojis
+
+        expect(emoji65.length, 130);
+        expect(emoji7.length, 14);
+
+        var returnValidBody = false;
+        final adapter = _StubAdapter((options) async {
+          if (!returnValidBody) {
+            return _jsonResponse({});
+          }
+          if (options.path.endsWith('/auth/forgot-password')) {
+            return _jsonResponse({
+              'message':
+                  'Si el correo corresponde a una cuenta habilitada, recibirás instrucciones para recuperar tu contraseña.',
+            });
+          }
+          return _jsonResponse({
+            'message': 'Contraseña restablecida correctamente.',
+          });
+        });
+        final router = _router(initialLocation: '/forgot-password');
+        addTearDown(router.dispose);
+
+        await tester.pumpWidget(_testApp(router: router, adapter: adapter));
+        await tester.pumpAndSettle();
+
+        // 0. En forgot-password, un 200 con {} mantiene el formulario abierto con error sin mostrar confirmación
+        await tester.enterText(find.byType(TextFormField), 'csoto2024');
+        await tester.tap(
+          find.widgetWithText(FilledButton, 'Enviar instrucciones'),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byType(ForgotPasswordScreen), findsOneWidget);
+        expect(
+          find.text(
+            'No fue posible procesar la solicitud de recuperación en este momento.',
+          ),
+          findsOneWidget,
+        );
+        expect(find.text('Revisa tu correo'), findsNothing);
+
+        // Ir al formulario de restablecimiento
+        router.go('/reset-password');
+        await tester.pumpAndSettle();
+
+        final resetFields = find.byType(TextFormField);
+
+        // 1a. Rechaza cuando tiene menos de 8 caracteres según conteo de Auth (ej. 7 emojis = 14 unidades UTF-16)
+        await tester.enterText(resetFields.at(0), validToken);
+        await tester.enterText(resetFields.at(1), emoji7);
+        await tester.enterText(resetFields.at(2), emoji7);
+        await tester.tap(
+          find.widgetWithText(FilledButton, 'Actualizar contraseña'),
+        );
+        await tester.pump();
+
+        expect(
+          find.text('Debe tener al menos 8 caracteres.'),
+          findsOneWidget,
+        );
+        expect(adapter.requests.length, 1);
+
+        // 1b. Rechaza cuando supera 128 caracteres según conteo de Auth
+        await tester.enterText(resetFields.at(1), emoji129);
+        await tester.enterText(resetFields.at(2), emoji129);
+        await tester.tap(
+          find.widgetWithText(FilledButton, 'Actualizar contraseña'),
+        );
+        await tester.pump();
+
+        expect(
+          find.text('No puede superar los 128 caracteres.'),
+          findsOneWidget,
+        );
+        expect(adapter.requests.length, 1);
+
+        // 2. Acepta 65 emojis (130 unidades UTF-16) y ante un 200 con {} mantiene el formulario abierto con error
+        await tester.enterText(resetFields.at(1), emoji65);
+        await tester.enterText(resetFields.at(2), emoji65);
+        await tester.tap(
+          find.widgetWithText(FilledButton, 'Actualizar contraseña'),
+        );
+        await tester.pumpAndSettle();
+
+        expect(adapter.lastRequest?.data, {
+          'token': validToken,
+          'password': emoji65,
+        });
+        expect(find.byType(ResetPasswordScreen), findsOneWidget);
+        expect(find.byType(LoginScreen), findsNothing);
+        expect(
+          find.text(
+            'No fue posible restablecer la contraseña en este momento.',
+          ),
+          findsOneWidget,
+        );
+
+        // 3. Al responder con el cuerpo esperado de Auth, navega a Login
+        returnValidBody = true;
+        await tester.ensureVisible(
+          find.widgetWithText(FilledButton, 'Actualizar contraseña'),
+        );
+        await tester.tap(
+          find.widgetWithText(FilledButton, 'Actualizar contraseña'),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byType(LoginScreen), findsOneWidget);
+      },
+    );
   });
 }
 

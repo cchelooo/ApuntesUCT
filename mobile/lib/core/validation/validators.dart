@@ -110,6 +110,25 @@ abstract final class Validators {
     return null;
   }
 
+  /// Cuenta la longitud exactamente igual que `validator/lib/isLength` (usado por
+  /// `@Length` y `@MaxLength` de `class-validator` en Auth Service):
+  /// descuenta pares sustitutos UTF-16 y secuencias de presentación Unicode
+  /// (`[^\uFE0F\uFE0E][\uFE0F\uFE0E]`).
+  static final RegExp _presentationSequencePattern = RegExp(
+    r'[^\uFE0F\uFE0E][\uFE0F\uFE0E]',
+  );
+  static final RegExp _surrogatePairPattern = RegExp(
+    r'[\uD800-\uDBFF][\uDC00-\uDFFF]',
+  );
+
+  static int authStringLength(String value) {
+    final presentationSequences = _presentationSequencePattern
+        .allMatches(value)
+        .length;
+    final surrogatePairs = _surrogatePairPattern.allMatches(value).length;
+    return value.length - presentationSequences - surrogatePairs;
+  }
+
   /// Valida el nombre visible del usuario.
   static String? name(String? value) {
     final error = required(value, message: 'El nombre es obligatorio.');
@@ -162,8 +181,9 @@ abstract final class Validators {
     return required(value, message: 'La contraseña es obligatoria.');
   }
 
-  /// Valida la contraseña según el contrato real de Auth (8 a 128 caracteres y
-  /// no formada únicamente por espacios).
+  /// Valida la contraseña según el contrato real de Auth (8 a 128 caracteres
+  /// medidos con la misma regla de `@Length(8, 128)` de `validator` en Auth
+  /// Service, y no formada únicamente por espacios).
   static String? newPassword(String? value) {
     if (value == null || value.isEmpty) {
       return 'La contraseña es obligatoria.';
@@ -171,10 +191,11 @@ abstract final class Validators {
     if (value.trim().isEmpty) {
       return 'La contraseña no puede contener sólo espacios.';
     }
-    if (value.length < minPasswordLength) {
+    final length = authStringLength(value);
+    if (length < minPasswordLength) {
       return 'Debe tener al menos $minPasswordLength caracteres.';
     }
-    if (value.length > maxPasswordLength) {
+    if (length > maxPasswordLength) {
       return 'No puede superar los $maxPasswordLength caracteres.';
     }
     return null;
