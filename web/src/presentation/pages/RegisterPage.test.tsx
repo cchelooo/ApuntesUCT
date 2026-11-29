@@ -2,16 +2,24 @@
 
 import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { RegisterPage } from './RegisterPage';
 
 function renderPage() {
   render(
-    <MemoryRouter>
-      <RegisterPage />
-    </MemoryRouter>
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter>
+        <RegisterPage />
+      </MemoryRouter>
+    </QueryClientProvider>
   );
 }
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
 
 describe('RegisterPage', () => {
   it('retira la alerta al corregir todos los campos sin volver a enviar', () => {
@@ -24,18 +32,7 @@ describe('RegisterPage', () => {
     ]) {
       fireEvent.change(screen.getByLabelText(label), { target: { value } });
     }
-    expect(screen.getByRole('alert')).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText('Carrera'), {
-      target: { value: '1' },
-    });
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-    expect(
-      screen.queryByText('Selecciona tu carrera.')
-    ).not.toBeInTheDocument();
-    expect(screen.getByLabelText('Carrera')).not.toHaveAttribute(
-      'aria-invalid',
-      'true'
-    );
   });
 
   it('muestra errores claros para los campos obligatorios', () => {
@@ -51,14 +48,31 @@ describe('RegisterPage', () => {
       screen.getByText('Ingresa tu correo electrónico.')
     ).toBeInTheDocument();
     expect(screen.getByText('Ingresa una contraseña.')).toBeInTheDocument();
-    expect(screen.getByText('Selecciona tu carrera.')).toBeInTheDocument();
     expect(screen.getByLabelText('Nombre completo')).toHaveAttribute(
       'aria-invalid',
       'true'
     );
   });
 
-  it('valida correo, contraseña y anuncia cuando los campos están completos', () => {
+  it('valida correo, contraseña y anuncia cuando los campos están completos', async () => {
+    vi.stubEnv('VITE_API_URL', 'https://gateway.test/api/v1');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            user: {
+              id: 'test-user',
+              name: 'Valentina',
+              email: 'valentina@uct.cl',
+              role: 'STUDENT',
+              active: true,
+            },
+          }),
+          { status: 201 }
+        )
+      )
+    );
     renderPage();
 
     fireEvent.change(screen.getByLabelText('Nombre completo'), {
@@ -69,9 +83,6 @@ describe('RegisterPage', () => {
     });
     fireEvent.change(screen.getByLabelText('Contraseña'), {
       target: { value: '123' },
-    });
-    fireEvent.change(screen.getByLabelText('Carrera'), {
-      target: { value: '1' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Crear cuenta' }));
 
@@ -90,8 +101,8 @@ describe('RegisterPage', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: 'Crear cuenta' }));
 
-    expect(screen.getByRole('status')).toHaveTextContent(
-      'Los datos son válidos, pero el registro de cuentas aún no está habilitado.'
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Cuenta creada correctamente. Ya puedes iniciar sesión.'
     );
   });
 });
