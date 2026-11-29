@@ -157,8 +157,7 @@ function isValidCreateMaterialResponse(
     data !== null &&
     typeof data.id === 'string' &&
     data.id.trim().length > 0 &&
-    typeof data.status === 'string' &&
-    data.status.trim().length > 0
+    data.status === 'PENDING_REVIEW'
   );
 }
 

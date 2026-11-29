@@ -102,8 +102,7 @@ export function MaterialUploadButton({
         wrappedData !== null &&
         typeof wrappedData.id === 'string' &&
         wrappedData.id.trim().length > 0 &&
-        typeof wrappedData.status === 'string' &&
-        wrappedData.status.trim().length > 0;
+        wrappedData.status === 'PENDING_REVIEW';
 
       if (!directId && !hasValidData) {
         throw new Error(

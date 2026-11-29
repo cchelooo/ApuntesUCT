@@ -8,7 +8,13 @@ import {
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { SessionProvider } from '../../application/auth/SessionProvider';
+import {
+  GuestOnly,
+  RequireSession,
+} from '../../application/auth/SessionRoutes';
+import { LoginPage } from './LoginPage';
 import { SessionContext } from '../../application/auth/session';
 import { MaterialUploadPage } from './MaterialUploadPage';
 
@@ -80,6 +86,88 @@ async function fillMetadata(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe('Formulario de subida de material', () => {
+  it('inicia sesión desde la ruta protegida y sube usando el token recibido del Gateway', async () => {
+    const user = userEvent.setup();
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (String(input).endsWith('/auth/login')) {
+        return Response.json({
+          accessToken: 'token-from-login',
+          tokenType: 'Bearer',
+          expiresIn: 3600,
+          user: {
+            id: 'authenticated-author',
+            name: 'Estudiante',
+            email: 'estudiante@uct.cl',
+            role: 'STUDENT',
+            active: true,
+          },
+        });
+      }
+      if (init?.method === 'POST') {
+        return Response.json(
+          { data: { id: 'material-1', status: 'PENDING_REVIEW' } },
+          { status: 201 }
+        );
+      }
+      return catalogFetch(input);
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <SessionProvider>
+          <MemoryRouter initialEntries={['/materials/upload']}>
+            <Routes>
+              <Route element={<GuestOnly />}>
+                <Route path="/login" element={<LoginPage />} />
+              </Route>
+              <Route element={<RequireSession />}>
+                <Route
+                  path="/materials/upload"
+                  element={<MaterialUploadPage />}
+                />
+              </Route>
+            </Routes>
+          </MemoryRouter>
+        </SessionProvider>
+      </QueryClientProvider>
+    );
+    await user.type(
+      screen.getByLabelText('Correo electrónico'),
+      'estudiante@uct.cl'
+    );
+    await user.type(screen.getByLabelText('Contraseña'), 'password123');
+    await user.click(screen.getByRole('button', { name: 'Ingresar' }));
+    await screen.findByLabelText('Título');
+    await fillMetadata(user);
+    const file = new File(['apuntes'], 'resumen.pdf', {
+      type: 'application/pdf',
+    });
+    await user.upload(screen.getByLabelText('Selecciona tu archivo'), file);
+    await user.click(screen.getByRole('button', { name: 'Subir material' }));
+    expect(
+      await screen.findByText(
+        'Material enviado a revisión (estado: PENDING_REVIEW). Aún no está publicado.'
+      )
+    ).toBeInTheDocument();
+    const posts = vi
+      .mocked(fetch)
+      .mock.calls.filter(([, init]) => init?.method === 'POST');
+    expect(posts).toHaveLength(2);
+    expect(posts[0][0]).toBe('https://gateway.test/api/v1/auth/login');
+    expect(posts[1][0]).toBe('https://gateway.test/api/v1/materials');
+    expect(posts[1][1]?.headers).toEqual({
+      Authorization: 'Bearer token-from-login',
+    });
+    const body = posts[1][1]?.body as FormData;
+    expect(body.get('file')).toBe(file);
+    for (const key of ['uploaderId', 'authorId', 'userId']) {
+      expect(body.has(key)).toBe(false);
+    }
+    expect(screen.getByLabelText('Título')).toHaveValue('');
+    expect(
+      (screen.getByLabelText('Selecciona tu archivo') as HTMLInputElement).files
+    ).toHaveLength(0);
+  });
+
   it('envía archivo y metadatos al Gateway como multipart y confirma la respuesta', async () => {
     const user = setup('test-token');
     await fillMetadata(user);
@@ -433,33 +521,52 @@ describe('Formulario de subida de material', () => {
     expect(postCallsAfter403).toHaveLength(2);
   });
 
-  it('conserva los datos del formulario y no confirma subida si el servidor responde 201 con cuerpo inválido', async () => {
-    const user = setup('test-token');
-    await fillMetadata(user);
-    const file = new File(['apuntes'], 'resumen.pdf', {
-      type: 'application/pdf',
-    });
-    await user.upload(screen.getByLabelText('Selecciona tu archivo'), file);
+  it.each([
+    {},
+    { data: { id: 'material-1', status: 'PUBLISHED' } },
+    { data: { id: 'material-1', status: 'REJECTED' } },
+  ])(
+    'conserva el formulario y no confirma una respuesta 201 inválida: %j',
+    async (response) => {
+      const user = setup('test-token');
+      await fillMetadata(user);
+      const file = new File(['apuntes'], 'resumen.pdf', {
+        type: 'application/pdf',
+      });
+      await user.upload(screen.getByLabelText('Selecciona tu archivo'), file);
 
-    vi.mocked(fetch).mockImplementation(async (input, init) => {
-      if (init?.method === 'POST') {
-        return Response.json({}, { status: 201 });
-      }
-      return catalogFetch(input);
-    });
+      vi.mocked(fetch).mockImplementation(async (input, init) => {
+        if (init?.method === 'POST') {
+          return Response.json(response, { status: 201 });
+        }
+        return catalogFetch(input);
+      });
 
-    await user.click(screen.getByRole('button', { name: 'Subir material' }));
+      await user.click(screen.getByRole('button', { name: 'Subir material' }));
 
-    expect(
-      await screen.findByText(
-        'Ha ocurrido un error inesperado al procesar el material. Por favor, intenta de nuevo.'
-      )
-    ).toBeInTheDocument();
-    expect(screen.queryByText(/PENDING_REVIEW/)).not.toBeInTheDocument();
-    expect(screen.getByLabelText('Título')).toHaveValue('Guía de álgebra');
-    expect(screen.getByLabelText('Descripción (opcional)')).toHaveValue(
-      'Ejercicios de matrices'
-    );
-    expect(screen.getByLabelText('Año')).toHaveValue('2026');
-  });
+      expect(
+        await screen.findByText(
+          'Ha ocurrido un error inesperado al procesar el material. Por favor, intenta de nuevo.'
+        )
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/PENDING_REVIEW/)).not.toBeInTheDocument();
+      expect(screen.getByLabelText('Título')).toHaveValue('Guía de álgebra');
+      expect(screen.getByLabelText('Descripción (opcional)')).toHaveValue(
+        'Ejercicios de matrices'
+      );
+      expect(screen.getByLabelText('Año')).toHaveValue('2026');
+      expect(
+        (screen.getByLabelText('Selecciona tu archivo') as HTMLInputElement)
+          .files?.[0]
+      ).toBe(file);
+      expect(
+        screen.queryByText(/Material enviado a revisión/)
+      ).not.toBeInTheDocument();
+      expect(
+        vi
+          .mocked(fetch)
+          .mock.calls.filter(([, init]) => init?.method === 'POST')
+      ).toHaveLength(1);
+    }
+  );
 });

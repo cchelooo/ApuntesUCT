@@ -32,9 +32,11 @@ seleccionar **Subir material**, el formulario envía los metadatos y el archivo
 como `multipart/form-data` mediante `POST /api/v1/materials`; Material Service
 valida y persiste la solicitud. Una creación exitosa queda en estado
 `PENDING_REVIEW`, por lo que no aparece inmediatamente en las vistas públicas
-que solo muestran materiales publicados. En desarrollo, la subida necesita el
-contexto local de autor de Material Service habilitado; el login mock no
-autoriza esta operación.
+que solo muestran materiales publicados. La subida utiliza el JWT real de la
+sesión iniciada mediante el Gateway; no requiere contexto local de autor.
+Antes de confirmar y limpiar el formulario se exige un identificador no vacío
+y el estado exacto `PENDING_REVIEW`. Una respuesta inválida conserva los datos
+y el archivo seleccionado.
 
 La vista usa la paleta clara de mobile: azul para acciones, amarillo como
 acento, fondos blancos/celestes y controles de 54 px. En celular los campos
@@ -129,11 +131,11 @@ en vez de usar un origen alternativo.
   establece el Content-Type y su boundary. Si se proporciona un token, se envía
   como Bearer; el cliente no obtiene credenciales de almacenamiento global.
 - La vista `/materials/upload` envía los metadatos y el archivo con el mismo
-  contrato multipart. Puede recibir un `accessToken` opcional; el flujo de login
-  actual no lo persiste ni lo conecta automáticamente.
+  contrato multipart y toma automáticamente el `accessToken` de `SessionProvider`.
+  La identidad del autor se obtiene del JWT en el servidor, no del formulario.
 - `useCreateMaterialMutation(accessToken?)` invalida las consultas de materiales
-  al completar la creación. La integración real con Auth sigue pendiente en
-  backend; el token simulado de login no habilita la creación.
+  al completar la creación. Las mutaciones de creación y versiones tienen
+  `retry: false`; los errores 401 y 403 se presentan al usuario.
 - `fetchMaterial` consulta el detalle real de `GET /materials/:id`. La ruta
   `/material/:materialId` presenta metadatos e historial de versiones; requiere
   un material publicado.
@@ -224,8 +226,10 @@ Perfil, biblioteca y subida de material requieren sesión en la navegación.
 Tras ingresar se vuelve al destino solicitado, o al perfil si se abrió el
 login directamente. Catálogo, búsqueda y detalle continúan siendo públicos.
 Estos controles de interfaz no sustituyen la autorización del servidor.
-La propagación del token a las APIs de materiales y otros dominios queda para
-su integración correspondiente; esta tarea prepara la sesión y las vistas.
+La subida de materiales y nuevas versiones envía el token de esta sesión como
+`Authorization: Bearer <accessToken>`. La opción de subir versiones solo aparece
+para el autor autenticado y para materiales que admiten archivos; el servidor
+vuelve a comprobar identidad y permisos.
 Google está deshabilitado y la recuperación se identifica como próxima.
 
 Prueba manual con el Gateway configurado:

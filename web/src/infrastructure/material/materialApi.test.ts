@@ -341,6 +341,33 @@ describe('materialApi', () => {
       });
     });
 
+    it.each([
+      'PUBLISHED',
+      'REJECTED',
+      'UNKNOWN',
+      'pending_review',
+      ' PENDING_REVIEW ',
+      '',
+      null,
+      123,
+    ])('rechaza una respuesta 201 con estado %j', async (status) => {
+      vi.stubEnv('VITE_API_URL', GATEWAY);
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValue(
+          Response.json(
+            { ...createdResponse, data: { ...createdResponse.data, status } },
+            { status: 201 }
+          )
+        );
+      vi.stubGlobal('fetch', fetchMock);
+
+      await expect(uploadMaterial(new FormData())).rejects.toBeInstanceOf(
+        MaterialRequestError
+      );
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
     it('rechaza una respuesta 201 sin identificador o estado válido', async () => {
       vi.stubEnv('VITE_API_URL', GATEWAY);
       const fetchMock = vi
