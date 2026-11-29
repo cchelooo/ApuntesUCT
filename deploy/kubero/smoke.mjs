@@ -12,8 +12,33 @@ const compose = ['compose', '--env-file', envFile, '-f', `${directory}compose.ya
 const web = `http://127.0.0.1:${process.env.WEB_PORT ?? 18080}`;
 const gateway = `http://127.0.0.1:${process.env.GATEWAY_PORT ?? 13000}`;
 
-// Tokens travel over stdin, never command arguments or logs.
-async function checkAuth(base) {
+async function checkFavorites(base, accessToken, materialId) {
+  const options = { headers: { Authorization: `Bearer ${accessToken}` } };
+  const favoritePath = `/api/v1/quality/materials/${materialId}/favorite`;
+  const listPath = '/api/v1/quality/favorites/me?page=1&pageSize=20';
+
+  const before = await (await request(base, listPath, 200, options)).json();
+  assert.equal(before.total, 0);
+  assert.deepEqual(before.items, []);
+
+  try {
+    const created = await (await request(base, favoritePath, 201, { ...options, method: 'PUT' })).json();
+    assert.equal(created.materialId, materialId);
+    assert.equal(created.available, true);
+    const after = await (await request(base, listPath, 200, options)).json();
+    assert.equal(after.total, 1);
+    assert.deepEqual(after.items, [created]);
+  } finally {
+    await expectStatus(base, favoritePath, 204, { ...options, method: 'DELETE' });
+  }
+
+  const removed = await (await request(base, listPath, 200, options)).json();
+  assert.equal(removed.total, 0);
+  assert.deepEqual(removed.items, []);
+}
+
+// Tokens for container assertions travel over stdin, never command arguments or logs.
+async function checkAuth(base, materialId) {
   const credentials = { email: `smoke-${randomUUID()}@alu.uct.cl`, password: randomUUID() };
   const registered = await (await request(base, '/api/v1/auth/register', 201, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -55,6 +80,7 @@ async function checkAuth(base) {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...credentials, password: 'incorrecta' }),
     });
+    await checkFavorites(base, login.accessToken, materialId);
   } finally {
     execFileSync('docker', [...compose, 'exec', '-T', 'auth', 'node', '-e', `
       const { PrismaClient } = require('.prisma/auth-client');
@@ -140,7 +166,6 @@ for (const base of [gateway, web]) {
   await expectStatus(base, '/api/v1/auth/health');
   const catalog = await (await request(base, '/api/v1/catalog')).json();
   assert.ok(Array.isArray(catalog));
-  await checkAuth(base);
   await checkUnauthorizedMaterial(base);
   await expectStatus(base, '/api/v1/quality/favorites/me', 401);
   await expectStatus(base, '/api/v1/quality/favorites/me', 401, {
@@ -159,6 +184,7 @@ try {
     stdio: ['ignore', 'pipe', 'pipe'], timeout: 240000,
   });
   for (const base of [gateway, web]) {
+    await checkAuth(base, id);
     const list = await (await request(base, '/api/v1/materials?page=1&pageSize=100')).json();
     assert.ok(list.items.some(item => item.id === id), 'List returns the persisted material');
     const search = await (await request(base, `/api/v1/search?q=${encodeURIComponent(title)}`)).json();
@@ -172,7 +198,7 @@ try {
     assert.match(download.headers.get('content-disposition'), /kubero-smoke.pdf/);
     assert.equal(await download.text(), content, 'Download streams the actual MinIO object');
   }
-  console.log('PASS: Web routes/assets, Gateway, real registration/login and RS256 verification, Catalog, list/search/detail/download after PostgreSQL and MinIO recreation, production creation guard.');
+  console.log('PASS: Web routes/assets, Gateway, real registration/login and RS256 verification, authenticated Quality favorites over HTTPS upstreams, Catalog, list/search/detail/download after PostgreSQL and MinIO recreation, production creation guard.');
 } finally {
   materialFixture('cleanup');
 }

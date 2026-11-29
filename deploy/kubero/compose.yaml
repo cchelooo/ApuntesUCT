@@ -146,6 +146,16 @@ services:
       db-material: {condition: service_healthy}
       catalog: {condition: service_healthy}
       minio-init: {condition: service_completed_successfully}
+  quality-upstreams:
+    image: nginx:stable-alpine
+    init: true
+    entrypoint: [nginx, -g, 'daemon off;', -c, /etc/nginx/quality-upstreams.conf]
+    volumes:
+      - ./quality-upstreams.nginx.conf:/etc/nginx/quality-upstreams.conf:ro
+    secrets: [quality_tls_cert, quality_tls_key]
+    depends_on:
+      auth: {condition: service_healthy}
+      material: {condition: service_healthy}
   quality:
     <<: *backend
     image: apuntesuct/kubero-quality-service:local
@@ -160,12 +170,15 @@ services:
       JWT_ACCESS_PUBLIC_KEY_PATH: /run/secrets/auth_jwt_public_key
       JWT_ISSUER: ${JWT_ISSUER:?Configura JWT_ISSUER}
       JWT_AUDIENCE: ${JWT_AUDIENCE:?Configura JWT_AUDIENCE}
-      # Enable only after provisioning HTTPS upstreams and Quality service keys.
+      NODE_EXTRA_CA_CERTS: /run/secrets/quality_tls_cert
+      QUALITY_FAVORITES_AUTH_URL: https://quality-upstreams:3443
+      QUALITY_FAVORITES_MATERIAL_URL: https://quality-upstreams:3444
       QUALITY_MODERATION_ENABLED: 'false'
       QUALITY_WORKER_ENABLED: 'false'
-    secrets: [auth_jwt_public_key]
+    secrets: [auth_jwt_public_key, quality_tls_cert]
     depends_on:
       db-quality: {condition: service_healthy}
+      quality-upstreams: {condition: service_started}
   search:
     <<: *backend
     image: apuntesuct/kubero-search-service:local
@@ -237,3 +250,7 @@ secrets:
     file: ${JWT_PUBLIC_KEY_FILE:?Configura JWT_PUBLIC_KEY_FILE fuera del repositorio}
   auth_jwt_private_key:
     file: ${JWT_PRIVATE_KEY_FILE:?Configura JWT_PRIVATE_KEY_FILE fuera del repositorio}
+  quality_tls_cert:
+    file: ${QUALITY_TLS_CERT_FILE:?Configura QUALITY_TLS_CERT_FILE fuera del repositorio}
+  quality_tls_key:
+    file: ${QUALITY_TLS_KEY_FILE:?Configura QUALITY_TLS_KEY_FILE fuera del repositorio}

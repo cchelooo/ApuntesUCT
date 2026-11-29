@@ -40,18 +40,17 @@ La infraestructura no completa las funciones pendientes de la aplicación:
 
 ## Probar localmente
 
-Requisitos: Docker con Compose v2 y Node.js 22. Desde la raíz del repositorio:
+Requisitos: Docker con Compose v2, Node.js 22 y OpenSSL. Desde la raíz del repositorio:
 
 ```bash
 cp deploy/kubero/.env.example deploy/kubero/.env
-# Clave local fuera del checkout. El directorio temporal se crea con modo 0700.
-key_dir=$(mktemp -d "$HOME/apuntes-kubero-jwt.XXXXXX")
-openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$key_dir/private.pem"
-# Compose conserva permisos del archivo; Auth corre como UID 1000.
-chmod 0444 "$key_dir/private.pem"
-openssl pkey -in "$key_dir/private.pem" -pubout -out "$key_dir/public.pem"
-export JWT_PUBLIC_KEY_FILE="$key_dir/public.pem"
+# Directorio temporal privado, fuera del checkout.
+key_dir=$(mktemp -d "$HOME/apuntes-kubero-smoke.XXXXXX")
+sh deploy/kubero/smoke-keys.sh "$key_dir"
 export JWT_PRIVATE_KEY_FILE="$key_dir/private.pem"
+export JWT_PUBLIC_KEY_FILE="$key_dir/public.pem"
+export QUALITY_TLS_CERT_FILE="$key_dir/quality-tls.pem"
+export QUALITY_TLS_KEY_FILE="$key_dir/quality-tls-key.pem"
 docker compose --env-file deploy/kubero/.env -f deploy/kubero/compose.yaml up --build --wait --wait-timeout 180
 node deploy/kubero/smoke.mjs
 ```
@@ -67,15 +66,18 @@ Usar una contraseña PostgreSQL alfanumérica en Compose; en una URI las contras
 con caracteres reservados deben codificarse como URL.
 
 El Compose crea cuatro PostgreSQL, MinIO con bucket privado `materials`, seis
-servicios Nest y Web. Solo publica los puertos de Web/Gateway en loopback.
+servicios Nest, Web y un proxy TLS interno para probar Quality. Solo publica los
+puertos de Web/Gateway en loopback. El proxy usa un certificado efímero que
+Quality confía mediante `NODE_EXTRA_CA_CERTS`.
 Sus volúmenes pertenecen al proyecto aislado `apuntesuct-kubero`.
 
 La prueba comprueba rutas React, recursos estáticos, errores API sin fallback HTML,
 registro público, login real, firma RS256, identidad `sub = user.id`, rechazo de
-contraseña incorrecta, Catalog, listado persistido, búsqueda textual, detalle,
-descarga de bytes reales de MinIO y el rechazo de creación sin autor de producción. Recrea
+contraseña incorrecta, alta/listado/baja de favoritos autenticados, Catalog,
+listado persistido, búsqueda textual, detalle, descarga de bytes reales de MinIO
+y rechazo de creación sin autor de producción. Recrea
 PostgreSQL de Material y MinIO conservando los volúmenes y verifica que los datos
-persisten. Cada cuenta de Auth y el fixture de Material se eliminan al terminar.
+persisten. El smoke elimina sus favoritos, cuentas de Auth y fixture de Material.
 La prueba no utiliza los volúmenes del `docker-compose.yml` original. Ejecutarla
 solo en el Compose aislado.
 
@@ -85,7 +87,7 @@ Detener conservando datos:
 docker compose --env-file deploy/kubero/.env -f deploy/kubero/compose.yaml down
 ```
 
-Después de detener el stack, eliminar la clave temporal con `rm -rf -- "$key_dir"`.
+Después de detener el stack, eliminar el directorio temporal con `rm -rf -- "$key_dir"`.
 Para conservar un entorno local entre sesiones, guardar su clave en un directorio
 privado persistente fuera del checkout y configurar `JWT_PRIVATE_KEY_FILE` en el
 `.env` local. No regenerarla en cada arranque: invalidaría los tokens anteriores.
@@ -108,7 +110,7 @@ El job fallaba al levantar el stack: Auth terminaba con
 Compose todavía no suministraba la configuración introducida por #441. Además,
 el smoke anterior intentaba entrar con una cuenta no registrada.
 
-El workflow ahora genera un PEM RSA de 2048 bits en `$RUNNER_TEMP`, fuera del
+El workflow genera un PEM RSA de 2048 bits en `$RUNNER_TEMP`, fuera del
 contexto Docker, y lo monta como secret de solo lectura exclusivamente en Auth
 (`/run/secrets/auth_jwt_private_key`). Configura emisor y audiencia de CI y elimina
 la clave tras retirar el stack, incluso si falla la prueba. No se imprime el PEM,

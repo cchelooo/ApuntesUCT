@@ -1,7 +1,10 @@
 # Seguimiento #467: Auth real y Quality en Kubero
 
-Estado al 29-11-2026: preparación en la rama `feat/467-kubero-auth-quality`.
-No se ha modificado Kubero ni se declara cumplida la tarea.
+El PR #551 se fusionó en `b9784f585424a88478463e8b4d75a295d5f33577` y
+[GitHub Actions publicó las ocho imágenes](https://github.com/cchelooo/ApuntesUCT/actions/runs/46305365858)
+con el tag `sha-b9784f585424a88478463e8b4d75a295d5f33577`. El pipeline
+`apuntesuct → Producción` conserva las imágenes anteriores y aún no tiene
+la app `quality` según la inspección del 29-11-2026.
 
 ## Cambios preparados
 
@@ -19,20 +22,25 @@ No se ha modificado Kubero ni se declara cumplida la tarea.
 El Compose es exclusivamente local/CI; no se despliega otro pipeline en Kubero.
 La línea base histórica #451 permanece sin reescribir sus observaciones.
 
-## Paso previo en el panel existente
+## Prerrequisitos en el clúster de la UCT
 
-Recoger las pantallas de edición de Auth (imagen/tag, variables con valores
-sensibles ocultos, volúmenes/Secrets y healthcheck), Gateway (variables y
-networking) y Auth/Material (networking). Registrar namespace y posibilidad de
-montar Secrets. No compartir PEM privados, contraseñas ni tokens.
+- **Auth:** en el panel de Auth hay volúmenes persistentes, pero no se encontró
+  una opción para referenciar un Secret. Pedir al administrador un montaje
+  de solo lectura en `/run/secrets/auth-jwt/private.pem`, legible por el UID
+  1000 y que se conserve al redesplegar desde Kubero. Preparar también la clave
+  independiente de Quality como Secret de runtime para la moderación.
+- **HTTPS interno:** Auth y Material tienen ingress con TLS válido y lista
+  blanca `127.0.0.1/32`. Ambos devolvieron `403` desde fuera del clúster el
+  29-11-2026. Pedir al administrador dos orígenes HTTPS accesibles desde Quality
+  dentro del clúster, con DNS y certificados confiables. Conservar las
+  restricciones del ingress público. Si se usa una CA privada, montar su
+  certificado en Quality y apuntar `NODE_EXTRA_CA_CERTS` a ese archivo.
+  Confirmar desde la red de Quality que los orígenes devuelven `200` en
+  `GET /api/v1/health` antes de habilitar las operaciones. Favoritos, reportes,
+  calificaciones y reputación también usan estas dependencias.
 
-Quality exige HTTPS para consultar Auth y Material en producción. Los DNS
-documentados `http://auth-kuberoapp` y `http://material-kuberoapp` no satisfacen
-ese requisito. Antes de habilitar funciones, provisionar orígenes HTTPS con
-certificados confiables y acceso desde Quality; comprobar que las restricciones
-del ingress no bloquean esos accesos. No desactivar la validación TLS ni cambiar
-`NODE_ENV` para eludirla. La solución concreta depende de las capacidades del
-Kubero existente y sigue pendiente.
+El Compose usa un proxy TLS de prueba y una clave efímera para reproducir el
+flujo autenticado. Kubero debe suministrar sus propios certificados y Secrets.
 
 ## Configuración de la promoción
 
@@ -75,8 +83,9 @@ JWT ausente/inválido/expirado y rol insuficiente; operación autenticada exitos
 de Quality y persistencia de sus datos; consultas, descargas y subidas de Material;
 Catalog, Search y Web. Un `401` o health verde no acredita una operación exitosa.
 
-No hay todavía evidencia de promoción, migraciones ni pruebas en Kubero para
-esta rama. Los resultados locales/CI deben distinguirse de la validación remota.
+La promoción y las migraciones en Kubero siguen pendientes. El smoke de
+Compose usa un usuario temporal para verificar alta, listado y baja de
+favoritos con JWT real y conexiones HTTPS a Auth y Material.
 
 ## Validación local de esta preparación
 
@@ -138,7 +147,16 @@ No fue necesario reconstruir imágenes ni descargar dependencias en este intento
 El smoke eliminó sus cuentas y fixture; después se retiraron los contenedores,
 volúmenes y claves del entorno temporal. Los stacks existentes no se modificaron.
 
-Pendiente: validar funcionalidad autenticada de Quality con sus dependencias
-HTTPS y completar la promoción/verificación en el Kubero existente. El smoke no
-prueba una operación autenticada exitosa de Quality ni persistencia de datos de
-negocio de Quality/Auth tras recreación, y no acredita el despliegue remoto.
+En esa ejecución quedaron pendientes las operaciones autenticadas de Quality y
+la prueba de persistencia de datos de negocio de Auth y Quality tras recreación.
+
+### Smoke con upstreams HTTPS
+
+El 29-11-2026, el smoke actualizado pasó con los servicios backend recién
+construidos y la imagen local de MinIO. Verificó registro y login RS256, alta,
+lectura y baja de un favorito por Gateway y por Web, con Quality conectado por
+HTTPS a Auth y Material. Desde Quality, ambos healthchecks respondieron `200`
+con el certificado de prueba configurado, y Node rechazó ese mismo certificado
+al retirar la confianza de prueba. Las cuatro migraciones de `quality_db`
+quedaron aplicadas. El recorrido de moderación, su worker y la promoción al
+clúster siguen pendientes.
