@@ -35,7 +35,7 @@ jobs:
         with:
           node-version: '22'
       - name: Test smoke HTTP checks
-        run: node --test deploy/kubero/smoke-http.test.mjs
+        run: node --test deploy/kubero/smoke-http.test.mjs deploy/kubero/recovery/entrypoint.test.mjs
       - name: Generate disposable Auth signing key
         shell: bash
         run: |
@@ -52,6 +52,8 @@ jobs:
         run: docker compose -f deploy/kubero/compose.yaml up --build --wait --wait-timeout 180
       - name: Check Web, Gateway and services
         run: node deploy/kubero/smoke.mjs
+      - name: Validate migrations, persistence and recovery (#468)
+        run: node deploy/kubero/recovery/verify.mjs
       - name: Container logs on failure
         if: failure()
         run: docker compose -f deploy/kubero/compose.yaml logs --no-color --tail=100
