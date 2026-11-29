@@ -31,18 +31,69 @@ enum MaterialPreviewFailureKind {
   serviceUnavailable,
 }
 
+/// Primitiva vectorial extraída del flujo de contenido de una página PDF (#403).
+/// Las coordenadas `x`, `y`, `width`, `height`, `x2`, `y2` están en el sistema de usuario PDF
+/// (origen en la esquina inferior izquierda del `MediaBox`).
+enum PdfVectorOpKind {
+  fillRect,
+  strokeRect,
+  fillAndStrokeRect,
+  line,
+}
+
+class PdfVectorPrimitive {
+  final PdfVectorOpKind kind;
+  final double x;
+  final double y;
+  final double width;
+  final double height;
+  final double x2;
+  final double y2;
+  final int fillArgb;
+  final int strokeArgb;
+  final double lineWidth;
+
+  const PdfVectorPrimitive.rect({
+    required this.kind,
+    required this.x,
+    required this.y,
+    required this.width,
+    required this.height,
+    required this.fillArgb,
+    required this.strokeArgb,
+    this.lineWidth = 1.0,
+  }) : x2 = 0,
+       y2 = 0;
+
+  const PdfVectorPrimitive.line({
+    required double x1,
+    required double y1,
+    required this.x2,
+    required this.y2,
+    required this.strokeArgb,
+    this.lineWidth = 1.0,
+  }) : kind = PdfVectorOpKind.line,
+       x = x1,
+       y = y1,
+       width = 0,
+       height = 0,
+       fillArgb = 0xFF000000;
+}
+
 /// Representación procesada y renderizable de una página de un documento PDF (#403).
 ///
 /// Soporta:
 /// - Streams comprimidos con `/FlateDecode` (zlib).
-/// - Páginas escaneadas con imágenes incrustadas (`/Subtype /Image`, JPEG/PNG/DCTDecode).
-/// - Elementos vectoriales y de texto decodificados sin mostrar nunca bytes binarios crudos.
+/// - Páginas escaneadas con imágenes incrustadas (`/Subtype /Image`, JPEG/PNG/DCTDecode/FlateDecode).
+/// - Primitivas vectoriales PDF (`rg`, `RG`, `g`, `G`, `k`, `K`, `w`, `re`, `m`, `l`, `h`, `f`, `F`, `S`, `s`, `B`, `b`)
+///   y de texto decodificados sin mostrar nunca bytes binarios crudos.
 class PdfRenderedPage {
   final int pageNumber;
   final double width;
   final double height;
   final List<String> textLines;
   final List<Uint8List> embeddedImages;
+  final List<PdfVectorPrimitive> vectorPrimitives;
   final bool hasScannedImageObject;
   final bool hasVectorContent;
 
@@ -52,13 +103,14 @@ class PdfRenderedPage {
     this.height = 842.0,
     this.textLines = const [],
     this.embeddedImages = const [],
+    this.vectorPrimitives = const [],
     this.hasScannedImageObject = false,
     this.hasVectorContent = false,
   });
 
   bool get isScannedPage =>
       embeddedImages.isNotEmpty ||
-      (hasScannedImageObject && textLines.isEmpty);
+      (hasScannedImageObject && textLines.isEmpty && vectorPrimitives.isEmpty);
 
   double get aspectRatio => (width > 0 && height > 0) ? width / height : 0.707;
 }
@@ -223,6 +275,7 @@ class _ParsedPdfObject {
 
       final pageLines = <String>[];
       final pageImages = <Uint8List>[];
+      final pageVectors = <PdfVectorPrimitive>[];
       final referencedXNames = <String>{};
       var hasVectorOps = false;
       var hasScannedImageObj = false;
@@ -234,8 +287,11 @@ class _ParsedPdfObject {
         final decodedStream = _decodeObjectStreamText(contentObj);
         if (decodedStream == null) continue;
 
-        if (RegExp(r'\b(re|m|l|S|f|cm|Do)\b').hasMatch(decodedStream)) {
+        final extractedVectors = _extractPdfVectorPrimitives(decodedStream);
+        if (extractedVectors.isNotEmpty ||
+            RegExp(r'\b(re|m|l|S|f|cm|Do)\b').hasMatch(decodedStream)) {
           hasVectorOps = true;
+          pageVectors.addAll(extractedVectors);
         }
         for (final doMatch in RegExp(r'/([A-Za-z0-9_.-]+)\s+Do\b')
             .allMatches(decodedStream)) {
@@ -248,6 +304,7 @@ class _ParsedPdfObject {
       if (contentIds.isEmpty && pageObj.streamBytes != null) {
         final decodedInline = _decodeObjectStreamText(pageObj);
         if (decodedInline != null) {
+          pageVectors.addAll(_extractPdfVectorPrimitives(decodedInline));
           pageLines.addAll(_extractPdfTextOperators(decodedInline));
         }
       }
@@ -294,8 +351,9 @@ class _ParsedPdfObject {
         height: box.$2,
         textLines: pageLines,
         embeddedImages: pageImages,
+        vectorPrimitives: pageVectors,
         hasScannedImageObject: hasScannedImageObj || pageImages.isNotEmpty,
-        hasVectorContent: hasVectorOps,
+        hasVectorContent: hasVectorOps || pageVectors.isNotEmpty,
       );
       renderedPages.add(page);
 
@@ -876,6 +934,267 @@ bool _isValidRasterFormat(Uint8List bytes) {
     return true;
   }
   return false;
+}
+
+/// Extrae primitivas vectoriales reales (`rg`, `RG`, `g`, `G`, `k`, `K`, `w`, `re`, `m`, `l`, `h`, `f`, `F`, `S`, `s`, `B`, `b`, `n`)
+/// de un flujo de contenido PDF para renderizarlas con exactitud geométrica y cromática sobre el lienzo.
+List<PdfVectorPrimitive> _extractPdfVectorPrimitives(String content) {
+  final primitives = <PdfVectorPrimitive>[];
+
+  // Quitar bloques BT...ET y cadenas literales (...) para no confundir texto con operadores gráficos
+  final stripped = content
+      .replaceAll(RegExp(r'BT[\s\S]*?ET'), ' ')
+      .replaceAll(RegExp(r'\((?:\\.|[^()\\])*\)'), ' ');
+
+  final tokens = stripped
+      .split(RegExp(r'\s+'))
+      .where((t) => t.isNotEmpty)
+      .toList(growable: false);
+
+  final numStack = <double>[];
+  var fillArgb = 0xFF000000;
+  var strokeArgb = 0xFF000000;
+  var lineWidth = 1.0;
+
+  final pendingRects = <(double, double, double, double)>[];
+  final pendingSegments = <(double, double, double, double)>[];
+  double? currentX;
+  double? currentY;
+  double? subpathStartX;
+  double? subpathStartY;
+
+  int rgbToArgb(double r, double g, double b) {
+    final ri = (r.clamp(0.0, 1.0) * 255).round();
+    final gi = (g.clamp(0.0, 1.0) * 255).round();
+    final bi = (b.clamp(0.0, 1.0) * 255).round();
+    return 0xFF000000 | (ri << 16) | (gi << 8) | bi;
+  }
+
+  int cmykToArgb(double c, double m, double y, double k) {
+    final r = (1.0 - c.clamp(0.0, 1.0)) * (1.0 - k.clamp(0.0, 1.0));
+    final g = (1.0 - m.clamp(0.0, 1.0)) * (1.0 - k.clamp(0.0, 1.0));
+    final b = (1.0 - y.clamp(0.0, 1.0)) * (1.0 - k.clamp(0.0, 1.0));
+    return rgbToArgb(r, g, b);
+  }
+
+  void clearPath() {
+    pendingRects.clear();
+    pendingSegments.clear();
+    currentX = null;
+    currentY = null;
+    subpathStartX = null;
+    subpathStartY = null;
+  }
+
+  for (final token in tokens) {
+    final numeric = double.tryParse(token);
+    if (numeric != null) {
+      numStack.add(numeric);
+      continue;
+    }
+
+    switch (token) {
+      case 'rg':
+        if (numStack.length >= 3) {
+          final b = numStack.removeLast();
+          final g = numStack.removeLast();
+          final r = numStack.removeLast();
+          fillArgb = rgbToArgb(r, g, b);
+        }
+        numStack.clear();
+      case 'RG':
+        if (numStack.length >= 3) {
+          final b = numStack.removeLast();
+          final g = numStack.removeLast();
+          final r = numStack.removeLast();
+          strokeArgb = rgbToArgb(r, g, b);
+        }
+        numStack.clear();
+      case 'g':
+        if (numStack.isNotEmpty) {
+          final gray = numStack.removeLast();
+          fillArgb = rgbToArgb(gray, gray, gray);
+        }
+        numStack.clear();
+      case 'G':
+        if (numStack.isNotEmpty) {
+          final gray = numStack.removeLast();
+          strokeArgb = rgbToArgb(gray, gray, gray);
+        }
+        numStack.clear();
+      case 'k':
+        if (numStack.length >= 4) {
+          final k = numStack.removeLast();
+          final y = numStack.removeLast();
+          final m = numStack.removeLast();
+          final c = numStack.removeLast();
+          fillArgb = cmykToArgb(c, m, y, k);
+        }
+        numStack.clear();
+      case 'K':
+        if (numStack.length >= 4) {
+          final k = numStack.removeLast();
+          final y = numStack.removeLast();
+          final m = numStack.removeLast();
+          final c = numStack.removeLast();
+          strokeArgb = cmykToArgb(c, m, y, k);
+        }
+        numStack.clear();
+      case 'w':
+        if (numStack.isNotEmpty) {
+          final w = numStack.removeLast();
+          lineWidth = w > 0 ? w : 1.0;
+        }
+        numStack.clear();
+      case 're':
+        if (numStack.length >= 4) {
+          final h = numStack.removeLast();
+          final w = numStack.removeLast();
+          final y = numStack.removeLast();
+          final x = numStack.removeLast();
+          pendingRects.add((x, y, w, h));
+        }
+        numStack.clear();
+      case 'm':
+        if (numStack.length >= 2) {
+          final y = numStack.removeLast();
+          final x = numStack.removeLast();
+          currentX = x;
+          currentY = y;
+          subpathStartX = x;
+          subpathStartY = y;
+        }
+        numStack.clear();
+      case 'l':
+        if (numStack.length >= 2) {
+          final y = numStack.removeLast();
+          final x = numStack.removeLast();
+          if (currentX != null && currentY != null) {
+            pendingSegments.add((currentX!, currentY!, x, y));
+          }
+          currentX = x;
+          currentY = y;
+        }
+        numStack.clear();
+      case 'h':
+        if (currentX != null &&
+            currentY != null &&
+            subpathStartX != null &&
+            subpathStartY != null &&
+            (currentX != subpathStartX || currentY != subpathStartY)) {
+          pendingSegments.add((
+            currentX!,
+            currentY!,
+            subpathStartX!,
+            subpathStartY!,
+          ));
+          currentX = subpathStartX;
+          currentY = subpathStartY;
+        }
+        numStack.clear();
+      case 'f':
+      case 'F':
+      case 'f*':
+        for (final r in pendingRects) {
+          primitives.add(
+            PdfVectorPrimitive.rect(
+              kind: PdfVectorOpKind.fillRect,
+              x: r.$1,
+              y: r.$2,
+              width: r.$3,
+              height: r.$4,
+              fillArgb: fillArgb,
+              strokeArgb: strokeArgb,
+              lineWidth: lineWidth,
+            ),
+          );
+        }
+        clearPath();
+        numStack.clear();
+      case 'S':
+      case 's':
+        if (token == 's' &&
+            currentX != null &&
+            currentY != null &&
+            subpathStartX != null &&
+            subpathStartY != null &&
+            (currentX != subpathStartX || currentY != subpathStartY)) {
+          pendingSegments.add((
+            currentX!,
+            currentY!,
+            subpathStartX!,
+            subpathStartY!,
+          ));
+        }
+        for (final r in pendingRects) {
+          primitives.add(
+            PdfVectorPrimitive.rect(
+              kind: PdfVectorOpKind.strokeRect,
+              x: r.$1,
+              y: r.$2,
+              width: r.$3,
+              height: r.$4,
+              fillArgb: fillArgb,
+              strokeArgb: strokeArgb,
+              lineWidth: lineWidth,
+            ),
+          );
+        }
+        for (final seg in pendingSegments) {
+          primitives.add(
+            PdfVectorPrimitive.line(
+              x1: seg.$1,
+              y1: seg.$2,
+              x2: seg.$3,
+              y2: seg.$4,
+              strokeArgb: strokeArgb,
+              lineWidth: lineWidth,
+            ),
+          );
+        }
+        clearPath();
+        numStack.clear();
+      case 'B':
+      case 'B*':
+      case 'b':
+      case 'b*':
+        for (final r in pendingRects) {
+          primitives.add(
+            PdfVectorPrimitive.rect(
+              kind: PdfVectorOpKind.fillAndStrokeRect,
+              x: r.$1,
+              y: r.$2,
+              width: r.$3,
+              height: r.$4,
+              fillArgb: fillArgb,
+              strokeArgb: strokeArgb,
+              lineWidth: lineWidth,
+            ),
+          );
+        }
+        for (final seg in pendingSegments) {
+          primitives.add(
+            PdfVectorPrimitive.line(
+              x1: seg.$1,
+              y1: seg.$2,
+              x2: seg.$3,
+              y2: seg.$4,
+              strokeArgb: strokeArgb,
+              lineWidth: lineWidth,
+            ),
+          );
+        }
+        clearPath();
+        numStack.clear();
+      case 'n':
+        clearPath();
+        numStack.clear();
+      default:
+        numStack.clear();
+    }
+  }
+
+  return primitives;
 }
 
 /// Extrae únicamente cadenas de operadores de texto PDF (`Tj`, `TJ`, `'`, `"`) limpios y imprimibles.

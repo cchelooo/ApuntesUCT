@@ -545,7 +545,27 @@ class _PdfPageRendererView extends StatelessWidget {
           if (page.textLines.isNotEmpty) const SizedBox(height: 12),
         ],
 
-        // 3. Contenido textual decodificado (de streams FlateDecode o sin comprimir)
+        // 3. Primitivas vectoriales PDF reales (rectángulos, trazos, líneas y colores del stream)
+        if (page.vectorPrimitives.isNotEmpty) ...[
+          AspectRatio(
+            aspectRatio: page.aspectRatio,
+            child: Container(
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(4),
+                border: Border.all(color: colorScheme.outlineVariant),
+              ),
+              child: CustomPaint(
+                key: Key('pdf_preview_vector_canvas_${page.pageNumber}'),
+                painter: PdfVectorContentPainter(page: page),
+                child: const SizedBox.expand(),
+              ),
+            ),
+          ),
+          if (page.textLines.isNotEmpty) const SizedBox(height: 12),
+        ],
+
+        // 4. Contenido textual decodificado (de streams FlateDecode o sin comprimir)
         if (page.textLines.isNotEmpty)
           SelectableText(
             page.textLines.join('\n'),
@@ -555,7 +575,7 @@ class _PdfPageRendererView extends StatelessWidget {
               height: 1.5,
             ),
           )
-        else if (!page.isScannedPage)
+        else if (!page.isScannedPage && page.vectorPrimitives.isEmpty)
           AspectRatio(
             aspectRatio: page.aspectRatio,
             child: CustomPaint(
