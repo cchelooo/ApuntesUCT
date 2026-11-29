@@ -19,7 +19,7 @@ Se validó de extremo a extremo que la incorporación de las acciones de favorit
 | **Opciones de ordenamiento y calidad en Search (`S3-M33`)** | `mobile/test/features/materials/presentation/search_quality_sort_options_test.dart` | Serialización de las 6 opciones publicadas (`createdAt`, `title`, `year` x `asc`/`desc`), reinicio de paginación a `page=1`, conservación de filtros previos y rechazo de opciones no publicadas sin ranking local | ✅ **4/4 Pass** |
 | **Contrato de solicitud y respuesta de Search** | `mobile/test/features/materials/data/search_request_contract_test.dart` / `search_response_contract_test.dart` | Codificación UTF-8, caracteres reservados, omisión de vacíos, límites de paginación y validación estricta de `SearchResponseDto` | ✅ **108/108 Pass** |
 | **Acciones de agregar y quitar favoritos (`S3-M31`)** | `mobile/test/features/quality/presentation/favorite_actions_test.dart` | `PUT` y `DELETE /quality/materials/:id/favorite`, concurrencia entre materiales, refresco, cierre de sesión con petición en vuelo y cruce `401` / `502` tardío | ✅ **9/9 Pass** |
-| **Listado personal de favoritos (`S3-M32`)** | `mobile/test/features/quality/presentation/favorites_personal_list_test.dart` | `GET /quality/favorites/me`, paginación sin duplicados, eliminación sin entradas obsoletas, manejo de `available: false` y cambio de sesión con respuestas tardías | ✅ **5/5 Pass** |
+| **Listado personal de favoritos (`S3-M32`)** | `mobile/test/features/quality/presentation/favorites_personal_list_test.dart` | `GET /quality/favorites/me`, paginación sin duplicados, eliminación recargando página 1, sincronización multi-dispositivo, protección en todas las páginas ante `PUT` en vuelo, manejo de `available: false` y cambio de sesión | ✅ **8/8 Pass** |
 
 ---
 
@@ -41,20 +41,20 @@ Se validó de extremo a extremo que la incorporación de las acciones de favorit
 - La paginación deduplica por `id` de material tanto respecto de páginas previas como dentro de la misma página recibida.
 
 ### Criterio 3: Agregar, listar y quitar favoritos funciona con el usuario activo
-- Con sesión autenticada en `SessionController`, `MaterialFavoriteButton` y `FavoriteActionNotifier` ejecutan `PUT /api/v1/quality/materials/:id/favorite` y `DELETE /api/v1/quality/materials/:id/favorite` propagando `Authorization: Bearer <accessToken>`.
-- `FavoritesNotifier` consulta `GET /api/v1/quality/favorites/me` con soporte de paginación (`loadNextPage`), reflejando altas y bajas confirmadas entre tarjeta de búsqueda, pantalla de detalle y pantalla `Mis Favoritos`.
-- Al cerrar sesión o cambiar de cuenta, se limpian de inmediato las marcas y el listado del usuario anterior y se descartan respuestas tardías de operaciones reemplazadas.
+- **Validado con transporte controlado**: Con sesión autenticada en `SessionController`, `MaterialFavoriteButton` y `FavoriteActionNotifier` ejecutan `PUT /api/v1/quality/materials/:id/favorite` y `DELETE /api/v1/quality/materials/:id/favorite` propagando `Authorization: Bearer <accessToken>`.
+- `FavoritesNotifier` consulta `GET /api/v1/quality/favorites/me` con soporte de paginación (`loadNextPage`), recarga la primera página tras confirmar una baja, toma el listado del servidor como fuente de verdad al refrescar y protege todas las páginas (`loadFavorites` y `loadNextPage`) frente a mutaciones (`PUT`) confirmadas mientras la consulta está en vuelo.
+- **Estado del recorrido Android integrado**: Queda **pendiente** en el entorno desplegado porque el **API Gateway desplegado todavía devuelve HTTP `404` al consultar el listado (`GET /api/v1/quality/favorites/me`)**.
 
 ### Criterio 4: Resultados reales y casos bloqueados o pendientes en la API
-Se documentan explícitamente las capacidades verificadas contra contrato real y las dependencias bloqueadas en Backend (`INT2`):
+Se documentan explícitamente las capacidades verificadas contra contrato real, las validadas con transporte controlado y las dependencias bloqueadas o pendientes en el entorno desplegado (`INT2`):
 
 | Capacidad / Operación | Endpoint Gateway | Estado en Regresión | Observación Técnica / Bloqueo de API |
 | --- | --- | :---: | --- |
 | Búsqueda por texto, 6 filtros jerárquicos y orden (`createdAt`, `title`, `year`) | `GET /api/v1/search` | 🟢 **Operativo** | Serialización y validación contractual completas. |
 | Señal de verificación en resultados de búsqueda (`verified`) | `GET /api/v1/search` | 🟢 **Operativo** | Presente en `SearchResultDto` (`verified: boolean`). |
 | Ordenamiento por valoración (`rating`), verificación (`verified`) o reputación (`reputation`) | `GET /api/v1/search` | 🔴 **Bloqueado por API (`S3-28` / #472)** | `SearchQueryDto` en Backend aún declara `"No se admite valoración"` y rechaza con HTTP `400` cualquier `sortBy` distinto de `createdAt`, `title` o `year`. Mobile no muestra estas opciones como funcionales ni las simula con un ranking local. |
-| Agregar y quitar favorito personal | `PUT` / `DELETE /api/v1/quality/materials/:id/favorite` | 🟢 **Operativo** | Idempotente por recurso y sincronizado con usuario activo. |
-| Listar favoritos personales paginados | `GET /api/v1/quality/favorites/me` | 🟢 **Operativo** | `FavoriteDto` devuelve `{id, materialId, createdAt, available}`. Los metadatos de presentación (`title`, `subjectName`) se enriquecen desde el resumen conocido en sesión o muestran estado explícito cuando `available == false`. |
+| Agregar y quitar favorito personal | `PUT` / `DELETE /api/v1/quality/materials/:id/favorite` | 🟡 **Validado con transporte controlado** | Idempotente por recurso y sincronizado con usuario activo. Recorrido Android integrado pendiente hasta despliegue de rutas de favoritos en el Gateway compartido. |
+| Listar favoritos personales paginados | `GET /api/v1/quality/favorites/me` | 🟡 **Validado con transporte controlado** | `FavoriteDto` devuelve `{id, materialId, createdAt, available}`. **Recorrido Android integrado pendiente**: el Gateway desplegado aún devuelve HTTP `404` al consultar el listado (`GET /api/v1/quality/favorites/me`). |
 
 ---
 
