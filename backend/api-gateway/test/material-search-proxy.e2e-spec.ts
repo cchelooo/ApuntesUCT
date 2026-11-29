@@ -13,10 +13,11 @@ interface Upstream {
   origin: string;
 }
 
-/** Microservicios incorporados al gateway en #222 y su ruta publica. */
+/** Microservicios incorporados al gateway y su ruta publica. */
 const SERVICES = [
   { label: 'Material', path: 'materials', urlKey: 'MATERIAL_SERVICE_URL' },
   { label: 'Search', path: 'search', urlKey: 'SEARCH_SERVICE_URL' },
+  { label: 'Quality', path: 'quality', urlKey: 'QUALITY_SERVICE_URL' },
 ] as const;
 
 async function startUpstream(label: string): Promise<Upstream> {
@@ -253,13 +254,14 @@ describe('Gateway → Material y Search (HTTP)', () => {
 });
 
 describe('Gateway → Material y Search (orígenes por defecto)', () => {
-  // El origen por defecto de cada proxy (puertos reservados 3003 y 3005) y el
-  // mensaje del 502 se comprueban en src/modules/proxy/proxy.module.spec.ts,
-  // donde se inspeccionan las opciones del proxy sin abrir puertos. Aquí solo se
-  // verifica el 502 sobre HTTP real, contra un puerto cerrado.
+  // El origen por defecto de cada proxy y el mensaje del 502 se comprueban en
+  // src/modules/proxy/proxy.module.spec.ts, donde se inspeccionan las opciones
+  // del proxy sin abrir puertos. Aquí solo se verifica el 502 sobre HTTP real,
+  // contra un puerto cerrado.
   it.each([
     ['Material', 'materials', 'MATERIAL_SERVICE_URL', 'Material Service'],
     ['Search', 'search', 'SEARCH_SERVICE_URL', 'Search Service'],
+    ['Quality', 'quality', 'QUALITY_SERVICE_URL', 'Quality Service'],
   ])(
     'responde 502 propio de %s cuando su origen no acepta conexiones',
     async (_label, path, urlKey, serviceName) => {
