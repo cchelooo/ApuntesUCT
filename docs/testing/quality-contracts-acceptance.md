@@ -109,6 +109,7 @@ escenarios hayan sido implementados o ejecutados.
 | RAT-05 | Resumen sin calificaciones | count=0 y average=null; no sustituir null por 0.0 en el DTO |
 | RAT-06 | Resumen con calificaciones | count positivo y average entre 1 y 5 |
 | RAT-07 | Republicar material con calificaciones previas | Según propuesta A4: conservar las notas y volver a incluirlas en el resumen |
+| RAT-08 | Resumen público de calificaciones vía Gateway | Pendiente: la validación del acceso público al resumen de calificaciones queda pendiente de que Quality implemente ese endpoint; cuando exista, Gateway debe exponerlo y se debe verificar acceso público y propagación de errores. |
 | REP-01 | OTHER sin detalles o motivo desconocido | 400 |
 | REP-02 | Dos reportes abiertos del mismo usuario/material, distintas claves | Uno aceptado; otro 409 incluso bajo concurrencia |
 | REP-03 | Repetir creación o PATCH con misma clave y payload | Mismo recurso o snapshot; sin reabrir ni duplicar |
