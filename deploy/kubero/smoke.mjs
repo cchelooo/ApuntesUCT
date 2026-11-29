@@ -47,6 +47,10 @@ async function checkAuth(base) {
       assert.equal(claims.exp - claims.iat, 3600);
       assert.equal(Object.hasOwn(claims, 'mock'), false);
     `], { input: JSON.stringify({ token: login.accessToken, user: registered.user }), stdio: ['pipe', 'pipe', 'pipe'], timeout: 30000 });
+    // A signed student token must reach role validation, not fail JWT verification.
+    await expectStatus(base, '/api/v1/catalog', 403, {
+      method: 'POST', headers: { Authorization: `Bearer ${login.accessToken}` },
+    });
     await expectStatus(base, '/api/v1/auth/login', 401, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...credentials, password: 'incorrecta' }),
@@ -109,6 +113,17 @@ function materialFixture(action) {
   });
 }
 
+// Check Quality and its own database from the Gateway container's network.
+execFileSync('docker', [...compose, 'exec', '-T', 'gateway', 'node', '-e', `
+  const assert = require('node:assert/strict');
+  fetch(process.env.QUALITY_SERVICE_URL + '/health').then(async response => {
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), {
+      status: 'ok', service: 'quality-service', database: 'up',
+    });
+  }).catch(() => { console.error('Quality health failed from Gateway'); process.exitCode = 1; });
+`], { stdio: ['ignore', 'pipe', 'pipe'], timeout: 30000 });
+
 await expectStatus(web, '/health');
 const html = await (await request(web, '/materials/upload')).text();
 assert.match(html, /<div id="root">/);
@@ -127,6 +142,10 @@ for (const base of [gateway, web]) {
   assert.ok(Array.isArray(catalog));
   await checkAuth(base);
   await checkUnauthorizedMaterial(base);
+  await expectStatus(base, '/api/v1/quality/favorites/me', 401);
+  await expectStatus(base, '/api/v1/quality/favorites/me', 401, {
+    headers: { Authorization: 'Basic invalid-credentials' },
+  });
 }
 
 try {
