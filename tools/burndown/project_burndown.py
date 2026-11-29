@@ -369,10 +369,12 @@ def rows_with_estimates(rows: list[dict], estimates_path: Path) -> list[dict]:
         if latest_date is None:
             continue
         snapshot_date = row["snapshot_date"]
-        historical = origin == "estimacion-retrospectiva" and snapshot_date < latest_date
-        # An explicit estimate may overlay an existing cut in charts only.
+        historical = (
+            origin in {"historico", "estimacion-retrospectiva"} and snapshot_date < latest_date
+        )
+        # A cut-specific value applies only to a cut already present in the CSV.
         cut_estimate = (
-            origin == "estimacion-de-corte"
+            origin in {"corte", "estimacion-de-corte"}
             and row_key(row) in captured_keys
         )
         if historical or cut_estimate:
@@ -391,9 +393,10 @@ def render_all(
     if not rows:
         raise SystemExit(f"No hay snapshots para {sprint}. Primero ejecuta capture.")
 
-    chart_rows = rows_with_estimates(
-        rows, output_dir / "estimaciones" / "snapshots_estimados.csv"
-    )
+    series_path = output_dir / "series.csv"
+    if not series_path.is_file():
+        series_path = output_dir / "estimaciones" / "snapshots_estimados.csv"
+    chart_rows = rows_with_estimates(rows, series_path)
 
     chart_dir = output_dir / "charts"
     backup_existing_charts(chart_dir, output_dir / CHART_BACKUP_DIR)
