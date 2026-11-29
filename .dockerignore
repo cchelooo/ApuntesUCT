@@ -11,3 +11,6 @@ mobile
 docs
 tools
 .github
+
+# Private disposable database dumps and drill credentials
+.recovery-*

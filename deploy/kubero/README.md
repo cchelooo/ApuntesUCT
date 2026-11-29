@@ -328,3 +328,9 @@ Referencias: [Primeros pasos](https://benjaminespinozafk.github.io/kubero-uct-do
 [Volúmenes](https://benjaminespinozafk.github.io/kubero-uct-docs/extras/volumenes.html),
 [código oficial MinIO](https://github.com/minio/minio/tree/9e49d5e7a648f00e26f2246f4dc28e6b07f8c84a),
 [migraciones Prisma](https://www.prisma.io/docs/orm/prisma-client/deployment/deploy-database-changes-with-prisma-migrate).
+
+## Migraciones, persistencia y respaldo (#468)
+
+Ver el [procedimiento de respaldo, restauración y respuesta ante fallos](../../docs/deploy/468-migraciones-respaldo.md).
+El ejercicio aislado `node deploy/kubero/recovery/verify.mjs` valida las cuatro
+bases y MinIO, y también se ejecuta en CI antes de publicar imágenes.
