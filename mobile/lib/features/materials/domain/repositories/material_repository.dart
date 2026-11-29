@@ -18,6 +18,8 @@ abstract interface class MaterialRepository
     String materialId, {
     String? versionId,
     bool admin = false,
+    CancelToken? cancelToken,
+    ProgressCallback? onReceiveProgress,
   });
   Future<MaterialVersion> createVersion(
     String materialId,

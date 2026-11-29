@@ -1,4 +1,6 @@
 import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -29,6 +31,38 @@ enum MaterialPreviewFailureKind {
   serviceUnavailable,
 }
 
+/// Representación procesada y renderizable de una página de un documento PDF (#403).
+///
+/// Soporta:
+/// - Streams comprimidos con `/FlateDecode` (zlib).
+/// - Páginas escaneadas con imágenes incrustadas (`/Subtype /Image`, JPEG/PNG/DCTDecode).
+/// - Elementos vectoriales y de texto decodificados sin mostrar nunca bytes binarios crudos.
+class PdfRenderedPage {
+  final int pageNumber;
+  final double width;
+  final double height;
+  final List<String> textLines;
+  final List<Uint8List> embeddedImages;
+  final bool hasScannedImageObject;
+  final bool hasVectorContent;
+
+  const PdfRenderedPage({
+    required this.pageNumber,
+    this.width = 595.0,
+    this.height = 842.0,
+    this.textLines = const [],
+    this.embeddedImages = const [],
+    this.hasScannedImageObject = false,
+    this.hasVectorContent = false,
+  });
+
+  bool get isScannedPage =>
+      embeddedImages.isNotEmpty ||
+      (hasScannedImageObject && textLines.isEmpty);
+
+  double get aspectRatio => (width > 0 && height > 0) ? width / height : 0.707;
+}
+
 /// Estado del visor de previsualización PDF (#403, #404).
 class MaterialPreviewState {
   final bool isLoading;
@@ -36,6 +70,7 @@ class MaterialPreviewState {
   final String? versionId;
   final bool isAdmin;
   final MaterialDownload? document;
+  final List<PdfRenderedPage> renderedPages;
   final List<String> extractedPages;
   final int pageCount;
   final int currentPage;
@@ -53,6 +88,7 @@ class MaterialPreviewState {
     this.versionId,
     this.isAdmin = false,
     this.document,
+    this.renderedPages = const [],
     this.extractedPages = const [],
     this.pageCount = 1,
     this.currentPage = 1,
@@ -78,7 +114,7 @@ class MaterialPreviewState {
       failureKind == MaterialPreviewFailureKind.notAvailable;
 
   /// Permite reintento manual cuando el fallo no requiere iniciar sesión de nuevo
-  /// ni es un rechazo definitivo de permisos (o permite reintentar lectura bajo control manual).
+  /// ni es un rechazo definitivo de permisos.
   bool get canRetry =>
       hasError &&
       failureKind != MaterialPreviewFailureKind.sessionExpired &&
@@ -92,6 +128,7 @@ class MaterialPreviewState {
     bool? isAdmin,
     MaterialDownload? document,
     bool clearDocument = false,
+    List<PdfRenderedPage>? renderedPages,
     List<String>? extractedPages,
     int? pageCount,
     int? currentPage,
@@ -111,6 +148,7 @@ class MaterialPreviewState {
       versionId: clearVersionId ? null : (versionId ?? this.versionId),
       isAdmin: isAdmin ?? this.isAdmin,
       document: clearDocument ? null : (document ?? this.document),
+      renderedPages: renderedPages ?? this.renderedPages,
       extractedPages: extractedPages ?? this.extractedPages,
       pageCount: pageCount ?? this.pageCount,
       currentPage: currentPage ?? this.currentPage,
@@ -127,8 +165,15 @@ class MaterialPreviewState {
   }
 }
 
-/// Extrae información legible (páginas y texto) de un binario PDF para el visor integrado.
-({int pageCount, List<String> pages}) inspectPdfBytes(List<int> bytes) {
+/// Parsea y prepara las páginas renderizables de un binario PDF (#403):
+/// - Descomprime streams `/FlateDecode` (zlib) antes de interpretar operadores PDF (`BT..ET`, `Tj`, `TJ`).
+/// - Detecta y extrae imágenes de páginas escaneadas (`/Subtype /Image`, JPEG `/DCTDecode` o PNG).
+/// - Nunca expone flujos binarios comprimidos como si fueran texto.
+({
+  int pageCount,
+  List<String> pages,
+  List<PdfRenderedPage> renderedPages,
+}) inspectPdfBytes(List<int> bytes) {
   final raw = latin1.decode(bytes, allowInvalid: true);
 
   final pageMatches = RegExp(r'/Type\s*/Page\b(?!s)').allMatches(raw).length;
@@ -140,51 +185,195 @@ class MaterialPreviewState {
       ? pageMatches
       : (declaredCount != null && declaredCount > 0 ? declaredCount : 1);
 
-  final extractedBlocks = <String>[];
-  for (final match in RegExp(r'\(([^()\\]{2,})\)').allMatches(raw)) {
-    final candidate = match.group(1)!.trim();
-    if (_isReadablePdfText(candidate)) {
-      extractedBlocks.add(candidate);
+  double pageWidth = 595.0;
+  double pageHeight = 842.0;
+  final mediaBoxMatch = RegExp(
+    r'/MediaBox\s*\[\s*([0-9.]+)\s+([0-9.]+)\s+([0-9.]+)\s+([0-9.]+)\s*\]',
+  ).firstMatch(raw);
+  if (mediaBoxMatch != null) {
+    final w = double.tryParse(mediaBoxMatch.group(3)!);
+    final h = double.tryParse(mediaBoxMatch.group(4)!);
+    if (w != null && w > 0 && h != null && h > 0) {
+      pageWidth = w;
+      pageHeight = h;
     }
   }
 
-  if (extractedBlocks.isEmpty) {
-    final lines = raw
-        .split(RegExp(r'[\r\n]+'))
-        .map((l) => l.trim())
-        .where(_isReadablePdfLine)
-        .toList();
-    extractedBlocks.addAll(lines);
+  final hasImageSubtype = RegExp(r'/Subtype\s*/Image\b').hasMatch(raw);
+  final extractedTextBlocks = <String>[];
+  final embeddedImages = <Uint8List>[];
+  var hasVectorOps = false;
+
+  // Analiza cada objeto/stream del PDF de manera estructurada
+  final streamRegex = RegExp(
+    r'<<([\s\S]*?)>>\s*stream\r?\n([\s\S]*?)\r?\nendstream',
+  );
+  final streamMatches = streamRegex.allMatches(raw).toList();
+
+  for (final match in streamMatches) {
+    final dict = match.group(1) ?? '';
+    final bodyLatin1 = match.group(2) ?? '';
+    final rawStreamBytes = Uint8List.fromList(latin1.encode(bodyLatin1));
+
+    final isImage = RegExp(r'/Subtype\s*/Image\b').hasMatch(dict);
+    final isFlate = RegExp(r'/Filter\s*(?:\[\s*)?/FlateDecode\b').hasMatch(dict);
+    final isDct = RegExp(r'/Filter\s*(?:\[\s*)?/DCTDecode\b').hasMatch(dict);
+
+    if (isImage) {
+      var candidateImage = rawStreamBytes;
+      if (isFlate && !isDct) {
+        final decompressed = _tryZlibDecode(rawStreamBytes);
+        if (decompressed != null) {
+          candidateImage = Uint8List.fromList(decompressed);
+        }
+      }
+      if (_isValidRasterFormat(candidateImage)) {
+        embeddedImages.add(candidateImage);
+      }
+      continue;
+    }
+
+    // Stream de contenido de página
+    List<int>? contentBytes;
+    if (isFlate) {
+      contentBytes = _tryZlibDecode(rawStreamBytes);
+      // Si un stream FlateDecode no se puede descomprimir, nunca se interpreta como texto ASCII crudo
+      if (contentBytes == null) continue;
+    } else {
+      contentBytes = rawStreamBytes;
+    }
+
+    final contentStr = latin1.decode(contentBytes, allowInvalid: true);
+    if (RegExp(r'\b(re|m|l|S|f|cm|Do)\b').hasMatch(contentStr)) {
+      hasVectorOps = true;
+    }
+    extractedTextBlocks.addAll(_extractPdfTextOperators(contentStr));
   }
 
-  final pages = <String>[];
-  if (extractedBlocks.isEmpty) {
-    for (var i = 0; i < resolvedPageCount; i++) {
-      pages.add('Página ${i + 1} del documento PDF.');
+  // Si el PDF no tenía streams emparejados o tenía texto fuera de stream en fixtures simples sin compresión
+  if (streamMatches.isEmpty && !raw.contains('/FlateDecode')) {
+    extractedTextBlocks.addAll(_extractPdfTextOperators(raw));
+  }
+
+  final renderedPages = <PdfRenderedPage>[];
+  final pageSummaries = <String>[];
+
+  final perPageText = extractedTextBlocks.isEmpty
+      ? 0
+      : (extractedTextBlocks.length / resolvedPageCount).ceil();
+
+  for (var i = 0; i < resolvedPageCount; i++) {
+    final pageLines = <String>[];
+    if (perPageText > 0) {
+      final start = i * perPageText;
+      if (start < extractedTextBlocks.length) {
+        final end = (start + perPageText < extractedTextBlocks.length)
+            ? start + perPageText
+            : extractedTextBlocks.length;
+        pageLines.addAll(extractedTextBlocks.sublist(start, end));
+      }
     }
-  } else if (resolvedPageCount == 1) {
-    pages.add(extractedBlocks.join('\n'));
-  } else {
-    final perPage = (extractedBlocks.length / resolvedPageCount).ceil();
-    for (var i = 0; i < resolvedPageCount; i++) {
-      final start = i * perPage;
-      if (start >= extractedBlocks.length) {
-        pages.add('Página ${i + 1} del documento PDF.');
-      } else {
-        final end = (start + perPage < extractedBlocks.length)
-            ? start + perPage
-            : extractedBlocks.length;
-        pages.add(extractedBlocks.sublist(start, end).join('\n'));
+
+    final pageImages = <Uint8List>[];
+    if (embeddedImages.isNotEmpty) {
+      if (i < embeddedImages.length) {
+        pageImages.add(embeddedImages[i]);
+      } else if (resolvedPageCount == 1) {
+        pageImages.addAll(embeddedImages);
+      }
+    }
+
+    final page = PdfRenderedPage(
+      pageNumber: i + 1,
+      width: pageWidth,
+      height: pageHeight,
+      textLines: pageLines,
+      embeddedImages: pageImages,
+      hasScannedImageObject: hasImageSubtype || pageImages.isNotEmpty,
+      hasVectorContent: hasVectorOps,
+    );
+    renderedPages.add(page);
+
+    if (pageLines.isNotEmpty) {
+      pageSummaries.add(pageLines.join('\n'));
+    } else if (page.isScannedPage) {
+      pageSummaries.add('Página ${i + 1} (documento escaneado)');
+    } else {
+      pageSummaries.add('Página ${i + 1}');
+    }
+  }
+
+  return (
+    pageCount: resolvedPageCount,
+    pages: pageSummaries,
+    renderedPages: renderedPages,
+  );
+}
+
+List<int>? _tryZlibDecode(Uint8List compressed) {
+  try {
+    return zlib.decode(compressed);
+  } catch (_) {
+    try {
+      return ZLibCodec(raw: true).decode(compressed);
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
+bool _isValidRasterFormat(Uint8List bytes) {
+  if (bytes.length < 4) return false;
+  // JPEG: FF D8 FF
+  if (bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF) return true;
+  // PNG: 89 50 4E 47
+  if (bytes[0] == 0x89 &&
+      bytes[1] == 0x50 &&
+      bytes[2] == 0x4E &&
+      bytes[3] == 0x47) {
+    return true;
+  }
+  return false;
+}
+
+/// Extrae únicamente cadenas de operadores de texto PDF (`Tj`, `TJ`, `'`, `"`) limpios y imprimibles.
+List<String> _extractPdfTextOperators(String content) {
+  final results = <String>[];
+
+  // 1. Cadenas literales seguidas de Tj o ' o " o dentro de arreglos TJ
+  final textBlocks = RegExp(r'BT([\s\S]*?)ET').allMatches(content).toList();
+  final targetScopes = textBlocks.isNotEmpty
+      ? textBlocks.map((m) => m.group(1) ?? '').toList()
+      : [content];
+
+  for (final scope in targetScopes) {
+    for (final match in RegExp(r'\((?:\\.|[^()\\])*\)').allMatches(scope)) {
+      final rawLiteral = match.group(0)!;
+      final inner = rawLiteral.substring(1, rawLiteral.length - 1);
+      final unescaped = _unescapePdfLiteral(inner).trim();
+      if (_isCleanPrintableText(unescaped)) {
+        results.add(unescaped);
       }
     }
   }
 
-  return (pageCount: resolvedPageCount, pages: pages);
+  return results;
 }
 
-bool _isReadablePdfText(String value) {
-  if (value.isEmpty) return false;
-  const pdfKeywords = {
+String _unescapePdfLiteral(String input) {
+  return input
+      .replaceAll(r'\(', '(')
+      .replaceAll(r'\)', ')')
+      .replaceAll(r'\\', '\\')
+      .replaceAll(r'\n', '\n')
+      .replaceAll(r'\r', '\r')
+      .replaceAll(r'\t', ' ');
+}
+
+/// Verifica que una cadena extraída sea texto humano legible y NO contenga bytes basura binarios.
+bool _isCleanPrintableText(String value) {
+  if (value.length < 2) return false;
+  const pdfStructureTokens = {
     'PDF',
     'Catalog',
     'Pages',
@@ -195,23 +384,29 @@ bool _isReadablePdfText(String value) {
     'Helv',
     'Type1',
     'Identity-H',
+    'FlateDecode',
+    'DCTDecode',
   };
-  if (pdfKeywords.contains(value)) return false;
-  return RegExp(r'[a-zA-ZáéíóúÁÉÍÓÚñÑ0-9]{2,}').hasMatch(value);
-}
+  if (pdfStructureTokens.contains(value)) return false;
 
-bool _isReadablePdfLine(String line) {
-  if (line.isEmpty) return false;
-  if (line.startsWith('%PDF-') || line.startsWith('%%EOF')) return false;
-  if (line.startsWith('<<') || line.endsWith('>>')) return false;
-  if (RegExp(r'^\d+\s+\d+\s+obj$').hasMatch(line)) return false;
-  if (const {'endobj', 'xref', 'trailer', 'startxref', 'stream', 'endstream'}
-      .contains(line)) {
-    return false;
+  // Rechazar inmediatamente si contiene caracteres de control o alta proporción de símbolos no imprimibles
+  var printableChars = 0;
+  var alphaNumChars = 0;
+  for (final rune in value.runes) {
+    final isControl = (rune < 32 && rune != 9 && rune != 10 && rune != 13) ||
+        (rune >= 127 && rune < 160);
+    if (isControl) return false;
+    printableChars++;
+    if ((rune >= 48 && rune <= 57) ||
+        (rune >= 65 && rune <= 90) ||
+        (rune >= 97 && rune <= 122) ||
+        (rune >= 192 && rune <= 255)) {
+      alphaNumChars++;
+    }
   }
-  if (RegExp(r'^\d{10}\s+\d{5}\s+[nf]$').hasMatch(line)) return false;
-  if (RegExp(r'^\d+$').hasMatch(line)) return false;
-  return RegExp(r'[a-zA-ZáéíóúÁÉÍÓÚñÑ]{3,}').hasMatch(line);
+  if (printableChars == 0) return false;
+  // Al menos la mitad de los caracteres deben ser alfanuméricos o espacios normales
+  return alphaNumChars >= 2 && (alphaNumChars / printableChars) >= 0.4;
 }
 
 /// Clasifica un error en [MaterialPreviewFailureKind] y redacta su mensaje sin exponer MinIO (#403, #404).
@@ -333,8 +528,9 @@ String _sanitizeInternalStorageTerms(String message) {
 ///
 /// - Utiliza exclusivamente el contrato público del Gateway (`GET /materials/:id/preview`
 ///   o `GET /materials/admin/:id/preview` en modo administrativo).
-/// - Nunca realiza reintentos automáticos infinitos ni consulta URLs directas de MinIO.
-/// - Reacciona al vencimiento o rechazo de sesión (`sessionRevisionProvider` / 401).
+/// - Pasa `CancelToken` al repositorio e invalida inmediatamente cualquier solicitud
+///   en vuelo si la sesión cambia o expira (`sessionRevisionProvider`), impidiendo que
+///   un `200` tardío abra el documento o borre el aviso de sesión vencida.
 /// - Es completamente independiente de `materialDownloadProvider` para no alterar
 ///   el flujo ni el estado de descarga existente.
 class MaterialPreviewNotifier extends Notifier<MaterialPreviewState> {
@@ -345,13 +541,23 @@ class MaterialPreviewNotifier extends Notifier<MaterialPreviewState> {
   MaterialPreviewState build() {
     ref.onDispose(() => _cancelToken?.cancel());
     ref.listen<int>(sessionRevisionProvider, (previous, next) {
+      // Cualquier cambio o expiración de sesión invalida la solicitud en vuelo
+      ++_activeRequestId;
+      final tokenToCancel = _cancelToken;
+      _cancelToken = null;
+      tokenToCancel?.cancel('Sesión modificada o expirada');
+
       final session = ref.read(sessionControllerProvider);
-      if (session.needsSignIn &&
-          (state.isLoading || state.isReady || state.isAdmin)) {
-        _cancelToken?.cancel();
+      if (session.needsSignIn ||
+          session.current == null ||
+          state.isLoading ||
+          state.isReady ||
+          state.isAdmin) {
         state = state.copyWith(
           isLoading: false,
           clearDocument: true,
+          renderedPages: const [],
+          extractedPages: const [],
           failureKind: MaterialPreviewFailureKind.sessionExpired,
           statusCode: 401,
           errorMessage:
@@ -379,6 +585,7 @@ class MaterialPreviewNotifier extends Notifier<MaterialPreviewState> {
     final cancelToken = CancelToken();
     _cancelToken = cancelToken;
     final requestId = ++_activeRequestId;
+    final revision = ref.read(sessionRevisionProvider);
     final nextAttempt = (state.materialId == materialId &&
             state.versionId == versionId &&
             state.isAdmin == admin)
@@ -413,9 +620,17 @@ class MaterialPreviewNotifier extends Notifier<MaterialPreviewState> {
         materialId,
         versionId: versionId,
         admin: admin,
+        cancelToken: cancelToken,
       );
 
-      if (!ref.mounted || requestId != _activeRequestId) return null;
+      // Si cambió o expiró la sesión mientras la petición estaba en vuelo,
+      // descarta el 200 tardío y conserva el aviso de sesión vencida.
+      if (!ref.mounted ||
+          requestId != _activeRequestId ||
+          cancelToken.isCancelled ||
+          ref.read(sessionRevisionProvider) != revision) {
+        return null;
+      }
 
       final inspected = inspectPdfBytes(previewData.bytes);
       state = MaterialPreviewState(
@@ -424,6 +639,7 @@ class MaterialPreviewNotifier extends Notifier<MaterialPreviewState> {
         versionId: versionId,
         isAdmin: admin,
         document: previewData,
+        renderedPages: inspected.renderedPages,
         extractedPages: inspected.pages,
         pageCount: inspected.pageCount,
         currentPage: 1,
@@ -432,7 +648,12 @@ class MaterialPreviewNotifier extends Notifier<MaterialPreviewState> {
       );
       return previewData;
     } catch (error) {
-      if (!ref.mounted || requestId != _activeRequestId) return null;
+      if (!ref.mounted ||
+          requestId != _activeRequestId ||
+          cancelToken.isCancelled ||
+          ref.read(sessionRevisionProvider) != revision) {
+        return null;
+      }
       if (error is DioException && error.type == DioExceptionType.cancel) {
         return null;
       }

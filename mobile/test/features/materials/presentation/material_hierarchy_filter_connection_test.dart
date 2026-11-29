@@ -121,6 +121,8 @@ class _DummyMaterialRepository implements MaterialRepository {
     String materialId, {
     String? versionId,
     bool admin = false,
+    CancelToken? cancelToken,
+    ProgressCallback? onReceiveProgress,
   }) => throw UnimplementedError();
   @override
   Future<MaterialVersion> createVersion(

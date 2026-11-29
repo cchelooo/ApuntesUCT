@@ -47,6 +47,8 @@ class _FakeMaterialRepository implements MaterialRepository {
     String materialId, {
     String? versionId,
     bool admin = false,
+    CancelToken? cancelToken,
+    ProgressCallback? onReceiveProgress,
   }) => throw UnimplementedError();
 
   @override

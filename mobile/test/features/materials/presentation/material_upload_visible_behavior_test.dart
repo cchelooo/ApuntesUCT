@@ -203,6 +203,8 @@ class _GateUploadRepository implements MaterialRepository {
     String materialId, {
     String? versionId,
     bool admin = false,
+    CancelToken? cancelToken,
+    ProgressCallback? onReceiveProgress,
   }) => throw UnimplementedError();
 
   @override
@@ -244,6 +246,8 @@ class _RetryUploadRepository implements MaterialRepository {
     String materialId, {
     String? versionId,
     bool admin = false,
+    CancelToken? cancelToken,
+    ProgressCallback? onReceiveProgress,
   }) => throw UnimplementedError();
 
   @override

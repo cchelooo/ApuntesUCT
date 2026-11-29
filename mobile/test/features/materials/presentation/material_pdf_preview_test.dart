@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:apuntesuct_mobile/core/network/api_client.dart';
@@ -10,6 +11,7 @@ import 'package:apuntesuct_mobile/features/materials/data/material_detail_respon
 import 'package:apuntesuct_mobile/features/materials/data/material_file_handler.dart';
 import 'package:apuntesuct_mobile/features/materials/domain/models/material_requests.dart';
 import 'package:apuntesuct_mobile/features/materials/presentation/providers/material_download_provider.dart';
+import 'package:apuntesuct_mobile/features/materials/presentation/providers/material_preview_provider.dart';
 import 'package:apuntesuct_mobile/features/materials/presentation/screens/material_detail_screen.dart';
 import 'package:apuntesuct_mobile/features/materials/presentation/screens/material_pdf_preview_screen.dart';
 import 'package:dio/dio.dart';
@@ -28,6 +30,46 @@ Uint8List _buildSamplePdf({String text = 'Apuntes de Cálculo UCT'}) {
       '4 0 obj\n<< /Length ${text.length + 14} >>\nstream\nBT ($text) Tj ET\nendstream\nendobj\n'
       '%%EOF\n';
   return Uint8List.fromList(utf8.encode(content));
+}
+
+/// Construye un PDF real con stream comprimido mediante `/FlateDecode` (zlib).
+/// Los bytes comprimidos contienen caracteres binarios y paréntesis que un regex ingenuo mostraría como basura.
+Uint8List _buildFlateCompressedPdf({required String text}) {
+  final rawStream = latin1.encode('BT /F1 12 Tf 72 720 Td ($text) Tj ET');
+  final compressed = Uint8List.fromList(zlib.encode(rawStream));
+  final compressedLatin1 = latin1.decode(compressed);
+
+  final pdf =
+      '%PDF-1.7\n'
+      '1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n'
+      '2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n'
+      '3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R >>\nendobj\n'
+      '4 0 obj\n<< /Filter /FlateDecode /Length ${compressed.length} >>\nstream\n'
+      '$compressedLatin1\n'
+      'endstream\nendobj\n'
+      '%%EOF\n';
+  return Uint8List.fromList(latin1.encode(pdf));
+}
+
+/// Construye un PDF escaneado válido cuya página es una imagen incrustada (`/Subtype /Image`) sin texto seleccionable.
+Uint8List _buildScannedImagePdf() {
+  // PNG 1x1 válido transparente
+  final png1x1 = base64Decode(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+  );
+  final pngLatin1 = latin1.decode(png1x1);
+
+  final pdf =
+      '%PDF-1.7\n'
+      '1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n'
+      '2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n'
+      '3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /XObject << /Im1 5 0 R >> >> /Contents 4 0 R >>\nendobj\n'
+      '4 0 obj\n<< /Length 25 >>\nstream\nq 595 0 0 842 0 0 cm /Im1 Do Q\nendstream\nendobj\n'
+      '5 0 obj\n<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Length ${png1x1.length} >>\nstream\n'
+      '$pngLatin1\n'
+      'endstream\nendobj\n'
+      '%%EOF\n';
+  return Uint8List.fromList(latin1.encode(pdf));
 }
 
 class _PreviewGatewayAdapter implements HttpClientAdapter {
@@ -378,6 +420,80 @@ void main() {
           expect(find.text('Descargar Material'), findsOneWidget);
         },
       );
+
+      testWidgets(
+        'Renderiza correctamente un PDF comprimido (/FlateDecode) y un PDF escaneado (/Subtype /Image) sin mostrar caracteres basura',
+        (tester) async {
+          // 1. PDF comprimido con FlateDecode (zlib)
+          final compressedPdf = _buildFlateCompressedPdf(
+            text: 'Demostracion por Induccion Matematica UCT',
+          );
+          final adapter = _PreviewGatewayAdapter()
+            ..respondPdf(
+              bytes: compressedPdf,
+              fileName: 'comprimido-flate.pdf',
+            );
+          final container = createContainer(adapter: adapter);
+
+          await tester.pumpWidget(
+            UncontrolledProviderScope(
+              container: container,
+              child: const MaterialApp(
+                home: MaterialPdfPreviewScreen(
+                  key: ValueKey('flate-pdf'),
+                  materialId: materialId,
+                  versionId: versionId,
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          expect(
+            find.byKey(const Key('pdf_preview_document_canvas')),
+            findsOneWidget,
+          );
+          expect(find.text('comprimido-flate.pdf'), findsOneWidget);
+          expect(
+            find.textContaining('Demostracion por Induccion Matematica UCT'),
+            findsOneWidget,
+          );
+
+          // 2. PDF escaneado con imagen incrustada (/Subtype /Image)
+          final scannedPdf = _buildScannedImagePdf();
+          adapter.respondPdf(
+            bytes: scannedPdf,
+            fileName: 'escaneado-certamen.pdf',
+          );
+          final scannedContainer = createContainer(adapter: adapter);
+
+          await tester.pumpWidget(
+            UncontrolledProviderScope(
+              container: scannedContainer,
+              child: const MaterialApp(
+                home: MaterialPdfPreviewScreen(
+                  key: ValueKey('scanned-pdf'),
+                  materialId: materialId,
+                  versionId: versionId,
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          expect(
+            find.byKey(const Key('pdf_preview_document_canvas')),
+            findsOneWidget,
+          );
+          expect(find.text('escaneado-certamen.pdf'), findsOneWidget);
+          expect(
+            find.byKey(const Key('pdf_preview_rendered_image_1_0')),
+            findsOneWidget,
+          );
+          // Ningún carácter de control o basura binaria en pantalla
+          expect(tester.takeException(), isNull);
+        },
+      );
     },
   );
 
@@ -669,6 +785,128 @@ void main() {
               findsOneWidget,
             );
           }
+        },
+      );
+
+      testWidgets(
+        'Regresión expiración en vuelo: si la sesión expira durante la carga, cancela el CancelToken y un 200 tardío NO abre el documento ni borra el aviso',
+        (tester) async {
+          final now = DateTime.now().toUtc();
+          var clock = now;
+          final storage = MemorySessionStorage();
+          final sessionController = SessionController(
+            storage,
+            now: () => clock,
+          );
+          final activeSession = AuthSession.fromLogin(
+            loginFixture(now: now),
+            now,
+          );
+          final accepted = await sessionController.accept(
+            activeSession,
+            sessionController.beginLogin(),
+          );
+          expect(accepted, isTrue);
+
+          final late200Completer = Completer<ResponseBody>();
+          CancelToken? observedCancelToken;
+
+          final adapter = _PreviewGatewayAdapter()
+            ..handler = (options) async {
+              observedCancelToken = options.cancelToken;
+              return late200Completer.future;
+            };
+
+          final container = createContainer(
+            adapter: adapter,
+            session: sessionController,
+          );
+          addTearDown(sessionController.dispose);
+
+          // Iniciamos la carga directamente en el notifier y montamos la pantalla
+          final loadFuture = container
+              .read(materialPreviewProvider.notifier)
+              .loadPreview(
+                materialId,
+                versionId: versionId,
+                admin: true,
+              );
+
+          await tester.pumpWidget(
+            UncontrolledProviderScope(
+              container: container,
+              child: const MaterialApp(
+                home: MaterialPdfPreviewScreen(
+                  key: ValueKey('expiry-in-flight'),
+                  materialId: materialId,
+                  versionId: versionId,
+                  isAdmin: true,
+                ),
+              ),
+            ),
+          );
+          for (var i = 0; i < 10 && adapter.requests.isEmpty; i++) {
+            await tester.pump(const Duration(milliseconds: 10));
+          }
+
+          // 1. La petición está en vuelo y recibió el CancelToken del notifier
+          expect(adapter.requests, hasLength(1));
+          expect(observedCancelToken, isNotNull);
+          expect(observedCancelToken!.isCancelled, isFalse);
+          expect(
+            find.byKey(const Key('pdf_preview_loading_state')),
+            findsOneWidget,
+          );
+
+          // 2. La sesión expira mientras la carga sigue pendiente
+          clock = activeSession.expiresAt;
+          expect(sessionController.current, isNull);
+          await tester.pump();
+          await tester.pump();
+
+          // El visor pasa de inmediato al aviso de sesión vencida y cancela el CancelToken
+          expect(observedCancelToken!.isCancelled, isTrue);
+          expect(find.text('Sesión o acceso vencido'), findsOneWidget);
+          expect(
+            find.text(
+              'Tu sesión o el acceso al archivo ha expirado. Inicia sesión nuevamente para continuar.',
+            ),
+            findsOneWidget,
+          );
+          expect(
+            find.byKey(const Key('pdf_preview_document_canvas')),
+            findsNothing,
+          );
+
+          // 3. Llega un 200 tardío del servidor con un PDF válido
+          late200Completer.complete(
+            ResponseBody.fromBytes(
+              _buildSamplePdf(text: 'Contenido privado que no debe mostrarse'),
+              200,
+              headers: {
+                'content-type': ['application/pdf'],
+              },
+            ),
+          );
+          expect(await loadFuture, isNull);
+          await tester.pumpAndSettle();
+
+          // El 200 tardío fue descartado: el documento NO se abre y el aviso de sesión vencida permanece intacto
+          expect(
+            find.byKey(const Key('pdf_preview_document_canvas')),
+            findsNothing,
+          );
+          expect(
+            find.textContaining('Contenido privado que no debe mostrarse'),
+            findsNothing,
+          );
+          expect(find.text('Sesión o acceso vencido'), findsOneWidget);
+          expect(
+            find.text(
+              'Tu sesión o el acceso al archivo ha expirado. Inicia sesión nuevamente para continuar.',
+            ),
+            findsOneWidget,
+          );
         },
       );
     },

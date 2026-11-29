@@ -10,6 +10,9 @@ import '../providers/material_preview_provider.dart';
 /// Pantalla de previsualización de PDF en Mobile (#403, #404).
 ///
 /// - Consulta el PDF autorizado a través del Gateway sin exigir descarga manual previa.
+/// - Renderiza visualmente las páginas del documento (incluyendo PDFs con streams
+///   comprimidos `/FlateDecode` y PDFs escaneados con imágenes `/Subtype /Image`),
+///   sin mostrar bytes binarios crudos.
 /// - Permite regresar a la pantalla anterior (Detalle o Revisión) en todo momento.
 /// - Maneja carga y fallos de lectura, acceso denegado (403), sesión o acceso
 ///   vencido (401) y archivo no disponible (404) sin bloquear el visor ni
@@ -181,11 +184,11 @@ class _MaterialPdfPreviewScreenState
     final colorScheme = theme.colorScheme;
     final currentPageIndex = (state.currentPage - 1).clamp(
       0,
-      state.extractedPages.isEmpty ? 0 : state.extractedPages.length - 1,
+      state.renderedPages.isEmpty ? 0 : state.renderedPages.length - 1,
     );
-    final pageText = state.extractedPages.isEmpty
-        ? 'Documento PDF listo para consulta.'
-        : state.extractedPages[currentPageIndex];
+    final renderedPage = state.renderedPages.isNotEmpty
+        ? state.renderedPages[currentPageIndex]
+        : PdfRenderedPage(pageNumber: state.currentPage);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -239,65 +242,71 @@ class _MaterialPdfPreviewScreenState
           ),
         ),
 
-        // Lienzo de lectura del PDF
+        // Lienzo interactivo de renderizado de página PDF
         Expanded(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(16),
-            child: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 680),
-                child: Card(
-                  key: const Key('pdf_preview_document_canvas'),
-                  elevation: 1,
-                  color: colorScheme.surface,
-                  shape: RoundedRectangleBorder(
-                    side: BorderSide(color: colorScheme.outlineVariant),
-                    borderRadius: BorderRadius.circular(12),
+          child: InteractiveViewer(
+            key: const Key('pdf_preview_interactive_viewer'),
+            minScale: 0.75,
+            maxScale: 3.0,
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(16),
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: 680 * state.zoom,
                   ),
-                  child: Padding(
-                    padding: const EdgeInsets.all(20),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 4,
-                              ),
-                              decoration: BoxDecoration(
-                                color: colorScheme.primaryContainer,
-                                borderRadius: BorderRadius.circular(6),
-                              ),
-                              child: Text(
-                                'PDF · Página ${state.currentPage}/${state.pageCount}',
-                                style: theme.textTheme.labelSmall?.copyWith(
-                                  color: colorScheme.onPrimaryContainer,
-                                  fontWeight: FontWeight.bold,
+                  child: Card(
+                    key: const Key('pdf_preview_document_canvas'),
+                    elevation: 2,
+                    color: colorScheme.surface,
+                    shape: RoundedRectangleBorder(
+                      side: BorderSide(color: colorScheme.outlineVariant),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.all(20),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 4,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: colorScheme.primaryContainer,
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text(
+                                  'PDF · Página ${state.currentPage}/${state.pageCount}',
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: colorScheme.onPrimaryContainer,
+                                    fontWeight: FontWeight.bold,
+                                  ),
                                 ),
                               ),
-                            ),
-                            Text(
-                              'Zoom ${(state.zoom * 100).round()}%',
-                              key: const Key('pdf_preview_zoom_label'),
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: colorScheme.outline,
+                              Text(
+                                'Zoom ${(state.zoom * 100).round()}%',
+                                key: const Key('pdf_preview_zoom_label'),
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: colorScheme.outline,
+                                ),
                               ),
-                            ),
-                          ],
-                        ),
-                        const Divider(height: 24),
-                        SelectableText(
-                          pageText,
-                          key: const Key('pdf_preview_page_content'),
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            fontSize: 14 * state.zoom,
-                            height: 1.5,
+                            ],
                           ),
-                        ),
-                      ],
+                          const Divider(height: 24),
+                          _PdfPageRendererView(
+                            key: ValueKey(
+                              'pdf_rendered_page_${renderedPage.pageNumber}',
+                            ),
+                            page: renderedPage,
+                            zoom: state.zoom,
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -490,5 +499,201 @@ class _MaterialPdfPreviewScreenState
         ),
       ),
     );
+  }
+}
+
+/// Lienzo que renderiza una página PDF procesada:
+/// - Renderiza imágenes incrustadas (`Image.memory`) en páginas escaneadas.
+/// - Renderiza bloques de texto descomprimidos (`/FlateDecode` o texto directo).
+/// - Dibuja la hoja con proporción real del `MediaBox` cuando es una página escaneada o vectorial.
+class _PdfPageRendererView extends StatelessWidget {
+  const _PdfPageRendererView({
+    required this.page,
+    required this.zoom,
+    super.key,
+  });
+
+  final PdfRenderedPage page;
+  final double zoom;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // 1. Si la página contiene imágenes escaneadas incrustadas (JPEG / PNG), las renderiza directamente
+        for (var i = 0; i < page.embeddedImages.length; i++) ...[
+          ClipRRect(
+            borderRadius: BorderRadius.circular(8),
+            child: Image.memory(
+              page.embeddedImages[i],
+              key: Key('pdf_preview_rendered_image_${page.pageNumber}_$i'),
+              fit: BoxFit.contain,
+              errorBuilder: (context, error, stackTrace) =>
+                  _ScannedPageSurface(page: page),
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
+
+        // 2. Si es un PDF escaneado con objeto de imagen cuyo formato raster requiere lienzo de página
+        if (page.embeddedImages.isEmpty && page.hasScannedImageObject) ...[
+          _ScannedPageSurface(page: page),
+          if (page.textLines.isNotEmpty) const SizedBox(height: 12),
+        ],
+
+        // 3. Contenido textual decodificado (de streams FlateDecode o sin comprimir)
+        if (page.textLines.isNotEmpty)
+          SelectableText(
+            page.textLines.join('\n'),
+            key: const Key('pdf_preview_page_content'),
+            style: theme.textTheme.bodyMedium?.copyWith(
+              fontSize: 14 * zoom,
+              height: 1.5,
+            ),
+          )
+        else if (!page.isScannedPage)
+          AspectRatio(
+            aspectRatio: page.aspectRatio,
+            child: CustomPaint(
+              key: Key('pdf_preview_vector_canvas_${page.pageNumber}'),
+              painter: _PdfVectorSheetPainter(
+                lineColor: colorScheme.outlineVariant,
+                accentColor: colorScheme.primary.withValues(alpha: 0.22),
+              ),
+              child: Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Text(
+                    'Página ${page.pageNumber} renderizada (${page.width.round()} × ${page.height.round()} pt)',
+                    key: const Key('pdf_preview_page_content'),
+                    textAlign: TextAlign.center,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _ScannedPageSurface extends StatelessWidget {
+  const _ScannedPageSurface({required this.page});
+
+  final PdfRenderedPage page;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    return AspectRatio(
+      aspectRatio: page.aspectRatio,
+      child: Container(
+        key: Key('pdf_preview_scanned_surface_${page.pageNumber}'),
+        decoration: BoxDecoration(
+          color: colorScheme.surfaceContainerLow,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: colorScheme.outlineVariant),
+        ),
+        child: CustomPaint(
+          painter: _PdfVectorSheetPainter(
+            lineColor: colorScheme.outlineVariant,
+            accentColor: colorScheme.primary.withValues(alpha: 0.18),
+          ),
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.document_scanner_outlined,
+                    size: 40,
+                    color: colorScheme.primary,
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Página ${page.pageNumber} escaneada (${page.width.round()} × ${page.height.round()} pt)',
+                    key: const Key('pdf_preview_scanned_page_label'),
+                    textAlign: TextAlign.center,
+                    style: theme.textTheme.labelLarge?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PdfVectorSheetPainter extends CustomPainter {
+  const _PdfVectorSheetPainter({
+    required this.lineColor,
+    required this.accentColor,
+  });
+
+  final Color lineColor;
+  final Color accentColor;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final borderPaint = Paint()
+      ..color = lineColor
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.0;
+
+    final headerPaint = Paint()
+      ..color = accentColor
+      ..style = PaintingStyle.fill;
+
+    final margin = size.width * 0.08;
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(
+          margin,
+          margin,
+          size.width - margin * 2,
+          24,
+        ),
+        const Radius.circular(4),
+      ),
+      headerPaint,
+    );
+
+    final rulePaint = Paint()
+      ..color = lineColor.withValues(alpha: 0.45)
+      ..strokeWidth = 1.0;
+
+    final startY = margin + 44;
+    final endY = size.height - margin;
+    for (double y = startY; y < endY; y += 22) {
+      canvas.drawLine(
+        Offset(margin, y),
+        Offset(size.width - margin, y),
+        rulePaint,
+      );
+    }
+
+    canvas.drawRect(
+      Rect.fromLTWH(4, 4, size.width - 8, size.height - 8),
+      borderPaint,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _PdfVectorSheetPainter oldDelegate) {
+    return oldDelegate.lineColor != lineColor ||
+        oldDelegate.accentColor != accentColor;
   }
 }

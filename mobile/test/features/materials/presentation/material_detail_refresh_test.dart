@@ -99,6 +99,8 @@ class _FakeBackend implements MaterialsRepository, MaterialRepository {
     String materialId, {
     String? versionId,
     bool admin = false,
+    CancelToken? cancelToken,
+    ProgressCallback? onReceiveProgress,
   }) => throw UnimplementedError();
 }
 
