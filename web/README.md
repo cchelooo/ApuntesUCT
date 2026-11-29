@@ -194,11 +194,55 @@ No se reintenta automáticamente el POST.
 
 La opción Web está desactivada por defecto y exige `import.meta.env.DEV`.
 Solo habilita una interfaz de pruebas: no acredita propiedad ni sustituye la
-validación del servidor. No existe identidad confiable en el frontend y el
-login simulado no autoriza versiones. No se envían IDs de autor, tokens nuevos
+validación del servidor. La autorización de versiones sigue dependiendo del servidor.
+La sesión Web descrita abajo no conecta todavía su token con estas peticiones. No se envían IDs de autor, tokens nuevos
 ni parámetros para eludir controles. Auth/JWT y Quality Service quedan fuera
 de este cambio. Un fallo de red después del POST puede ocultar una subida
 aceptada; revisa el historial antes de volver a enviar.
 
 Verificación local: `npm run lint`, `npx tsc -b --pretty false`,
 `npm run test:run` y `npm run build` desde `web/`.
+
+
+## Registro, ingreso y sesión Web (#447)
+
+Las vistas conservan los componentes visuales existentes y delegan las llamadas
+HTTP a `src/infrastructure/auth/authApi.ts`. Utilizan `VITE_API_URL` como base
+del Gateway y los endpoints `POST /auth/register` y `POST /auth/login`.
+No hay respuestas simuladas en ejecución normal; los fixtures se usan solo en
+pruebas. Se requiere Auth Service disponible para completar ambas operaciones.
+
+El registro sigue [S3-05 / #445](../docs/api/contrato-autorizacion-entre-servicios.md):
+nombre de 3–100 caracteres, correo `@uct.cl` o `@alu.uct.cl` de hasta 254 y
+contraseña de 8–128 caracteres, con al menos un carácter distinto de espacio.
+Se normalizan nombre y correo, pero se conserva exactamente la contraseña.
+Se retiró el selector estático de carrera porque no pertenece al contrato.
+Crear una cuenta muestra confirmación y permite ingresar; no crea una sesión.
+
+El login valida la respuesta (`accessToken`, `tokenType`, `expiresIn`, `user`)
+antes de establecer la sesión. `SessionProvider` conserva estos datos solo en
+memoria y elimina la sesión y la caché de consultas al salir o expirar.
+Una recarga requiere ingresar nuevamente. Cerrar sesión es local: no revoca
+el token en el servidor. No se implementan renovación ni persistencia de tokens.
+
+Perfil, biblioteca y subida de material requieren sesión en la navegación.
+Tras ingresar se vuelve al destino solicitado, o al perfil si se abrió el
+login directamente. Catálogo, búsqueda y detalle continúan siendo públicos.
+Estos controles de interfaz no sustituyen la autorización del servidor.
+La propagación del token a las APIs de materiales y otros dominios queda para
+su integración correspondiente; esta tarea prepara la sesión y las vistas.
+Google está deshabilitado y la recuperación se identifica como próxima.
+
+Prueba manual con el Gateway configurado:
+
+1. Abrir `/profile` sin sesión: debe conducir al login.
+2. En `/register`, probar campos vacíos, correo externo y contraseña corta.
+3. Registrar una cuenta institucional: debe confirmar sin iniciar sesión.
+4. Ingresar con credenciales incorrectas y luego correctas: comprobar error,
+   carga, perfil e identidad devuelta por Auth Service.
+5. Cerrar sesión y volver a una ruta privada: debe solicitar ingreso.
+6. Recargar con sesión: debe solicitar ingreso nuevamente.
+
+Pruebas automatizadas: `npm run test:run -- --maxWorkers=2`, `npm run build`
+y `npm run lint`. Se cubren validación, normalización, errores HTTP/red,
+respuesta incompleta, doble envío, navegación, cierre y expiración.
