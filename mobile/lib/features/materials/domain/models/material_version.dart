@@ -25,6 +25,18 @@ class MaterialVersion {
     this.createdAt,
   });
 
+  bool get isPdf {
+    final mime = (mimeType ?? '').trim().toLowerCase();
+    if (mime.isNotEmpty) {
+      return mime == 'application/pdf' || mime.endsWith('/pdf');
+    }
+    final fileName = (originalFileName ?? '').trim().toLowerCase();
+    if (fileName.isNotEmpty) {
+      return fileName.endsWith('.pdf');
+    }
+    return true;
+  }
+
   factory MaterialVersion.fromJson(Map<String, dynamic> json) {
     final number = MaterialJson.integer(json, 'versionNumber', min: 1);
     if (number == null) throw const FormatException('Falta versionNumber.');

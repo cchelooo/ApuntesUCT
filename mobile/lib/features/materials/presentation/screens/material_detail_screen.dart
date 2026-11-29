@@ -11,6 +11,7 @@ import 'package:apuntesuct_mobile/features/materials/domain/models/material_summ
 import 'package:apuntesuct_mobile/features/materials/presentation/providers/material_detail_provider.dart';
 import 'package:apuntesuct_mobile/features/materials/presentation/validation/material_upload_validation.dart';
 import 'package:apuntesuct_mobile/features/materials/presentation/widgets/material_download_actions.dart';
+import 'package:apuntesuct_mobile/features/materials/presentation/screens/material_pdf_preview_screen.dart';
 import 'package:apuntesuct_mobile/features/materials/presentation/widgets/material_version_history.dart';
 import 'package:apuntesuct_mobile/features/materials/presentation/widgets/material_version_upload_sheet.dart';
 import 'package:apuntesuct_mobile/features/quality/presentation/widgets/material_favorite_button.dart';
@@ -363,6 +364,28 @@ class MaterialDetailScreen extends StatelessWidget {
             const SizedBox(height: 12),
           ],
           if (summary.canDownload) ...[
+            if (data.isPdfPreviewable) ...[
+              SizedBox(
+                width: double.infinity,
+                height: 48,
+                child: OutlinedButton.icon(
+                  key: ValueKey('preview-pdf-detail-$materialId'),
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => MaterialPdfPreviewScreen(
+                        materialId: materialId,
+                        versionId: currentVersion?.id,
+                        title: summary.title,
+                        fileName: currentVersion?.originalFileName,
+                      ),
+                    ),
+                  ),
+                  icon: const Icon(Icons.picture_as_pdf_outlined),
+                  label: const Text('Previsualizar PDF'),
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
             MaterialDownloadActions(
               materialId: materialId,
               versionId: currentVersion?.id,

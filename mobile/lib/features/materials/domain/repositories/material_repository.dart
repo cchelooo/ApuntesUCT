@@ -14,6 +14,11 @@ abstract interface class MaterialRepository
   Future<MaterialDetail> getDetail(String materialId);
   Future<MaterialDetail> upload(UploadMaterialRequest request);
   Future<MaterialDownload> download(String materialId, {String? versionId});
+  Future<MaterialDownload> preview(
+    String materialId, {
+    String? versionId,
+    bool admin = false,
+  });
   Future<MaterialVersion> createVersion(
     String materialId,
     MaterialSource source, {

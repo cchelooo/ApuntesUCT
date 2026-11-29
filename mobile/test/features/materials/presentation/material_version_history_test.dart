@@ -80,6 +80,13 @@ class FakeDownloadRepository implements MaterialRepository {
       throw UnimplementedError();
 
   @override
+  Future<MaterialDownload> preview(
+    String materialId, {
+    String? versionId,
+    bool admin = false,
+  }) => throw UnimplementedError();
+
+  @override
   Future<MaterialVersion> createVersion(
     String materialId,
     MaterialSource source, {

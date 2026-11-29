@@ -66,6 +66,7 @@ class _MaterialDownloadActionsState
     if (error is ApiException) {
       return switch (error.statusCode) {
         401 => 'Tu sesión no es válida. Vuelve a iniciar sesión.',
+        403 => 'No tienes permisos para descargar este material.',
         404 => 'El archivo ya no está disponible.',
         502 || 503 => 'El servicio no está disponible. Intenta nuevamente.',
         _ => error.message,

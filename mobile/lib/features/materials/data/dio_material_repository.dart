@@ -195,7 +195,67 @@ class DioMaterialRepository implements MaterialRepository {
     );
   });
 
-  String _extractFilename(String disposition) {
+  @override
+  Future<MaterialDownload> preview(
+    String materialId, {
+    String? versionId,
+    bool admin = false,
+    CancelToken? cancelToken,
+    ProgressCallback? onReceiveProgress,
+  }) => _guard('previsualización', () async {
+    final normalizedId = materialId.trim();
+    if (normalizedId.isEmpty) {
+      throw ArgumentError('El identificador del material no puede estar vacío.');
+    }
+    final path = admin
+        ? '/materials/admin/${Uri.encodeComponent(normalizedId)}/preview'
+        : '/materials/${Uri.encodeComponent(normalizedId)}/preview';
+    final normalizedVersion = versionId?.trim();
+    final response = await _apiClient.dio.get<List<int>>(
+      path,
+      queryParameters:
+          (normalizedVersion == null || normalizedVersion.isEmpty)
+          ? null
+          : {'versionId': normalizedVersion},
+      options: Options(responseType: ResponseType.bytes),
+      cancelToken: cancelToken,
+      onReceiveProgress: onReceiveProgress,
+    );
+    final bytes = response.data ?? <int>[];
+    final mimeType =
+        (response.headers.value('content-type') ?? 'application/pdf')
+            .split(';')
+            .first
+            .trim()
+            .toLowerCase();
+    if (mimeType != 'application/pdf' || !_hasPdfHeader(bytes)) {
+      throw const FormatException(
+        'La respuesta de previsualización no contiene un PDF válido.',
+      );
+    }
+    return MaterialDownload(
+      bytes: bytes,
+      fileName: _extractFilename(
+        response.headers.value('content-disposition') ?? '',
+        fallback: 'previsualizacion.pdf',
+      ),
+      mimeType: 'application/pdf',
+    );
+  });
+
+  bool _hasPdfHeader(List<int> bytes) {
+    if (bytes.length < 4) return false;
+    // "%PDF" en ASCII: [37, 80, 68, 70]
+    return bytes[0] == 0x25 &&
+        bytes[1] == 0x50 &&
+        bytes[2] == 0x44 &&
+        bytes[3] == 0x46;
+  }
+
+  String _extractFilename(
+    String disposition, {
+    String fallback = 'material_descargado',
+  }) {
     final extended = RegExp(
       r"filename\*=(?:UTF-8)''([^;]+)",
       caseSensitive: false,
@@ -211,7 +271,7 @@ class DioMaterialRepository implements MaterialRepository {
           r'filename="?([^";]+)"?',
           caseSensitive: false,
         ).firstMatch(disposition)?.group(1)?.trim() ??
-        'material_descargado';
+        fallback;
   }
 
   @override
