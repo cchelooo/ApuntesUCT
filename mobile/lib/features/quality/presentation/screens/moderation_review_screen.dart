@@ -149,6 +149,22 @@ class _ModerationReviewScreenState
       return;
     }
 
+    if (currentDecisionState.hasPendingOperation) {
+      final applied = await ref
+          .read(moderationDecisionProvider(effectiveDetail.materialId).notifier)
+          .submitDecision(
+            materialId: effectiveDetail.materialId,
+            action: action,
+            expectedRevision: effectiveDetail.revision,
+          );
+      if (!mounted || applied == null) return;
+      final label = applied.status == QualityMaterialStatus.published
+          ? 'Material aprobado y publicado.'
+          : 'Material rechazado correctamente.';
+      _showSnackBar(label);
+      return;
+    }
+
     final confirmation = await ModerationDecisionDialog.show(
       context,
       action: action,

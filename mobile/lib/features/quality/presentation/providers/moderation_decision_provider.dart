@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/errors/api_exception.dart';
@@ -7,6 +9,43 @@ import 'moderation_queue_provider.dart';
 import 'moderation_review_provider.dart';
 import 'quality_repository_provider.dart';
 
+/// Huella de una intención de decisión para conservar `operationId` e `Idempotency-Key` (#411).
+class _DecisionAttemptContext {
+  final ModerationAction action;
+  final int expectedRevision;
+  final String? normalizedReason;
+  final String idempotencyKey;
+  final String? operationId;
+
+  const _DecisionAttemptContext({
+    required this.action,
+    required this.expectedRevision,
+    required this.normalizedReason,
+    required this.idempotencyKey,
+    this.operationId,
+  });
+
+  bool matches({
+    required ModerationAction action,
+    required int expectedRevision,
+    required String? normalizedReason,
+  }) {
+    return this.action == action &&
+        this.expectedRevision == expectedRevision &&
+        this.normalizedReason == normalizedReason;
+  }
+
+  _DecisionAttemptContext copyWith({String? operationId}) {
+    return _DecisionAttemptContext(
+      action: action,
+      expectedRevision: expectedRevision,
+      normalizedReason: normalizedReason,
+      idempotencyKey: idempotencyKey,
+      operationId: operationId ?? this.operationId,
+    );
+  }
+}
+
 /// Estado de la resolución de moderación sobre un material (#411).
 class ModerationDecisionState {
   final bool isSubmitting;
@@ -14,6 +53,8 @@ class ModerationDecisionState {
   final AppliedMaterial? resolvedMaterial;
   final String? errorMessage;
   final bool isStaleConflict;
+  final String? pendingOperationId;
+  final String? pendingIdempotencyKey;
 
   const ModerationDecisionState({
     this.isSubmitting = false,
@@ -21,24 +62,36 @@ class ModerationDecisionState {
     this.resolvedMaterial,
     this.errorMessage,
     this.isStaleConflict = false,
+    this.pendingOperationId,
+    this.pendingIdempotencyKey,
   });
 
   bool get isResolved => resolvedMaterial != null;
+  bool get hasPendingOperation =>
+      pendingOperationId != null && pendingOperationId!.isNotEmpty;
 }
 
 /// Gestiona aprobar y rechazar materiales desde la vista de moderación (#411).
 class ModerationDecisionNotifier extends Notifier<ModerationDecisionState> {
   static const int _maxPollAttempts = 3;
+  static final Random _random = Random.secure();
+
+  _DecisionAttemptContext? _lastAttempt;
 
   @override
-  ModerationDecisionState build() => const ModerationDecisionState();
+  ModerationDecisionState build() {
+    _lastAttempt = null;
+    return const ModerationDecisionState();
+  }
 
-  /// Envía la decisión (`APPROVE` o `REJECT`) cumpliendo el contrato INT2.
+  /// Envía o continúa la verificación de una decisión (`APPROVE` o `REJECT`).
   ///
   /// - Impide solicitudes simultáneas mientras [state.isSubmitting] es `true`.
   /// - Exige motivo no vacío cuando [action] es [ModerationAction.reject].
-  /// - Cambia el estado confirmado solo cuando la operación termina aplicada.
-  /// - Refresca la cola (`moderationQueueProvider`) y maneja conflictos `409`.
+  /// - Si una operación previa quedó `PENDING_APPLICATION` con `operationId`,
+  ///   continúa consultando `getModerationOperation(operationId)` sin repetir `POST`.
+  /// - Si debe repetir el `POST` para la misma decisión, reutiliza la misma `Idempotency-Key`.
+  /// - Rechaza como inválida una respuesta `APPLIED` con `result == null` sin fabricar estado local.
   Future<AppliedMaterial?> submitDecision({
     required String materialId,
     required ModerationAction action,
@@ -55,38 +108,83 @@ class ModerationDecisionNotifier extends Notifier<ModerationDecisionState> {
       return null;
     }
 
-    final normalizedReason = reason?.trim();
-    if (action == ModerationAction.reject &&
-        (normalizedReason == null || normalizedReason.isEmpty)) {
+    final activePending = _lastAttempt;
+    if (activePending != null &&
+        activePending.operationId != null &&
+        activePending.action == action &&
+        activePending.expectedRevision == expectedRevision &&
+        reason == null) {
+      reason = activePending.normalizedReason;
+    }
+
+    final trimmedReason = reason?.trim();
+    final normalizedReason = (trimmedReason == null || trimmedReason.isEmpty)
+        ? null
+        : trimmedReason;
+
+    if (action == ModerationAction.reject && normalizedReason == null) {
       state = const ModerationDecisionState(
         errorMessage: 'Debes indicar un motivo para rechazar el material.',
       );
       return null;
     }
 
+    final previousAttempt = _lastAttempt;
+    final attempt =
+        (previousAttempt != null &&
+            previousAttempt.matches(
+              action: action,
+              expectedRevision: expectedRevision,
+              normalizedReason: normalizedReason,
+            ))
+        ? previousAttempt
+        : _DecisionAttemptContext(
+            action: action,
+            expectedRevision: expectedRevision,
+            normalizedReason: normalizedReason,
+            idempotencyKey: _generateUuidV4(),
+          );
+    _lastAttempt = attempt;
+
     state = ModerationDecisionState(
       isSubmitting: true,
       activeAction: action,
       resolvedMaterial: state.resolvedMaterial,
+      pendingOperationId: attempt.operationId,
+      pendingIdempotencyKey: attempt.idempotencyKey,
     );
 
     final repo = ref.read(qualityRepositoryProvider);
 
     try {
-      var operation = await repo.submitModerationDecision(
-        materialId,
-        ModerationDecisionRequest(
-          action: action,
-          expectedRevision: expectedRevision,
-          reason: normalizedReason,
-        ),
-      );
+      ModerationOperation operation;
+      var trackedAttempt = attempt;
+
+      if (trackedAttempt.operationId != null) {
+        operation = await repo.getModerationOperation(
+          trackedAttempt.operationId!,
+        );
+      } else {
+        operation = await repo.submitModerationDecision(
+          materialId,
+          ModerationDecisionRequest(
+            action: action,
+            expectedRevision: expectedRevision,
+            reason: normalizedReason,
+          ),
+          idempotencyKey: trackedAttempt.idempotencyKey,
+        );
+        trackedAttempt = trackedAttempt.copyWith(operationId: operation.id);
+        _lastAttempt = trackedAttempt;
+      }
 
       var attempts = 0;
       while (operation.state == ModerationOperationState.pendingApplication &&
           attempts < _maxPollAttempts) {
         attempts++;
         operation = await repo.getModerationOperation(operation.id);
+        trackedAttempt = trackedAttempt.copyWith(operationId: operation.id);
+        _lastAttempt = trackedAttempt;
       }
 
       if (operation.state == ModerationOperationState.failed) {
@@ -94,6 +192,7 @@ class ModerationDecisionNotifier extends Notifier<ModerationDecisionState> {
         final isConflict =
             failure?.statusCode == 409 ||
             failure?.code.toUpperCase() == 'STALE_REVISION';
+        _lastAttempt = null;
         if (isConflict) {
           _refreshQueueAndDetail(materialId);
         }
@@ -111,26 +210,28 @@ class ModerationDecisionNotifier extends Notifier<ModerationDecisionState> {
 
       if (operation.state != ModerationOperationState.applied) {
         if (ref.mounted) {
-          state = const ModerationDecisionState(
-            errorMessage: 'La decisión quedó pendiente de confirmación. Actualiza el detalle antes de reintentar.',
+          state = ModerationDecisionState(
+            errorMessage:
+                'La operación sigue pendiente de aplicación (${operation.id}). Pulsa nuevamente para verificar su estado sin duplicar la solicitud.',
+            pendingOperationId: trackedAttempt.operationId,
+            pendingIdempotencyKey: trackedAttempt.idempotencyKey,
           );
         }
         return null;
       }
 
-      final fallbackStatus = action == ModerationAction.approve
-          ? QualityMaterialStatus.published
-          : QualityMaterialStatus.rejected;
-
-      final applied =
-          operation.result ??
-          AppliedMaterial(
-            materialId: materialId,
-            status: fallbackStatus,
-            verified: false,
-            revision: expectedRevision + 1,
+      final applied = operation.result;
+      if (applied == null) {
+        _lastAttempt = null;
+        if (ref.mounted) {
+          state = const ModerationDecisionState(
+            errorMessage: 'Respuesta inválida de Quality: la operación figura aplicada pero no incluye el estado resultante del material.',
           );
+        }
+        return null;
+      }
 
+      _lastAttempt = null;
       _refreshQueueAndDetail(materialId);
 
       if (ref.mounted) {
@@ -140,12 +241,15 @@ class ModerationDecisionNotifier extends Notifier<ModerationDecisionState> {
     } catch (error) {
       final isStale = _isStaleRevisionError(error);
       if (isStale) {
+        _lastAttempt = null;
         _refreshQueueAndDetail(materialId);
       }
       if (ref.mounted) {
         state = ModerationDecisionState(
           errorMessage: _mapErrorMessage(error, isStale: isStale),
           isStaleConflict: isStale,
+          pendingOperationId: isStale ? null : _lastAttempt?.operationId,
+          pendingIdempotencyKey: isStale ? null : _lastAttempt?.idempotencyKey,
         );
       }
       return null;
@@ -154,7 +258,11 @@ class ModerationDecisionNotifier extends Notifier<ModerationDecisionState> {
 
   void clearError() {
     if (state.isSubmitting) return;
-    state = ModerationDecisionState(resolvedMaterial: state.resolvedMaterial);
+    state = ModerationDecisionState(
+      resolvedMaterial: state.resolvedMaterial,
+      pendingOperationId: state.pendingOperationId,
+      pendingIdempotencyKey: state.pendingIdempotencyKey,
+    );
   }
 
   void _refreshQueueAndDetail(String materialId) {
@@ -202,6 +310,20 @@ class ModerationDecisionNotifier extends Notifier<ModerationDecisionState> {
       };
     }
     return 'No se pudo registrar la decisión de moderación.';
+  }
+
+  static String _generateUuidV4() {
+    final bytes = List<int>.generate(16, (_) => _random.nextInt(256));
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+
+    String hex(int value) => value.toRadixString(16).padLeft(2, '0');
+    final b = bytes.map(hex).toList(growable: false);
+    return '${b[0]}${b[1]}${b[2]}${b[3]}-'
+        '${b[4]}${b[5]}-'
+        '${b[6]}${b[7]}-'
+        '${b[8]}${b[9]}-'
+        '${b[10]}${b[11]}${b[12]}${b[13]}${b[14]}${b[15]}';
   }
 }
 

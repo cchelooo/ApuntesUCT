@@ -7,6 +7,7 @@ import 'package:apuntesuct_mobile/features/quality/domain/models/moderation_mate
 import 'package:apuntesuct_mobile/features/quality/domain/models/pending_moderation_item.dart';
 import 'package:apuntesuct_mobile/features/quality/domain/models/quality_models.dart';
 import 'package:apuntesuct_mobile/features/quality/domain/repositories/quality_moderation_repository.dart';
+import 'package:apuntesuct_mobile/features/quality/presentation/providers/moderation_decision_provider.dart';
 import 'package:apuntesuct_mobile/features/quality/presentation/providers/moderation_queue_provider.dart';
 import 'package:apuntesuct_mobile/features/quality/presentation/providers/quality_repository_provider.dart';
 import 'package:apuntesuct_mobile/features/quality/presentation/screens/moderation_queue_screen.dart';
@@ -71,14 +72,20 @@ class _FakeQualityModerationRepository implements QualityModerationRepository {
 }
 
 class _SpyDecisionQualityRepository extends MockQualityRepository {
-  final List<(String materialId, ModerationDecisionRequest request)>
+  final List<
+    (String materialId, ModerationDecisionRequest request, String? key)
+  >
   recordedDecisions = [];
+  final List<String> polledOperationIds = [];
 
   Future<ModerationOperation> Function(
     String materialId,
     ModerationDecisionRequest request,
+    String? idempotencyKey,
   )?
   onSubmitDecision;
+
+  Future<ModerationOperation> Function(String operationId)? onGetOperation;
 
   @override
   Future<ModerationOperation> submitModerationDecision(
@@ -87,9 +94,9 @@ class _SpyDecisionQualityRepository extends MockQualityRepository {
     String? idempotencyKey,
     CancelToken? cancelToken,
   }) async {
-    recordedDecisions.add((materialId, request));
+    recordedDecisions.add((materialId, request, idempotencyKey));
     if (onSubmitDecision != null) {
-      return onSubmitDecision!(materialId, request);
+      return onSubmitDecision!(materialId, request, idempotencyKey);
     }
     final now = DateTime.utc(2026, 11, 28);
     final appliedStatus = request.action == ModerationAction.approve
@@ -112,6 +119,18 @@ class _SpyDecisionQualityRepository extends MockQualityRepository {
       createdAt: now,
       updatedAt: now,
     );
+  }
+
+  @override
+  Future<ModerationOperation> getModerationOperation(
+    String operationId, {
+    CancelToken? cancelToken,
+  }) async {
+    polledOperationIds.add(operationId);
+    if (onGetOperation != null) {
+      return onGetOperation!(operationId);
+    }
+    throw UnimplementedError();
   }
 }
 
@@ -162,8 +181,8 @@ void main() {
             );
 
         final decisionCompleter = Completer<ModerationOperation>();
-        final qualityRepo = _SpyDecisionQualityRepository()
-          ..onSubmitDecision = (_, _) => decisionCompleter.future;
+        final qualityRepo = _SpyDecisionQualityRepository();
+        qualityRepo.onSubmitDecision = (_, _, _) => decisionCompleter.future;
 
         await tester.pumpWidget(
           ProviderScope(
@@ -355,14 +374,14 @@ void main() {
         });
 
         final modRepo = _FakeQualityModerationRepository();
-        final qualityRepo = _SpyDecisionQualityRepository()
-          ..onSubmitDecision = (_, _) async {
-            throw QualityApiException(
-              statusCode: 409,
-              errorCode: 'STALE_REVISION',
-              message: 'La revisión del material ya fue actualizada.',
-            );
-          };
+        final qualityRepo = _SpyDecisionQualityRepository();
+        qualityRepo.onSubmitDecision = (_, _, _) async {
+          throw QualityApiException(
+            statusCode: 409,
+            errorCode: 'STALE_REVISION',
+            message: 'La revisión del material ya fue actualizada.',
+          );
+        };
 
         final detail = ModerationMaterialDetail(
           materialId: '33333333-4444-4555-8666-777777777777',
@@ -420,5 +439,233 @@ void main() {
         expect(modRepo.queueCalls, 2);
       },
     );
+
+    testWidgets(
+      'rechaza como inválida una respuesta APPLIED con result: null sin inventar revisión local',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(390, 900);
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final now = DateTime.utc(2026, 11, 28);
+        final qualityRepo = _SpyDecisionQualityRepository();
+        qualityRepo.onSubmitDecision = (materialId, request, _) async =>
+            ModerationOperation(
+              id: 'op-invalid-1',
+              materialId: materialId,
+              actorId: 'mod-1',
+              action: request.action,
+              reason: request.reason,
+              expectedRevision: request.expectedRevision,
+              state: ModerationOperationState.applied,
+              result: null,
+              createdAt: now,
+              updatedAt: now,
+            );
+
+        final detail = ModerationMaterialDetail(
+          materialId: '44444444-5555-4666-8777-888888888888',
+          title: 'Apuntes Bases de Datos',
+          status: 'PENDING_REVIEW',
+          revision: 5,
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              qualityRepositoryProvider.overrideWithValue(qualityRepo),
+            ],
+            child: MaterialApp(home: ModerationReviewScreen(detail: detail)),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.scrollUntilVisible(
+          find.byKey(const Key('moderation_approve_button')),
+          200,
+        );
+        await tester.tap(find.byKey(const Key('moderation_approve_button')));
+        await tester.pumpAndSettle();
+
+        await tester.tap(
+          find.byKey(const Key('moderation_decision_confirm_button')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('EN REVISIÓN'), findsOneWidget);
+        expect(find.text('PUBLICADO'), findsNothing);
+        expect(
+          find.byKey(const Key('moderation_decision_error_banner')),
+          findsOneWidget,
+        );
+        expect(find.textContaining('Respuesta inválida'), findsOneWidget);
+      },
+    );
+
+    test('conserva operationId al reintentar tras PENDING_APPLICATION sin enviar otro POST, y reutiliza Idempotency-Key si falla el POST', () async {
+      final now = DateTime.utc(2026, 11, 28);
+      const matId = '55555555-6666-4777-8888-999999999999';
+      var pollCount = 0;
+
+      final qualityRepo = _SpyDecisionQualityRepository();
+      qualityRepo.onSubmitDecision = (materialId, request, _) async =>
+          ModerationOperation(
+            id: 'op-pending-77',
+            materialId: materialId,
+            actorId: 'mod-1',
+            action: request.action,
+            reason: request.reason,
+            expectedRevision: request.expectedRevision,
+            state: ModerationOperationState.pendingApplication,
+            createdAt: now,
+            updatedAt: now,
+          );
+      qualityRepo.onGetOperation = (operationId) async {
+        pollCount++;
+        if (pollCount <= 3) {
+          return ModerationOperation(
+            id: operationId,
+            materialId: matId,
+            actorId: 'mod-1',
+            action: ModerationAction.reject,
+            reason: 'Falta bibliografía',
+            expectedRevision: 2,
+            state: ModerationOperationState.pendingApplication,
+            createdAt: now,
+            updatedAt: now,
+          );
+        }
+        return ModerationOperation(
+          id: operationId,
+          materialId: matId,
+          actorId: 'mod-1',
+          action: ModerationAction.reject,
+          reason: 'Falta bibliografía',
+          expectedRevision: 2,
+          state: ModerationOperationState.applied,
+          result: const AppliedMaterial(
+            materialId: matId,
+            status: QualityMaterialStatus.rejected,
+            verified: false,
+            revision: 3,
+          ),
+          createdAt: now,
+          updatedAt: now,
+        );
+      };
+
+      final container = ProviderContainer(
+        overrides: [qualityRepositoryProvider.overrideWithValue(qualityRepo)],
+      );
+      addTearDown(container.dispose);
+
+      final notifier = container.read(
+        moderationDecisionProvider(matId).notifier,
+      );
+
+      // Primer intento: 1 POST + 3 GET, queda pendiente conservando operationId
+      final firstResult = await notifier.submitDecision(
+        materialId: matId,
+        action: ModerationAction.reject,
+        expectedRevision: 2,
+        reason: 'Falta bibliografía',
+      );
+      expect(firstResult, isNull);
+      expect(qualityRepo.recordedDecisions, hasLength(1));
+      expect(qualityRepo.polledOperationIds, [
+        'op-pending-77',
+        'op-pending-77',
+        'op-pending-77',
+      ]);
+      expect(
+        container.read(moderationDecisionProvider(matId)).pendingOperationId,
+        'op-pending-77',
+      );
+
+      // Reintento: consulta el mismo operationId sin emitir segundo POST
+      final secondResult = await notifier.submitDecision(
+        materialId: matId,
+        action: ModerationAction.reject,
+        expectedRevision: 2,
+        reason: 'Falta bibliografía',
+      );
+      expect(secondResult, isNotNull);
+      expect(secondResult!.status, QualityMaterialStatus.rejected);
+      expect(secondResult.revision, 3);
+      expect(qualityRepo.recordedDecisions, hasLength(1));
+      expect(qualityRepo.polledOperationIds, [
+        'op-pending-77',
+        'op-pending-77',
+        'op-pending-77',
+        'op-pending-77',
+      ]);
+    });
+
+    test('reutiliza exactamente la misma Idempotency-Key si el POST inicial falla por red y se reintenta', () async {
+      final now = DateTime.utc(2026, 11, 28);
+      const matId = '66666666-7777-4888-9999-000000000000';
+      var attempts = 0;
+
+      final qualityRepo = _SpyDecisionQualityRepository();
+      qualityRepo.onSubmitDecision = (materialId, request, _) async {
+        attempts++;
+        if (attempts == 1) {
+          throw QualityApiException(
+            statusCode: 503,
+            message: 'Gateway timeout',
+          );
+        }
+        return ModerationOperation(
+          id: 'op-retry-88',
+          materialId: materialId,
+          actorId: 'mod-1',
+          action: request.action,
+          reason: request.reason,
+          expectedRevision: request.expectedRevision,
+          state: ModerationOperationState.applied,
+          result: const AppliedMaterial(
+            materialId: matId,
+            status: QualityMaterialStatus.published,
+            verified: false,
+            revision: 5,
+          ),
+          createdAt: now,
+          updatedAt: now,
+        );
+      };
+
+      final container = ProviderContainer(
+        overrides: [qualityRepositoryProvider.overrideWithValue(qualityRepo)],
+      );
+      addTearDown(container.dispose);
+
+      final notifier = container.read(
+        moderationDecisionProvider(matId).notifier,
+      );
+
+      final first = await notifier.submitDecision(
+        materialId: matId,
+        action: ModerationAction.approve,
+        expectedRevision: 4,
+        reason: 'Aprobado',
+      );
+      expect(first, isNull);
+
+      final second = await notifier.submitDecision(
+        materialId: matId,
+        action: ModerationAction.approve,
+        expectedRevision: 4,
+        reason: 'Aprobado',
+      );
+      expect(second, isNotNull);
+      expect(qualityRepo.recordedDecisions, hasLength(2));
+      final firstKey = qualityRepo.recordedDecisions[0].$3;
+      final secondKey = qualityRepo.recordedDecisions[1].$3;
+      expect(firstKey, isNotNull);
+      expect(secondKey, equals(firstKey));
+    });
   });
 }
