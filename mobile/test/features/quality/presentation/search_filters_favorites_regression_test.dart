@@ -11,6 +11,7 @@ import 'package:apuntesuct_mobile/features/materials/domain/models/material_deta
 import 'package:apuntesuct_mobile/features/materials/domain/models/material_requests.dart';
 import 'package:apuntesuct_mobile/features/materials/domain/models/material_summary.dart';
 import 'package:apuntesuct_mobile/features/materials/presentation/providers/materials_discovery_provider.dart';
+import 'package:apuntesuct_mobile/features/materials/presentation/screens/material_detail_route.dart';
 import 'package:apuntesuct_mobile/features/materials/presentation/screens/material_detail_screen.dart';
 import 'package:apuntesuct_mobile/features/materials/presentation/screens/material_discovery_screen.dart';
 import 'package:apuntesuct_mobile/features/materials/presentation/widgets/material_summary_card.dart';
@@ -86,6 +87,14 @@ class _IntegratedGatewayRegressionAdapter implements HttpClientAdapter {
     'downloadCount': 12,
     'rating': 4.5,
     'createdAt': '2026-11-25T10:00:00Z',
+    'currentVersion': {
+      'id': '22222222-2222-4222-8222-222222222222',
+      'versionNumber': 1,
+      'originalFilename': 'apunte_regresion.pdf',
+      'mimeType': 'application/pdf',
+      'fileSize': '2048',
+      'createdAt': '2026-11-25T10:00:00Z',
+    },
   };
 
   ResponseBody _json(Object? body, int status) => ResponseBody.fromString(
@@ -117,6 +126,30 @@ class _IntegratedGatewayRegressionAdapter implements HttpClientAdapter {
         'pageSize': pageSize,
         'total': 2,
       }, 200);
+    }
+
+    // 1b. Endpoint GET /materials/:id (detalle público de material)
+    final detailMatch = RegExp(
+      r'^/materials/([0-9a-fA-F-]+)$',
+    ).firstMatch(options.path);
+    if (options.method == 'GET' && detailMatch != null) {
+      final materialId = detailMatch.group(1)!;
+      if (materialId == matAUuid) {
+        return _json(
+          _materialSummaryJson(matAUuid, 'Árboles AVL y Grafos'),
+          200,
+        );
+      }
+      if (materialId == matBUuid) {
+        return _json(
+          _materialSummaryJson(matBUuid, 'Tablas Hash y Colisiones'),
+          200,
+        );
+      }
+      return _json({
+        'statusCode': 404,
+        'message': 'Material no encontrado',
+      }, 404);
     }
 
     // 2. Endpoint GET /search (búsqueda con texto, filtros u orden)
@@ -556,6 +589,117 @@ void main() {
         expect(find.byType(FavoriteCard), findsNothing);
         expect(find.text('Sin favoritos guardados'), findsOneWidget);
         expect(adapter.serverFavoritesByMaterialId, isEmpty);
+
+        unawaited(container.read(sessionControllerProvider).clear());
+        await tester.pumpAndSettle();
+      },
+    );
+
+    testWidgets(
+      'Criterio 1 y 3 (variante ruta normal de detalle y carga automática de favoritos): MaterialDetailRoute resuelve GET /materials/:id y FavoritesScreen carga automáticamente GET /quality/favorites/me',
+      (WidgetTester tester) async {
+        final adapter = _IntegratedGatewayRegressionAdapter();
+        final container = await createAuthenticatedGatewayContainer(adapter);
+
+        final router = GoRouter(
+          initialLocation: '/discovery',
+          routes: [
+            GoRoute(
+              path: '/discovery',
+              builder: (context, state) => const MaterialDiscoveryScreen(),
+            ),
+            GoRoute(
+              path: '/materials/:id',
+              builder: (context, state) => MaterialDetailRoute(
+                materialId: state.pathParameters['id'] ?? '',
+              ),
+            ),
+            GoRoute(
+              path: '/favorites',
+              builder: (context, state) => const FavoritesScreen(),
+            ),
+          ],
+        );
+        addTearDown(router.dispose);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp.router(
+              theme: AppTheme.claro,
+              routerConfig: router,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // 1. Seleccionar orden "Título (Z-A)" en Discovery
+        await tester.tap(find.byKey(const Key('discovery_sort_button')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Título (Z-A)'));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('active_chip_sort')), findsOneWidget);
+
+        // 2. Entrar al detalle mediante la ruta normal MaterialDetailRoute (GET /materials/:id)
+        await tester.tap(find.text('Árboles AVL y Grafos'));
+        await tester.pumpAndSettle();
+
+        expect(
+          adapter.requests.any(
+            (r) =>
+                r.method == 'GET' &&
+                r.path ==
+                    '/materials/${_IntegratedGatewayRegressionAdapter.matAUuid}',
+          ),
+          isTrue,
+        );
+
+        final detailFavBtn = find.byKey(
+          const ValueKey(
+            'favorite-toggle-detail-${_IntegratedGatewayRegressionAdapter.matAUuid}',
+          ),
+        );
+        expect(detailFavBtn, findsOneWidget);
+        await tester.ensureVisible(detailFavBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(detailFavBtn);
+        await tester.pumpAndSettle();
+
+        expect(find.text('Guardado en favoritos'), findsOneWidget);
+
+        // 3. Regresar a Discovery y luego abrir FavoritesScreen sin invocar loadFavorites() manualmente
+        router.pop();
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('active_chip_sort')), findsOneWidget);
+        expect(find.byIcon(Icons.bookmark_rounded), findsOneWidget);
+
+        router.push('/favorites');
+        await tester.pumpAndSettle();
+
+        // FavoritesScreen dispara automáticamente GET /quality/favorites/me en initState
+        expect(
+          adapter.requests.any(
+            (r) => r.method == 'GET' && r.path == '/quality/favorites/me',
+          ),
+          isTrue,
+        );
+        expect(find.byType(FavoriteCard), findsOneWidget);
+        expect(find.text('Árboles AVL y Grafos'), findsWidgets);
+
+        // 4. Quitar el favorito desde FavoritesScreen
+        final compactRemoveBtn = find.descendant(
+          of: find.byType(FavoritesScreen),
+          matching: find.byKey(
+            const ValueKey(
+              'favorite-toggle-compact-${_IntegratedGatewayRegressionAdapter.matAUuid}',
+            ),
+          ),
+        );
+        await tester.tap(compactRemoveBtn);
+        await tester.pumpAndSettle();
+
+        expect(find.byType(FavoriteCard), findsNothing);
+        expect(find.text('Sin favoritos guardados'), findsOneWidget);
 
         unawaited(container.read(sessionControllerProvider).clear());
         await tester.pumpAndSettle();
