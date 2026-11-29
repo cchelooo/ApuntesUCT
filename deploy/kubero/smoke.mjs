@@ -56,13 +56,12 @@ async function checkAuth(base, materialId) {
     assert.deepEqual(login.user, registered.user);
     assert.equal(login.tokenType, 'Bearer');
     assert.equal(login.expiresIn, 3600);
-    execFileSync('docker', [...compose, 'exec', '-T', 'auth', 'node', '-e', `
+    execFileSync('docker', [...compose, 'exec', '-T', 'gateway', 'node', '-e', `
       const assert = require('node:assert/strict');
       const { readFileSync } = require('node:fs');
-      const { createPublicKey } = require('node:crypto');
       const { verify } = require('jsonwebtoken');
       const input = JSON.parse(readFileSync(0, 'utf8'));
-      const key = createPublicKey(readFileSync(process.env.JWT_PRIVATE_KEY_PATH));
+      const key = readFileSync(process.env.JWT_ACCESS_PUBLIC_KEY_PATH);
       const claims = verify(input.token, key, {
         algorithms: ['RS256'], issuer: process.env.JWT_ISSUER, audience: process.env.JWT_AUDIENCE,
       });

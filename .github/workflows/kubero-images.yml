@@ -41,10 +41,6 @@ jobs:
         run: |
           key_dir=$(mktemp -d "$RUNNER_TEMP/kubero-smoke.XXXXXX")
           echo "KUBERO_KEY_DIR=$key_dir" >> "$GITHUB_ENV"
-          echo "JWT_PUBLIC_KEY_FILE=$key_dir/public.pem" >> "$GITHUB_ENV"
-          echo "JWT_PRIVATE_KEY_FILE=$key_dir/private.pem" >> "$GITHUB_ENV"
-          echo "QUALITY_TLS_CERT_FILE=$key_dir/quality-tls.pem" >> "$GITHUB_ENV"
-          echo "QUALITY_TLS_KEY_FILE=$key_dir/quality-tls-key.pem" >> "$GITHUB_ENV"
           sh deploy/kubero/smoke-keys.sh "$key_dir"
       - name: Build and start isolated stack
         run: docker compose -f deploy/kubero/compose.yaml up --build --wait --wait-timeout 180
@@ -77,7 +73,7 @@ jobs:
             done
             return 1
           }
-          for service in web api-gateway auth-service catalog-service material-service search-service quality-service minio; do
+          for service in web api-gateway auth-service catalog-service material-service search-service quality-service quality-tls minio; do
             source="apuntesuct/kubero-${service}:local"
             target="ghcr.io/${owner}/apuntesuct-kubero-${service}"
             docker tag "$source" "${target}:sha-${GITHUB_SHA}"

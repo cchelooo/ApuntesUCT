@@ -4,11 +4,19 @@ set -eu
 key_dir=${1:?Indica un directorio temporal privado fuera del repositorio}
 umask 077
 
+if [ -e "$key_dir/private.pem" ] || [ -e "$key_dir/ca.key" ]; then
+  echo 'Usa un directorio sin claves previas' >&2
+  exit 1
+fi
+
+# Local CI material only. Production Auth must keep a separate persistent pair.
 openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$key_dir/private.pem"
 openssl pkey -in "$key_dir/private.pem" -pubout -out "$key_dir/public.pem"
-openssl req -x509 -newkey rsa:2048 -nodes -days 2 \
-  -subj /CN=quality-upstreams -addext subjectAltName=DNS:quality-upstreams \
-  -keyout "$key_dir/quality-tls-key.pem" -out "$key_dir/quality-tls.pem"
+chmod 0444 "$key_dir/public.pem"
+{
+  printf 'JWT_PRIVATE_KEY_B64='
+  base64 < "$key_dir/private.pem" | tr -d '\r\n'
+  printf '\n'
+} > "$key_dir/auth.env"
 
-# Compose preserves file modes. The temporary parent directory is private.
-chmod 0444 "$key_dir/private.pem" "$key_dir/public.pem" "$key_dir/quality-tls.pem"
+sh "$(dirname "$0")/quality-tls-keys.sh" "$key_dir" auth-tls material-tls 2

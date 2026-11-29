@@ -19,6 +19,12 @@ x-postgres: &postgres
     timeout: 5s
     retries: 20
 
+x-quality-tls: &quality-tls
+  image: apuntesuct/kubero-quality-tls:local
+  init: true
+  read_only: true
+  tmpfs: [/tmp]
+
 services:
   db-auth:
     <<: *postgres
@@ -92,14 +98,13 @@ services:
       context: ../..
       dockerfile: deploy/kubero/backend.Dockerfile
       args: {SERVICE: auth-service}
+    env_file: '${KUBERO_KEY_DIR:?Configura KUBERO_KEY_DIR}/auth.env'
     environment:
       PORT: '3001'
       HEALTH_PATH: /api/v1/health
       DATABASE_URL: postgresql://apuntes:${POSTGRES_PASSWORD}@db-auth:5432/auth_db?schema=public
-      JWT_PRIVATE_KEY_PATH: /run/secrets/auth_jwt_private_key
       JWT_ISSUER: ${JWT_ISSUER:?Configura JWT_ISSUER}
       JWT_AUDIENCE: ${JWT_AUDIENCE:?Configura JWT_AUDIENCE}
-    secrets: [auth_jwt_private_key]
     depends_on:
       db-auth: {condition: service_healthy}
   catalog:
@@ -146,15 +151,22 @@ services:
       db-material: {condition: service_healthy}
       catalog: {condition: service_healthy}
       minio-init: {condition: service_completed_successfully}
-  quality-upstreams:
-    image: nginx:stable-alpine
-    init: true
-    entrypoint: [nginx, -g, 'daemon off;', -c, /etc/nginx/quality-upstreams.conf]
-    volumes:
-      - ./quality-upstreams.nginx.conf:/etc/nginx/quality-upstreams.conf:ro
-    secrets: [quality_tls_cert, quality_tls_key]
+  auth-tls:
+    <<: *quality-tls
+    build:
+      context: ../..
+      dockerfile: deploy/kubero/quality-tls.Dockerfile
+    env_file: '${KUBERO_KEY_DIR:?Configura KUBERO_KEY_DIR}/auth-tls.env'
+    environment:
+      TLS_UPSTREAM: http://auth:3001
     depends_on:
       auth: {condition: service_healthy}
+  material-tls:
+    <<: *quality-tls
+    env_file: '${KUBERO_KEY_DIR:?Configura KUBERO_KEY_DIR}/material-tls.env'
+    environment:
+      TLS_UPSTREAM: http://material:3003
+    depends_on:
       material: {condition: service_healthy}
   quality:
     <<: *backend
@@ -163,6 +175,7 @@ services:
       context: ../..
       dockerfile: deploy/kubero/backend.Dockerfile
       args: {SERVICE: quality-service}
+    env_file: '${KUBERO_KEY_DIR:?Configura KUBERO_KEY_DIR}/quality.env'
     environment:
       PORT: '3004'
       HEALTH_PATH: /health
@@ -170,15 +183,15 @@ services:
       JWT_ACCESS_PUBLIC_KEY_PATH: /run/secrets/auth_jwt_public_key
       JWT_ISSUER: ${JWT_ISSUER:?Configura JWT_ISSUER}
       JWT_AUDIENCE: ${JWT_AUDIENCE:?Configura JWT_AUDIENCE}
-      NODE_EXTRA_CA_CERTS: /run/secrets/quality_tls_cert
-      QUALITY_FAVORITES_AUTH_URL: https://quality-upstreams:3443
-      QUALITY_FAVORITES_MATERIAL_URL: https://quality-upstreams:3444
+      QUALITY_FAVORITES_AUTH_URL: https://auth-tls:8443
+      QUALITY_FAVORITES_MATERIAL_URL: https://material-tls:8443
       QUALITY_MODERATION_ENABLED: 'false'
       QUALITY_WORKER_ENABLED: 'false'
-    secrets: [auth_jwt_public_key, quality_tls_cert]
+    secrets: [auth_jwt_public_key]
     depends_on:
       db-quality: {condition: service_healthy}
-      quality-upstreams: {condition: service_started}
+      auth-tls: {condition: service_started}
+      material-tls: {condition: service_started}
   search:
     <<: *backend
     image: apuntesuct/kubero-search-service:local
@@ -247,10 +260,4 @@ volumes:
 
 secrets:
   auth_jwt_public_key:
-    file: ${JWT_PUBLIC_KEY_FILE:?Configura JWT_PUBLIC_KEY_FILE fuera del repositorio}
-  auth_jwt_private_key:
-    file: ${JWT_PRIVATE_KEY_FILE:?Configura JWT_PRIVATE_KEY_FILE fuera del repositorio}
-  quality_tls_cert:
-    file: ${QUALITY_TLS_CERT_FILE:?Configura QUALITY_TLS_CERT_FILE fuera del repositorio}
-  quality_tls_key:
-    file: ${QUALITY_TLS_KEY_FILE:?Configura QUALITY_TLS_KEY_FILE fuera del repositorio}
+    file: ${KUBERO_KEY_DIR:?Configura KUBERO_KEY_DIR}/public.pem
