@@ -1,4 +1,5 @@
-import React, { useState, useRef } from 'react';
+import React, { useContext, useState, useRef } from 'react';
+import { SessionContext } from '../../../application/auth/session';
 import { Button } from '../Button';
 import { Alert } from '../Alert';
 import { Spinner } from '../Spinner';
@@ -9,6 +10,7 @@ export interface MaterialUploadButtonProps {
   onSuccess?: (result?: unknown) => void;
   onError?: (error: unknown) => void;
   uploadFn?: (file: File) => Promise<unknown>;
+  accessToken?: string;
   subjectId?: string;
   title?: string;
   year?: string;
@@ -36,6 +38,7 @@ export function MaterialUploadButton({
   onSuccess,
   onError,
   uploadFn,
+  accessToken,
   subjectId = '',
   title,
   year = '2026',
@@ -43,6 +46,9 @@ export function MaterialUploadButton({
   disabled = false,
   className = '',
 }: MaterialUploadButtonProps) {
+  const sessionContext = useContext(SessionContext);
+  const resolvedAccessToken =
+    accessToken ?? sessionContext?.session?.accessToken;
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [isUploading, setIsUploading] = useState(false);
@@ -76,11 +82,24 @@ export function MaterialUploadButton({
         formData.append('year', year);
         formData.append('type', type);
         formData.append('subjectId', subjectId);
-        result = await uploadMaterial(formData);
+        result = await uploadMaterial(formData, {
+          accessToken: resolvedAccessToken,
+        });
       }
 
+      const uploadedStatus =
+        typeof result === 'object' &&
+        result !== null &&
+        'data' in result &&
+        typeof (result as { data?: { status?: unknown } }).data?.status ===
+          'string'
+          ? (result as { data: { status: string } }).data.status
+          : 'PENDING_REVIEW';
+
       setError(null);
-      setSuccess('¡Material subido exitosamente!');
+      setSuccess(
+        `Material enviado a revisión (estado: ${uploadedStatus}). Aún no está publicado.`
+      );
 
       // Callback onSuccess separado: si el material ya fue creado con éxito pero el callback
       // posterior falla, la confirmación de subida exitosa se conserva y se trata el fallo

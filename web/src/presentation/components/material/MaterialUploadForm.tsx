@@ -1,4 +1,5 @@
-import React, { useId, useRef, useState } from 'react';
+import React, { useContext, useId, useRef, useState } from 'react';
+import { SessionContext } from '../../../application/auth/session';
 import { AcademicSelectors } from '../catalog/AcademicSelectors';
 import type { AcademicSelection } from '../catalog/AcademicSelectors';
 import { Button } from '../Button';
@@ -38,6 +39,9 @@ export function MaterialUploadForm({
   accessToken,
   className = '',
 }: MaterialUploadFormProps) {
+  const sessionContext = useContext(SessionContext);
+  const resolvedAccessToken =
+    accessToken ?? sessionContext?.session?.accessToken;
   const id = useId();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const reviewHeading = useRef<HTMLHeadingElement>(null);
@@ -196,11 +200,24 @@ export function MaterialUploadForm({
 
       const result = uploadFn
         ? await uploadFn(formData)
-        : await uploadMaterial(formData, { accessToken });
+        : await uploadMaterial(formData, {
+            accessToken: resolvedAccessToken,
+          });
 
-      // Confirmación de subida exitosa
+      const uploadedStatus =
+        typeof result === 'object' &&
+        result !== null &&
+        'data' in result &&
+        typeof (result as { data?: { status?: unknown } }).data?.status ===
+          'string'
+          ? (result as { data: { status: string } }).data.status
+          : 'PENDING_REVIEW';
+
+      // Confirmación de envío a revisión (estado PENDING_REVIEW, sin indicar publicación)
       setError(null);
-      setSuccess('¡Material subido exitosamente!');
+      setSuccess(
+        `Material enviado a revisión (estado: ${uploadedStatus}). Aún no está publicado.`
+      );
       setTitle('');
       setDescription('');
       setExternalLink('');

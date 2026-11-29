@@ -170,35 +170,31 @@ Tras subir, TanStack Query invalida las consultas de materiales y vuelve a
 consultar el detalle activo; no se agregan versiones optimistas ni ficticias.
 No se reintenta automáticamente el POST.
 
-### Autorización temporal y prueba manual
+### Autorización y prueba manual
 
-1. Inicia Gateway, Material Service, PostgreSQL y MinIO con la configuración de
-   desarrollo existente. Usa un material publicado cuyo `uploaderId` coincida
-   con `MATERIAL_LOCAL_UPLOADER_ID` del servidor. Material Service requiere
-   `NODE_ENV=development` y `MATERIAL_LOCAL_AUTHOR_ENABLED=true` para resolver
-   esa identidad; no habilitar esta opción en producción.
-2. En `web/.env.local`, configura `VITE_API_URL` y
-   `VITE_MATERIAL_VERSION_UPLOAD_ENABLED=true`; reinicia `npm run dev`.
+1. Inicia Gateway, Auth Service, Material Service, PostgreSQL y MinIO con la
+   configuración de desarrollo existente.
+2. Inicia sesión en `/login` con la cuenta del autor del material publicado.
 3. Abre `/material/<id>`, comprueba el historial y descarga versiones anteriores.
 4. Pulsa **Subir nueva versión**, elige un PDF, DOC, DOCX, PPT o PPTX válido
-   (hasta 15 MiB) y confirma. Durante la petición los controles se bloquean.
-   Tras el éxito debe aparecer el nuevo número como **Versión actual**, y las
-   anteriores deben continuar descargándose.
+   (hasta 15 MiB) y confirma. Durante la petición los controles se bloquean y
+   se envía `Authorization: Bearer <accessToken>` al Gateway. Tras el éxito debe
+   aparecer el nuevo número como **Versión actual**, y las anteriores deben
+   continuar descargándose.
 5. Prueba un archivo vacío, uno mayor que 15 MiB y un formato no admitido.
    La extensión se comprueba en la Web; el servidor verifica el contenido real
    y puede devolver 415 incluso si la extensión es aceptada.
-6. Prueba con un material de otro autor (403), sin contexto local (401) y con
-   almacenamiento no disponible (502 al subir). No debe mostrarse éxito.
-7. Abre un material LINK: no debe haber formulario. Desactiva la opción Web o
-   usa un build de producción: tampoco debe aparecer la subida.
+6. Prueba con un material de otro autor (botón oculto en la vista; si se
+   invoca directamente el endpoint devuelve 403), sin sesión válida (401) y con
+   almacenamiento no disponible (502 al subir). No debe mostrarse éxito ni
+   reintentarse automáticamente.
+7. Abre un material LINK o cierra sesión: no debe aparecer la subida de
+   versiones.
 
-La opción Web está desactivada por defecto y exige `import.meta.env.DEV`.
-Solo habilita una interfaz de pruebas: no acredita propiedad ni sustituye la
-validación del servidor. La autorización de versiones sigue dependiendo del servidor.
-La sesión Web descrita abajo no conecta todavía su token con estas peticiones. No se envían IDs de autor, tokens nuevos
-ni parámetros para eludir controles. Auth/JWT y Quality Service quedan fuera
-de este cambio. Un fallo de red después del POST puede ocultar una subida
-aceptada; revisa el historial antes de volver a enviar.
+La autorización de versiones depende del JWT de la sesión Web y la validación
+del servidor; no se envían IDs de autor hardcodeados ni parámetros para eludir
+controles. Un fallo de red después del POST puede ocultar una subida aceptada;
+revisa el historial antes de volver a enviar.
 
 Verificación local: `npm run lint`, `npx tsc -b --pretty false`,
 `npm run test:run` y `npm run build` desde `web/`.

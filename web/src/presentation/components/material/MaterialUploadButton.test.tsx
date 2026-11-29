@@ -62,7 +62,7 @@ describe('MaterialUploadButton - Feedback y prevención de dobles envíos (#243)
     await waitFor(() => {
       expect(button).not.toBeDisabled();
       expect(
-        screen.getByText('¡Material subido exitosamente!')
+        screen.getByText('Material enviado a revisión (estado: PENDING_REVIEW). Aún no está publicado.')
       ).toBeInTheDocument();
     });
   });
@@ -178,7 +178,7 @@ describe('MaterialUploadButton - Feedback y prevención de dobles envíos (#243)
 
     await waitFor(() => {
       expect(
-        screen.getByText('¡Material subido exitosamente!')
+        screen.getByText('Material enviado a revisión (estado: PENDING_REVIEW). Aún no está publicado.')
       ).toBeInTheDocument();
     });
     expect(uploadFn).toHaveBeenCalledTimes(2);
@@ -208,7 +208,7 @@ describe('MaterialUploadButton - Feedback y prevención de dobles envíos (#243)
     // La confirmación de subida exitosa debe conservarse
     await waitFor(() => {
       expect(
-        screen.getByText('¡Material subido exitosamente!')
+        screen.getByText('Material enviado a revisión (estado: PENDING_REVIEW). Aún no está publicado.')
       ).toBeInTheDocument();
       expect(screen.getByRole('status')).toBeInTheDocument();
     });
@@ -246,7 +246,7 @@ describe('MaterialUploadButton - Feedback y prevención de dobles envíos (#243)
     await userEvent.upload(input, file);
     await waitFor(() => {
       expect(
-        screen.getByText('¡Material subido exitosamente!')
+        screen.getByText('Material enviado a revisión (estado: PENDING_REVIEW). Aún no está publicado.')
       ).toBeInTheDocument();
       expect(screen.getByRole('status')).toBeInTheDocument();
     });
@@ -277,7 +277,7 @@ describe('MaterialUploadButton - Feedback y prevención de dobles envíos (#243)
 
     await waitFor(() => {
       expect(
-        screen.getByText('¡Material subido exitosamente!')
+        screen.getByText('Material enviado a revisión (estado: PENDING_REVIEW). Aún no está publicado.')
       ).toBeInTheDocument();
       expect(screen.getByRole('status')).toBeInTheDocument();
       expect(onSuccess).toHaveBeenCalledTimes(1);

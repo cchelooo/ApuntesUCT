@@ -5,6 +5,7 @@ import type {
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   createMaterial,
+  createMaterialVersion,
   downloadMaterial,
   fetchMaterial,
   fetchMaterials,
@@ -328,6 +329,66 @@ describe('materialApi', () => {
         isNetworkError: true,
         message: 'Fallo de red al subir el material',
       });
+    });
+  });
+
+  describe('createMaterialVersion', () => {
+    it('envía Authorization Bearer cuando se proporciona accessToken', async () => {
+      vi.stubEnv('VITE_API_URL', GATEWAY);
+      const versionResponse = {
+        id: 'ver-2',
+        versionNumber: 2,
+        originalFilename: 'apunte-v2.pdf',
+        mimeType: 'application/pdf',
+        fileSize: '1024',
+        createdAt: '2026-10-19T12:00:00.000Z',
+      };
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValue(Response.json(versionResponse, { status: 201 }));
+      vi.stubGlobal('fetch', fetchMock);
+
+      const file = new File(['pdf'], 'apunte-v2.pdf', {
+        type: 'application/pdf',
+      });
+      const result = await createMaterialVersion('mat-1', file, {
+        accessToken: 'jwt-version-token',
+      });
+
+      expect(result).toEqual(versionResponse);
+      const [url, options] = fetchMock.mock.calls[0] as [string, RequestInit];
+      expect(url).toBe('https://gateway.test/api/v1/materials/mat-1/versions');
+      expect(options.method).toBe('POST');
+      expect(options.headers).toEqual({
+        Authorization: 'Bearer jwt-version-token',
+      });
+      expect(options.body).toBeInstanceOf(FormData);
+    });
+
+    it('propaga MaterialRequestError con status 401 y 403 sin reintentar', async () => {
+      vi.stubEnv('VITE_API_URL', GATEWAY);
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(
+          Response.json({ message: 'No autorizado' }, { status: 401 })
+        )
+        .mockResolvedValueOnce(
+          Response.json({ message: 'No eres el autor' }, { status: 403 })
+        );
+      vi.stubGlobal('fetch', fetchMock);
+
+      const file = new File(['pdf'], 'apunte-v2.pdf', {
+        type: 'application/pdf',
+      });
+      await expect(createMaterialVersion('mat-1', file)).rejects.toMatchObject({
+        status: 401,
+      });
+      await expect(
+        createMaterialVersion('mat-1', file, { accessToken: 'other-user' })
+      ).rejects.toMatchObject({
+        status: 403,
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
     });
   });
 });

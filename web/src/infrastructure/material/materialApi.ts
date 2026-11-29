@@ -269,7 +269,8 @@ export async function downloadMaterial(materialId: string): Promise<Response> {
 
 export async function createMaterialVersion(
   materialId: string,
-  file: File
+  file: File,
+  options: MaterialRequestOptions = {}
 ): Promise<MaterialCurrentVersion> {
   const body = new FormData();
   body.append('file', file);
@@ -280,9 +281,16 @@ export async function createMaterialVersion(
       {
         method: 'POST',
         body,
+        signal: options.signal,
+        headers: options.accessToken
+          ? { Authorization: `Bearer ${options.accessToken}` }
+          : undefined,
       }
     );
-  } catch {
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') {
+      throw error;
+    }
     throw new MaterialRequestError('Fallo de red al subir la versión', {
       isNetworkError: true,
     });

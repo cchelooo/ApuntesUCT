@@ -9,6 +9,7 @@ import {
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
+import { SessionContext } from '../../application/auth/session';
 import { MaterialUploadPage } from './MaterialUploadPage';
 
 let client: QueryClient;
@@ -120,7 +121,7 @@ describe('Formulario de subida de material', () => {
 
     await waitFor(() =>
       expect(
-        screen.getByText('¡Material subido exitosamente!')
+        screen.getByText('Material enviado a revisión (estado: PENDING_REVIEW). Aún no está publicado.')
       ).toBeInTheDocument()
     );
 
@@ -193,7 +194,7 @@ describe('Formulario de subida de material', () => {
       const errorAlert = await screen.findByRole('alert');
       expect(errorAlert).toHaveTextContent(visibleMessage);
       expect(
-        screen.queryByText('¡Material subido exitosamente!')
+        screen.queryByText('Material enviado a revisión (estado: PENDING_REVIEW). Aún no está publicado.')
       ).not.toBeInTheDocument();
       expect(submitButton).toBeEnabled();
       expect(
@@ -204,7 +205,7 @@ describe('Formulario de subida de material', () => {
       await user.click(submitButton);
 
       expect(
-        await screen.findByText('¡Material subido exitosamente!')
+        await screen.findByText('Material enviado a revisión (estado: PENDING_REVIEW). Aún no está publicado.')
       ).toBeInTheDocument();
       expect(screen.queryByRole('alert')).not.toBeInTheDocument();
       expect(postAttempts).toBe(2);
@@ -343,5 +344,80 @@ describe('Formulario de subida de material', () => {
     expect(
       screen.getByRole('button', { name: 'Revisar material' })
     ).toBeDisabled();
+  });
+
+  it('envía el JWT de la sesión activa sin recibir accessToken por prop y no reintenta ante 401 ni 403', async () => {
+    const user = userEvent.setup();
+    render(
+      <QueryClientProvider client={client}>
+        <SessionContext.Provider
+          value={{
+            session: {
+              accessToken: 'jwt-session-token',
+              tokenType: 'Bearer',
+              expiresIn: 3600,
+              user: {
+                id: 'user-1',
+                name: 'Estudiante',
+                email: 'estudiante@alu.uct.cl',
+                role: 'STUDENT',
+                active: true,
+              },
+            },
+            notice: '',
+            startSession: vi.fn(),
+            logout: vi.fn(),
+          }}
+        >
+          <MemoryRouter>
+            <MaterialUploadPage />
+          </MemoryRouter>
+        </SessionContext.Provider>
+      </QueryClientProvider>
+    );
+
+    await fillMetadata(user);
+    const file = new File(['apuntes'], 'resumen.pdf', {
+      type: 'application/pdf',
+    });
+    await user.upload(screen.getByLabelText('Selecciona tu archivo'), file);
+
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (init?.method === 'POST') {
+        return Response.json({ message: 'No autorizado' }, { status: 401 });
+      }
+      return catalogFetch(input);
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Subir material' }));
+
+    expect(
+      await screen.findByText(
+        'Debes iniciar sesión para subir material. Por favor, autentícate para continuar.'
+      )
+    ).toBeInTheDocument();
+    const postCalls = vi
+      .mocked(fetch)
+      .mock.calls.filter(([, init]) => init?.method === 'POST');
+    expect(postCalls).toHaveLength(1);
+    expect(postCalls[0][1]?.headers).toEqual({
+      Authorization: 'Bearer jwt-session-token',
+    });
+
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (init?.method === 'POST') {
+        return Response.json({ message: 'Prohibido' }, { status: 403 });
+      }
+      return catalogFetch(input);
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Subir material' }));
+    expect(
+      await screen.findByText('No tienes permisos para realizar esta acción.')
+    ).toBeInTheDocument();
+    const postCallsAfter403 = vi
+      .mocked(fetch)
+      .mock.calls.filter(([, init]) => init?.method === 'POST');
+    expect(postCallsAfter403).toHaveLength(2);
   });
 });

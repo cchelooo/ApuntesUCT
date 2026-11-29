@@ -21,6 +21,7 @@ export function LoginPage() {
 
   const loginMutation = useMutation({
     mutationFn: authApi.login,
+    retry: false,
     onSuccess: (response) => {
       startSession(response);
       setPassword('');

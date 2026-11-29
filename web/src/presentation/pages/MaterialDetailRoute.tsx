@@ -1,5 +1,6 @@
-import { useMemo } from 'react';
+import { useContext, useMemo } from 'react';
 import { useParams } from 'react-router-dom';
+import { SessionContext } from '../../application/auth/session';
 import { useCatalogNamesQuery } from '../../application/catalog/useCatalogNamesQuery';
 import { useMaterialQuery } from '../../application/material/useMaterialQueries';
 import type { MaterialViewStatus } from '../../domain/material/material';
@@ -21,20 +22,31 @@ export function MaterialDetailRoute() {
     [data, names]
   );
 
+  const sessionContext = useContext(SessionContext);
+  const session = sessionContext?.session ?? null;
+
   let status: MaterialViewStatus = 'ready';
   if (!materialId) status = 'not-found';
   else if (isError)
     status = isMaterialNotFound(error) ? 'not-found' : 'unavailable';
   else if (isPending) status = 'loading';
 
+  const canUploadVersion = Boolean(
+    session &&
+      material &&
+      material.type !== 'LINK' &&
+      data?.uploaderId === session.user.id
+  );
+
   return (
     <MaterialDetailPage
       versionUpload={
-        import.meta.env.DEV &&
-        import.meta.env.VITE_MATERIAL_VERSION_UPLOAD_ENABLED === 'true' &&
-        material &&
-        material.type !== 'LINK' ? (
-          <MaterialVersionUpload key={material.id} materialId={material.id} />
+        canUploadVersion && session && material ? (
+          <MaterialVersionUpload
+            key={material.id}
+            materialId={material.id}
+            accessToken={session.accessToken}
+          />
         ) : undefined
       }
       materialId={materialId}
