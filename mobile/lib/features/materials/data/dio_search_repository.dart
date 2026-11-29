@@ -36,6 +36,22 @@ class DioSearchRepository implements SearchRepository {
     if (page < 1 || pageSize < 1 || pageSize > 100 || page > 2147483647) {
       throw ArgumentError('Paginación fuera de los límites de Search.');
     }
+    final cleanSortBy = query.sortBy?.trim();
+    if (cleanSortBy != null &&
+        cleanSortBy.isNotEmpty &&
+        !SearchSortOption.isPublishedSortBy(cleanSortBy)) {
+      throw ArgumentError(
+        'El campo sortBy "$cleanSortBy" no está publicado en SearchQueryDto.',
+      );
+    }
+    final cleanOrder = query.order?.trim();
+    if (cleanOrder != null &&
+        cleanOrder.isNotEmpty &&
+        !SearchSortOption.isPublishedOrder(cleanOrder)) {
+      throw ArgumentError(
+        'La dirección order "$cleanOrder" no está publicada en SearchQueryDto.',
+      );
+    }
     final cleanText = query.text.trim();
     final queryParams = <String, dynamic>{
       if (cleanText.isNotEmpty) 'q': cleanText,

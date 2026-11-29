@@ -1,5 +1,6 @@
 import { RatingsModule } from './ratings/ratings.module';
 import { ModerationModule } from './moderation.module';
+import { FavoritesModule } from './favorites/favorites.module';
 import { ReportsModule } from './reports/reports.module';
 import { Module } from '@nestjs/common';
 import { CheckQualityHealth } from './application/check-quality-health';
@@ -9,7 +10,7 @@ import { PrismaHealthAdapter } from './infrastructure/prisma/prisma-health.adapt
 import { HealthController } from './presentation/controllers/health.controller';
 
 @Module({
-  imports: [PrismaModule, ModerationModule, ReportsModule, RatingsModule],
+  imports: [PrismaModule, ModerationModule, ReportsModule, RatingsModule, FavoritesModule],
   controllers: [HealthController],
   providers: [
     CheckQualityHealth,

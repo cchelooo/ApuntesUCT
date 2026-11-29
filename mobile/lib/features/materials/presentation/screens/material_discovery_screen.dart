@@ -5,6 +5,7 @@ import 'package:apuntesuct_mobile/core/widgets/error_state.dart';
 import 'package:apuntesuct_mobile/core/widgets/loading_state.dart';
 import 'package:apuntesuct_mobile/features/catalog/presentation/providers/academic_hierarchy_provider.dart';
 import 'package:apuntesuct_mobile/features/catalog/presentation/widgets/academic_filter_sheet.dart';
+import 'package:apuntesuct_mobile/features/materials/domain/models/search_sort_option.dart';
 import 'package:apuntesuct_mobile/features/materials/presentation/providers/materials_discovery_provider.dart';
 import 'package:apuntesuct_mobile/features/materials/presentation/widgets/material_summary_card.dart';
 import 'package:flutter/material.dart';
@@ -127,6 +128,49 @@ class _MaterialDiscoveryScreenState
                 ),
                 const SizedBox(width: 8),
                 Badge(
+                  isLabelVisible: state.hasCustomSort,
+                  smallSize: 8,
+                  child: PopupMenuButton<SearchSortOption>(
+                    key: const Key('discovery_sort_button'),
+                    tooltip: 'Ordenar resultados',
+                    icon: const Icon(Icons.sort_rounded),
+                    initialValue: state.activeSortOption,
+                    onSelected: (option) {
+                      ref
+                          .read(discoveryMaterialsProvider.notifier)
+                          .setSortOption(option);
+                    },
+                    itemBuilder: (context) => SearchSortOption.publishedOptions
+                        .map(
+                          (option) => PopupMenuItem<SearchSortOption>(
+                            key: ValueKey(
+                              'sort_option_${option.sortBy}_${option.order}',
+                            ),
+                            value: option,
+                            child: Row(
+                              children: [
+                                Icon(
+                                  state.activeSortOption == option
+                                      ? Icons.radio_button_checked_rounded
+                                      : Icons.radio_button_unchecked_rounded,
+                                  size: 18,
+                                ),
+                                const SizedBox(width: 8),
+                                Flexible(
+                                  child: Text(
+                                    option.label,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        )
+                        .toList(),
+                  ),
+                ),
+                const SizedBox(width: 4),
+                Badge(
                   isLabelVisible: hasHierarchyFilters,
                   smallSize: 8,
                   child: IconButton.filledTonal(
@@ -138,7 +182,8 @@ class _MaterialDiscoveryScreenState
               ],
             ),
           ),
-          if (state.hasHierarchyFilters) _buildActiveFilterChips(state),
+          if (state.hasHierarchyFilters || state.hasCustomSort)
+            _buildActiveFilterChips(state),
           Expanded(
             child: RefreshIndicator(
               onRefresh: () async {
@@ -246,6 +291,19 @@ class _MaterialDiscoveryScreenState
           onDeleted: () {
             ref.read(discoveryMaterialsProvider.notifier).setType(null);
             ref.read(academicHierarchyProvider.notifier).selectType(null);
+          },
+        ),
+      );
+    }
+
+    if (state.hasCustomSort) {
+      chips.add(
+        Chip(
+          key: const Key('active_chip_sort'),
+          avatar: const Icon(Icons.sort_rounded, size: 16),
+          label: Text('Orden: ${state.activeSortOption.label}'),
+          onDeleted: () {
+            ref.read(discoveryMaterialsProvider.notifier).clearSort();
           },
         ),
       );
