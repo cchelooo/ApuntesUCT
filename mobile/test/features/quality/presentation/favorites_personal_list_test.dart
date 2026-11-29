@@ -1008,5 +1008,184 @@ void main() {
         );
       },
     );
+
+    test(
+      'Regresión lista incompleta al refrescar y detalle público en sesión nueva: Refrescar tras cargar página 2 conserva marcado el material mientras la lista siga incompleta, y consulta GET /materials/:id para favoritos guardados desde otro dispositivo',
+      () async {
+        final adapter = _FavoritesListGatewayAdapter()
+          ..handler = (options) async {
+            if (options.method == 'GET' &&
+                options.path == '/quality/favorites/me') {
+              final page = options.queryParameters['page'] as int? ?? 1;
+              final pageSize = options.queryParameters['pageSize'] as int? ?? 1;
+              if (page == 1) {
+                return ResponseBody.fromString(
+                  jsonEncode({
+                    'items': [
+                      {
+                        'id': fav1Uuid,
+                        'materialId': mat1Uuid,
+                        'createdAt': '2026-11-28T17:00:00Z',
+                        'available': true,
+                      },
+                    ],
+                    'page': 1,
+                    'pageSize': pageSize,
+                    'total': 2,
+                  }),
+                  200,
+                  headers: {
+                    Headers.contentTypeHeader: [Headers.jsonContentType],
+                  },
+                );
+              }
+              if (page == 2) {
+                return ResponseBody.fromString(
+                  jsonEncode({
+                    'items': [
+                      {
+                        'id': fav2Uuid,
+                        'materialId': mat2Uuid,
+                        'createdAt': '2026-11-28T17:05:00Z',
+                        'available': true,
+                      },
+                    ],
+                    'page': 2,
+                    'pageSize': pageSize,
+                    'total': 2,
+                  }),
+                  200,
+                  headers: {
+                    Headers.contentTypeHeader: [Headers.jsonContentType],
+                  },
+                );
+              }
+            }
+
+            // Endpoint de detalle público GET /materials/:id para enriquecer favoritos de otro dispositivo
+            if (options.method == 'GET' &&
+                options.path == '/materials/$mat1Uuid') {
+              return ResponseBody.fromString(
+                jsonEncode({
+                  'id': mat1Uuid,
+                  'title': 'Guía de Arquitectura de Computadores',
+                  'description': 'Detalle público consultado.',
+                  'authorName': 'Prof. Martín Soto',
+                  'subjectId': '33333333-3333-4333-8333-333333333333',
+                  'subjectName': 'Arquitectura de Computadores',
+                  'careerName': 'Ingeniería Civil Informática',
+                  'materialType': 'DOCUMENT',
+                  'academicYear': 2025,
+                  'status': 'PUBLISHED',
+                  'verified': true,
+                  'createdAt': '2026-11-25T10:00:00Z',
+                  'currentVersion': {
+                    'id': '22222222-2222-4222-8222-222222222222',
+                    'versionNumber': 1,
+                    'originalFilename': 'guia_arquitectura.pdf',
+                    'mimeType': 'application/pdf',
+                    'fileSize': '2048',
+                    'createdAt': '2026-11-25T10:00:00Z',
+                  },
+                }),
+                200,
+                headers: {
+                  Headers.contentTypeHeader: [Headers.jsonContentType],
+                },
+              );
+            }
+
+            if (options.method == 'GET' &&
+                options.path == '/materials/$mat2Uuid') {
+              return ResponseBody.fromString(
+                jsonEncode({
+                  'id': mat2Uuid,
+                  'title': 'Laboratorio de Bases de Datos Relacionales',
+                  'description': 'Detalle público consultado.',
+                  'authorName': 'Prof. Elena Vidal',
+                  'subjectId': '33333333-3333-4333-8333-333333333333',
+                  'subjectName': 'Bases de Datos',
+                  'careerName': 'Ingeniería Civil Informática',
+                  'materialType': 'DOCUMENT',
+                  'academicYear': 2025,
+                  'status': 'PUBLISHED',
+                  'verified': true,
+                  'createdAt': '2026-11-25T11:00:00Z',
+                  'currentVersion': {
+                    'id': '22222222-2222-4222-8222-222222222223',
+                    'versionNumber': 1,
+                    'originalFilename': 'lab_bd.pdf',
+                    'mimeType': 'application/pdf',
+                    'fileSize': '4096',
+                    'createdAt': '2026-11-25T11:00:00Z',
+                  },
+                }),
+                200,
+                headers: {
+                  Headers.contentTypeHeader: [Headers.jsonContentType],
+                },
+              );
+            }
+
+            throw StateError(
+              'Petición inesperada: ${options.method} ${options.path}',
+            );
+          };
+
+        // En una sesión nueva (sin llamar a registerMaterialSummary previamente)
+        final container = await createSessionContainer(adapter);
+        final subFavs = container.listen(favoritesProvider, (_, _) {});
+        final subAct1 = container.listen(
+          favoriteActionProvider(mat1Uuid),
+          (_, _) {},
+        );
+        final subAct2 = container.listen(
+          favoriteActionProvider(mat2Uuid),
+          (_, _) {},
+        );
+        addTearDown(() {
+          subAct1.close();
+          subAct2.close();
+          subFavs.close();
+        });
+
+        final notifier = container.read(favoritesProvider.notifier);
+
+        // 1. Cargar página 1 (pageSize: 1, total: 2) -> consulta GET /materials/:id y obtiene el título real
+        await notifier.loadFavorites(page: 1, pageSize: 1);
+        final page1Item = container.read(favoritesProvider).items.single;
+        expect(page1Item.materialId, mat1Uuid);
+        expect(page1Item.title, 'Guía de Arquitectura de Computadores');
+        expect(page1Item.subjectName, 'Arquitectura de Computadores');
+        expect(
+          container.read(favoriteActionProvider(mat1Uuid)).isFavorite,
+          isTrue,
+        );
+
+        // 2. Cargar página 2 -> mat2Uuid queda confirmado y enriquecido con su detalle público
+        await notifier.loadNextPage();
+        expect(container.read(favoritesProvider).items.length, 2);
+        final page2Item = container.read(favoritesProvider).items.last;
+        expect(page2Item.materialId, mat2Uuid);
+        expect(page2Item.title, 'Laboratorio de Bases de Datos Relacionales');
+        expect(
+          container.read(favoriteActionProvider(mat2Uuid)).isFavorite,
+          isTrue,
+        );
+
+        // 3. Refrescar (recarga solo la página 1, quedando la lista incompleta con pageSize: 1 y total: 2):
+        // mat2Uuid sigue guardado en el servidor (en página 2) y NO debe desmarcarse por no estar en la página 1
+        await notifier.refresh();
+        final afterRefreshState = container.read(favoritesProvider);
+        expect(afterRefreshState.items.length, 1);
+        expect(afterRefreshState.hasNextPage, isTrue);
+        expect(
+          container.read(favoriteActionProvider(mat2Uuid)).isFavorite,
+          isTrue,
+          reason:
+              'Mientras la lista siga incompleta tras refrescar página 1, debe conservar el último estado confirmado de mat2Uuid',
+        );
+      },
+    );
   });
 }
