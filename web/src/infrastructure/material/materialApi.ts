@@ -1,4 +1,5 @@
 import type {
+  CreatedMaterial,
   CreateMaterialRequest,
   CreateMaterialResponse,
   MaterialDetailResponse,
@@ -145,6 +146,22 @@ export interface UploadMaterialInput {
   file?: File | Blob;
 }
 
+function isValidCreateMaterialResponse(
+  value: unknown
+): value is CreateMaterialResponse {
+  if (typeof value !== 'object' || value === null) return false;
+  const candidate = value as Partial<CreateMaterialResponse>;
+  const data = candidate.data as Partial<CreatedMaterial> | undefined;
+  return (
+    typeof data === 'object' &&
+    data !== null &&
+    typeof data.id === 'string' &&
+    data.id.trim().length > 0 &&
+    typeof data.status === 'string' &&
+    data.status.trim().length > 0
+  );
+}
+
 export async function uploadMaterial(
   input: UploadMaterialInput | FormData,
   options: MaterialRequestOptions = {}
@@ -199,7 +216,24 @@ export async function uploadMaterial(
     });
   }
 
-  return (await response.json()) as CreateMaterialResponse;
+  let parsed: unknown;
+  try {
+    parsed = await response.json();
+  } catch {
+    throw new MaterialRequestError(
+      'La respuesta del servidor al subir el material no es válida.',
+      {}
+    );
+  }
+
+  if (!isValidCreateMaterialResponse(parsed)) {
+    throw new MaterialRequestError(
+      'La respuesta del servidor no incluye el identificador o estado del material.',
+      {}
+    );
+  }
+
+  return parsed;
 }
 
 export function buildMaterialDownloadUrl(

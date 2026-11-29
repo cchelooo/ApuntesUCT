@@ -211,8 +211,13 @@ describe('materialApi', () => {
   describe('uploadMaterial', () => {
     it('envía FormData directamente vía POST al endpoint de materiales', async () => {
       vi.stubEnv('VITE_API_URL', GATEWAY);
-      const mockResult = { id: 'mat-100', status: 'uploaded' };
-      const fetchMock = vi.fn().mockResolvedValue(Response.json(mockResult));
+      const mockResult = {
+        ...createdResponse,
+        data: { ...createdResponse.data, id: 'mat-100' },
+      };
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValue(Response.json(mockResult, { status: 201 }));
       vi.stubGlobal('fetch', fetchMock);
 
       const formData = new FormData();
@@ -237,8 +242,13 @@ describe('materialApi', () => {
 
     it('construye FormData a partir de objeto UploadMaterialInput antes de enviarlo vía POST', async () => {
       vi.stubEnv('VITE_API_URL', GATEWAY);
-      const mockResult = { id: 'mat-200' };
-      const fetchMock = vi.fn().mockResolvedValue(Response.json(mockResult));
+      const mockResult = {
+        ...createdResponse,
+        data: { ...createdResponse.data, id: 'mat-200' },
+      };
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValue(Response.json(mockResult, { status: 201 }));
       vi.stubGlobal('fetch', fetchMock);
 
       const file = new File(['doc'], 'resumen.docx', {
@@ -329,6 +339,27 @@ describe('materialApi', () => {
         isNetworkError: true,
         message: 'Fallo de red al subir el material',
       });
+    });
+
+    it('rechaza una respuesta 201 sin identificador o estado válido', async () => {
+      vi.stubEnv('VITE_API_URL', GATEWAY);
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(Response.json({}, { status: 201 }))
+        .mockResolvedValueOnce(
+          Response.json({ data: { id: 'mat-1' } }, { status: 201 })
+        );
+      vi.stubGlobal('fetch', fetchMock);
+
+      const formData = new FormData();
+      formData.append('title', 'Sin cuerpo válido');
+
+      await expect(uploadMaterial(formData)).rejects.toBeInstanceOf(
+        MaterialRequestError
+      );
+      await expect(uploadMaterial(formData)).rejects.toBeInstanceOf(
+        MaterialRequestError
+      );
     });
   });
 

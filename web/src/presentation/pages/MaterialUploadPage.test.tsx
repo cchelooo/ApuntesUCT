@@ -181,8 +181,14 @@ describe('Formulario de subida de material', () => {
             return Response.json({ message }, { status });
           }
           return Response.json({
-            id: 'material-reintentado',
-            title: 'Guía de álgebra corregida',
+            status: 'success',
+            isSimulatedResponse: false,
+            message: 'Material registrado',
+            data: {
+              id: 'material-reintentado',
+              status: 'PENDING_REVIEW',
+              title: 'Guía de álgebra corregida',
+            },
           });
         }
         return catalogFetch(input);
@@ -425,5 +431,35 @@ describe('Formulario de subida de material', () => {
       .mocked(fetch)
       .mock.calls.filter(([, init]) => init?.method === 'POST');
     expect(postCallsAfter403).toHaveLength(2);
+  });
+
+  it('conserva los datos del formulario y no confirma subida si el servidor responde 201 con cuerpo inválido', async () => {
+    const user = setup('test-token');
+    await fillMetadata(user);
+    const file = new File(['apuntes'], 'resumen.pdf', {
+      type: 'application/pdf',
+    });
+    await user.upload(screen.getByLabelText('Selecciona tu archivo'), file);
+
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (init?.method === 'POST') {
+        return Response.json({}, { status: 201 });
+      }
+      return catalogFetch(input);
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Subir material' }));
+
+    expect(
+      await screen.findByText(
+        'Ha ocurrido un error inesperado al procesar el material. Por favor, intenta de nuevo.'
+      )
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/PENDING_REVIEW/)).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Título')).toHaveValue('Guía de álgebra');
+    expect(screen.getByLabelText('Descripción (opcional)')).toHaveValue(
+      'Ejercicios de matrices'
+    );
+    expect(screen.getByLabelText('Año')).toHaveValue('2026');
   });
 });

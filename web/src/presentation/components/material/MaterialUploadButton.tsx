@@ -87,14 +87,33 @@ export function MaterialUploadButton({
         });
       }
 
-      const uploadedStatus =
+      const directId =
         typeof result === 'object' &&
         result !== null &&
-        'data' in result &&
-        typeof (result as { data?: { status?: unknown } }).data?.status ===
-          'string'
-          ? (result as { data: { status: string } }).data.status
-          : 'PENDING_REVIEW';
+        'id' in result &&
+        typeof (result as { id?: unknown }).id === 'string' &&
+        (result as { id: string }).id.trim().length > 0;
+      const wrappedData =
+        typeof result === 'object' && result !== null && 'data' in result
+          ? (result as { data?: { id?: unknown; status?: unknown } }).data
+          : undefined;
+      const hasValidData =
+        typeof wrappedData === 'object' &&
+        wrappedData !== null &&
+        typeof wrappedData.id === 'string' &&
+        wrappedData.id.trim().length > 0 &&
+        typeof wrappedData.status === 'string' &&
+        wrappedData.status.trim().length > 0;
+
+      if (!directId && !hasValidData) {
+        throw new Error(
+          'La respuesta del servidor no incluye el identificador o estado del material.'
+        );
+      }
+
+      const uploadedStatus = hasValidData
+        ? (wrappedData as { status: string }).status
+        : 'PENDING_REVIEW';
 
       setError(null);
       setSuccess(
