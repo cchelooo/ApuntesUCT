@@ -5,7 +5,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SessionProvider } from './SessionProvider';
 import { useSession } from './session';
-import { GuestOnly, RequireSession } from './SessionRoutes';
+import { GuestOnly, RequireModerator, RequireSession } from './SessionRoutes';
 
 function Controls() {
   const { startSession, logout, notice } = useSession();
@@ -30,6 +30,24 @@ function Controls() {
       >
         Entrar prueba
       </button>
+      <button
+        onClick={() =>
+          startSession({
+            accessToken: 'moderator-token',
+            tokenType: 'Bearer',
+            expiresIn: 2,
+            user: {
+              id: 'moderator-user',
+              name: 'Moderación',
+              email: 'moderator@uct.cl',
+              role: 'MODERATOR',
+              active: true,
+            },
+          })
+        }
+      >
+        Entrar moderador
+      </button>
       <button onClick={logout}>Salir prueba</button>
     </>
   );
@@ -49,6 +67,9 @@ function renderRoutes(path: string, state?: object) {
             <Route element={<RequireSession />}>
               <Route path="/profile" element={<h1>Perfil privado</h1>} />
               <Route path="/library" element={<h1>Biblioteca privada</h1>} />
+              <Route element={<RequireModerator />}>
+                <Route path="/moderation" element={<h1>Cola privada</h1>} />
+              </Route>
             </Route>
           </Routes>
         </MemoryRouter>
@@ -74,6 +95,18 @@ describe('navegación de sesión', () => {
     renderRoutes('/login', { from: '//external.example' });
     fireEvent.click(screen.getByText('Entrar prueba'));
     expect(await screen.findByText('Perfil privado')).toBeInTheDocument();
+  });
+  it('impide el acceso de STUDENT y permite el de MODERATOR', async () => {
+    renderRoutes('/moderation');
+    fireEvent.click(screen.getByText('Entrar prueba'));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Solo usuarios moderadores o administradores'
+    );
+
+    fireEvent.click(screen.getByText('Entrar moderador'));
+    expect(await screen.findByRole('heading')).toHaveTextContent(
+      'Cola privada'
+    );
   });
   it('expira la sesión y vuelve al login', () => {
     vi.useFakeTimers();

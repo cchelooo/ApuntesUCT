@@ -9,3 +9,4 @@ export * from './MaterialDetailPage';
 export * from './MaterialDetailRoute';
 export * from './NotFoundPage';
 export * from './MaterialUploadPage';
+export * from './ModerationPage';

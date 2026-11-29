@@ -228,8 +228,8 @@ Perfil, biblioteca y subida de material requieren sesión en la navegación.
 Tras ingresar se vuelve al destino solicitado, o al perfil si se abrió el
 login directamente. Catálogo, búsqueda y detalle continúan siendo públicos.
 Estos controles de interfaz no sustituyen la autorización del servidor.
-La propagación del token a las APIs de materiales y otros dominios queda para
-su integración correspondiente; esta tarea prepara la sesión y las vistas.
+La propagación del token a las APIs de materiales sigue pendiente; Quality
+utiliza el token de sesión en las operaciones de moderación descritas abajo.
 Google está deshabilitado y la recuperación se identifica como próxima.
 
 Prueba manual con el Gateway configurado:
@@ -245,3 +245,20 @@ Prueba manual con el Gateway configurado:
 Pruebas automatizadas: `npm run test:run -- --maxWorkers=2`, `npm run build`
 y `npm run lint`. Se cubren validación, normalización, errores HTTP/red,
 respuesta incompleta, doble envío, navegación, cierre y expiración.
+
+## Panel de moderación Quality (#462)
+
+Las rutas `/moderation` y `/moderation/:materialId` solo se muestran a usuarios
+`MODERATOR` o `ADMIN` con sesión. La Web envía el Bearer de Auth al Gateway y
+consulta `GET /quality/moderation/materials` con estado `PENDING_REVIEW` y
+paginación; el detalle y las descargas usan los endpoints privados de Quality,
+no las rutas públicas de materiales o búsqueda.
+
+Aprobar o rechazar envía una revisión esperada y una clave `Idempotency-Key`;
+rechazar requiere motivo. Un `202` no se muestra como aprobación/rechazo final:
+la Web consulta `/quality/moderation/operations/:operationId` hasta que Quality
+confirma `APPLIED` o devuelve `FAILED`. El moderador puede pausar y reanudar el
+sondeo sin cancelar la operación. Al finalizar, se invalidan la cola y el detalle.
+Los errores `401`, `403`, `404` y `409`, los fallos de comunicación, la carga y
+la cola vacía se presentan en el panel. El servidor sigue siendo responsable de
+la autorización vigente, de impedir la autorrevisión y de aplicar la decisión.

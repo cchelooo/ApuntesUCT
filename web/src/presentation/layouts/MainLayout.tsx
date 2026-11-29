@@ -38,6 +38,15 @@ export function MainLayout() {
           >
             Biblioteca
           </Link>
+          {(session?.user.role === 'MODERATOR' ||
+            session?.user.role === 'ADMIN') && (
+            <Link
+              to="/moderation"
+              className="p-1.5 sm:p-2 text-xs sm:text-sm font-medium text-catalog-ink/80 hover:text-catalog-ink focus:outline-hidden focus:ring-2 focus:ring-catalog-primary rounded-xs truncate"
+            >
+              Moderación
+            </Link>
+          )}
           <Link
             to={session ? '/profile' : '/login'}
             className="p-1.5 sm:p-2 text-xs sm:text-sm font-medium text-catalog-ink/80 hover:text-catalog-ink focus:outline-hidden focus:ring-2 focus:ring-catalog-primary rounded-xs truncate"

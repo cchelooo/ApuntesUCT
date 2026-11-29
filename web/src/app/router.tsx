@@ -1,5 +1,9 @@
 import { createBrowserRouter } from 'react-router-dom';
-import { GuestOnly, RequireSession } from '../application/auth/SessionRoutes';
+import {
+  GuestOnly,
+  RequireModerator,
+  RequireSession,
+} from '../application/auth/SessionRoutes';
 import { MainLayout } from '../presentation/layouts/MainLayout';
 import { AuthLayout } from '../presentation/layouts/AuthLayout';
 import {
@@ -13,6 +17,7 @@ import {
   MaterialDetailRoute,
   NotFoundPage,
   MaterialUploadPage,
+  ModerationPage,
 } from '../presentation/pages';
 
 export const router = createBrowserRouter([
@@ -31,6 +36,18 @@ export const router = createBrowserRouter([
           { path: 'profile', element: <ProfilePage /> },
           { path: 'library', element: <LibraryPage /> },
           { path: 'materials/upload', element: <MaterialUploadPage /> },
+        ],
+      },
+      {
+        element: <RequireSession />,
+        children: [
+          {
+            element: <RequireModerator />,
+            children: [
+              { path: 'moderation', element: <ModerationPage /> },
+              { path: 'moderation/:materialId', element: <ModerationPage /> },
+            ],
+          },
         ],
       },
       { path: 'material/:materialId', element: <MaterialDetailRoute /> },
