@@ -108,8 +108,10 @@ class _DummyMaterialRepository implements MaterialRepository {
   Future<MaterialPage> list({int page = 1, int pageSize = 10}) =>
       throw UnimplementedError();
   @override
-  Future<MaterialDetail> getDetail(String materialId) =>
-      throw UnimplementedError();
+  Future<MaterialDetail> getDetail(
+    String materialId, {
+    CancelToken? cancelToken,
+  }) => throw UnimplementedError();
   @override
   Future<MaterialDetail> upload(UploadMaterialRequest request) =>
       throw UnimplementedError();

@@ -41,8 +41,10 @@ class _FakeVersionRepository implements MaterialRepository {
   }
 
   @override
-  Future<MaterialDetail> getDetail(String materialId) =>
-      throw UnimplementedError();
+  Future<MaterialDetail> getDetail(
+    String materialId, {
+    CancelToken? cancelToken,
+  }) => throw UnimplementedError();
 
   @override
   Future<MaterialPage> list({int page = 1, int pageSize = 10}) =>
