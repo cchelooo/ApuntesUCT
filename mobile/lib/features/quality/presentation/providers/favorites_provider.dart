@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/errors/api_exception.dart';
@@ -12,27 +13,17 @@ import '../../../auth/data/mock_auth_repository.dart'
 import '../../../materials/data/dio_material_repository.dart';
 import '../../../materials/domain/models/material_detail.dart';
 import '../../../materials/domain/models/material_summary.dart';
+import '../../../materials/domain/repositories/material_repository.dart';
 import '../../domain/models/favorite_item.dart';
 import '../../domain/models/favorite_model.dart';
 import '../../domain/models/quality_error.dart';
 import 'quality_repository_provider.dart';
 
 /// Estados posibles de la pantalla de favoritos (Criterio 1 y 3: carga, datos, vacío, error).
-enum FavoritesStatus {
-  initial,
-  loading,
-  data,
-  empty,
-  error,
-}
+enum FavoritesStatus { initial, loading, data, empty, error }
 
 /// Escenarios de prueba explícitos para verificación visual en fase de preparación (S3-M09).
-enum FavoritesDemoScenario {
-  withData,
-  empty,
-  error,
-  loading,
-}
+enum FavoritesDemoScenario { withData, empty, error, loading }
 
 /// Traduce errores de API/red al consultar el listado personal de favoritos a mensajes en español.
 String favoritesListErrorMessage(Object error) {
@@ -165,19 +156,19 @@ class FavoritesState {
 
   @override
   int get hashCode => Object.hash(
-        status,
-        items.length,
-        errorMessage,
-        statusCode,
-        errorCode,
-        activeUserId,
-        isPreparationMode,
-        currentScenario,
-        page,
-        pageSize,
-        total,
-        isLoadingMore,
-      );
+    status,
+    items.length,
+    errorMessage,
+    statusCode,
+    errorCode,
+    activeUserId,
+    isPreparationMode,
+    currentScenario,
+    page,
+    pageSize,
+    total,
+    isLoadingMore,
+  );
 }
 
 bool _isMockAuthOverrideActive(Ref ref) {
@@ -231,6 +222,19 @@ class FavoritesNotifier extends Notifier<FavoritesState> {
   final Set<String> _sessionRemovedMaterialIds = {};
   final Map<String, MaterialSummary> _knownSummaries = {};
 
+  /// Materiales cuyo detalle público respondió `404`: se muestran como no disponibles.
+  final Set<String> _unavailableMaterialIds = {};
+
+  /// Detalles públicos en vuelo, para no repetir la misma consulta.
+  final Set<String> _detailRequestsInFlight = {};
+
+  /// Última entrada del servidor por material, para recomponer su tarjeta al llegar el detalle.
+  final Map<String, Favorite> _serverFavoritesByMaterialId = {};
+
+  /// Cancela los detalles en vuelo al cerrar o cambiar de sesión.
+  CancelToken? _detailCancelToken;
+  Future<void> _detailEnrichment = Future<void>.value();
+
   CancelToken? _cancelToken;
   int _activeOperationId = 0;
   int? _inFlightOperationId;
@@ -248,7 +252,10 @@ class FavoritesNotifier extends Notifier<FavoritesState> {
 
   @override
   FavoritesState build() {
-    ref.onDispose(() => _cancelToken?.cancel());
+    ref.onDispose(() {
+      _cancelToken?.cancel();
+      _detailCancelToken?.cancel();
+    });
 
     ref.listen<int>(sessionRevisionProvider, (previous, next) {
       _handleSessionChange();
@@ -265,6 +272,7 @@ class FavoritesNotifier extends Notifier<FavoritesState> {
       _confirmedAdded.clear();
       _confirmedRemoved.clear();
       _sessionRemovedMaterialIds.clear();
+      _resetDetailEnrichment();
       _hasRequestedRepositoryLoad = false;
       _trackedUserId = currentUserId;
     }
@@ -336,6 +344,7 @@ class FavoritesNotifier extends Notifier<FavoritesState> {
       _confirmedAdded.clear();
       _confirmedRemoved.clear();
       _sessionRemovedMaterialIds.clear();
+      _resetDetailEnrichment();
       _trackedUserId = null;
       state = const FavoritesState(
         status: FavoritesStatus.empty,
@@ -355,6 +364,7 @@ class FavoritesNotifier extends Notifier<FavoritesState> {
       _confirmedAdded.clear();
       _confirmedRemoved.clear();
       _sessionRemovedMaterialIds.clear();
+      _resetDetailEnrichment();
       _trackedUserId = currentUserId;
     }
 
@@ -435,68 +445,155 @@ class FavoritesNotifier extends Notifier<FavoritesState> {
       return true;
     }
     for (final fixture in FavoritesFixtures.defaultFavorites) {
-      if (fixture.materialId == materialId &&
-          fixture.title.trim().isNotEmpty) {
+      if (fixture.materialId == materialId && fixture.title.trim().isNotEmpty) {
         return true;
       }
     }
     return false;
   }
 
-  /// Consulta el detalle público (`GET /materials/:id`) para los favoritos disponibles
-  /// cuyos metadatos aún no se conocen en la sesión actual (p. ej. guardados desde otro dispositivo).
-  Future<void> _enrichMissingMaterialSummaries(
+  /// Completa cuando terminan los detalles públicos lanzados hasta ahora (uso en pruebas).
+  @visibleForTesting
+  Future<void> get detailEnrichmentDone => _detailEnrichment;
+
+  void _resetDetailEnrichment() {
+    _detailCancelToken?.cancel();
+    _detailCancelToken = null;
+    _detailRequestsInFlight.clear();
+    _unavailableMaterialIds.clear();
+    _serverFavoritesByMaterialId.clear();
+    _detailEnrichment = Future<void>.value();
+  }
+
+  bool _isNotFoundError(Object error) {
+    if (error is ApiException) return error.statusCode == 404;
+    if (error is DioException) {
+      final inner = error.error;
+      if (inner is ApiException) return inner.statusCode == 404;
+      return error.response?.statusCode == 404;
+    }
+    return false;
+  }
+
+  /// Consulta en segundo plano el detalle público (`GET /materials/:id`) de los favoritos
+  /// disponibles cuyos metadatos aún no se conocen (p. ej. guardados desde otro dispositivo).
+  ///
+  /// No bloquea el listado: cada tarjeta se actualiza al llegar su detalle, y un `404`
+  /// marca sólo esa tarjeta como no disponible.
+  void _startDetailEnrichment(
     List<Favorite> favorites, {
-    CancelToken? cancelToken,
-  }) async {
+    required String userId,
+  }) {
+    for (final fav in favorites) {
+      _serverFavoritesByMaterialId[fav.materialId] = fav;
+    }
+
     final missingIds = <String>[];
-    final seen = <String>{};
     for (final fav in favorites) {
       if (!fav.available) continue;
+      if (_unavailableMaterialIds.contains(fav.materialId)) continue;
       if (_hasKnownPresentationMetadata(fav.materialId)) continue;
-      if (seen.add(fav.materialId)) {
+      if (_detailRequestsInFlight.add(fav.materialId)) {
         missingIds.add(fav.materialId);
       }
     }
     if (missingIds.isEmpty) return;
 
+    final cancelToken = _detailCancelToken ??= CancelToken();
     final materialRepo = ref.read(dioMaterialRepositoryProvider);
-    for (final materialId in missingIds) {
-      if (cancelToken != null && cancelToken.isCancelled) return;
-      try {
-        final detail = await materialRepo.getDetail(
+    final pending = [
+      _detailEnrichment,
+      for (final materialId in missingIds)
+        _loadDetailFor(
           materialId,
+          materialRepo,
           cancelToken: cancelToken,
-        );
-        final summary = detail.summary;
-        _knownSummaries[materialId] = MaterialSummary(
-          id: summary.id,
-          title: summary.title,
-          description: summary.description,
-          authorName: summary.authorName,
-          uploaderId: summary.uploaderId,
-          university: summary.university,
-          career: summary.career,
-          subject: summary.subject,
-          professorReference: summary.professorReference,
-          subjectName: summary.subjectName,
-          careerName: summary.careerName,
-          professor: summary.professor,
-          fileType: _resolveFileTypeFromDetail(detail),
-          academicYear: summary.academicYear,
-          materialType: summary.materialType,
-          status: summary.status,
-          verified: summary.verified,
-          downloadCount: summary.downloadCount,
-          rating: summary.rating,
-          createdAt: summary.createdAt,
-        );
-      } catch (_) {
-        // Si el endpoint de detalle no está disponible o falla en un entorno aislado,
-        // conserva el fallback seguro sin abortar la carga del listado de favoritos.
+          userId: userId,
+        ),
+    ];
+    _detailEnrichment = Future.wait(pending).then((_) {});
+  }
+
+  Future<void> _loadDetailFor(
+    String materialId,
+    MaterialRepository materialRepo, {
+    required CancelToken cancelToken,
+    required String userId,
+  }) async {
+    bool isCurrent() =>
+        ref.mounted &&
+        !cancelToken.isCancelled &&
+        readActiveQualityUserId(ref) == userId;
+
+    try {
+      final detail = await materialRepo.getDetail(
+        materialId,
+        cancelToken: cancelToken,
+      );
+      if (!isCurrent()) return;
+      final summary = detail.summary;
+      _knownSummaries[materialId] = MaterialSummary(
+        id: summary.id,
+        title: summary.title,
+        description: summary.description,
+        authorName: summary.authorName,
+        uploaderId: summary.uploaderId,
+        university: summary.university,
+        career: summary.career,
+        subject: summary.subject,
+        professorReference: summary.professorReference,
+        subjectName: summary.subjectName,
+        careerName: summary.careerName,
+        professor: summary.professor,
+        fileType: _resolveFileTypeFromDetail(detail),
+        academicYear: summary.academicYear,
+        materialType: summary.materialType,
+        status: summary.status,
+        verified: summary.verified,
+        downloadCount: summary.downloadCount,
+        rating: summary.rating,
+        createdAt: summary.createdAt,
+      );
+      _unavailableMaterialIds.remove(materialId);
+      _refreshItemFor(materialId);
+    } catch (error) {
+      if (!isCurrent()) return;
+      if (_isNotFoundError(error)) {
+        // El material ya no existe o dejó de ser público: reflejarlo en su tarjeta.
+        _unavailableMaterialIds.add(materialId);
+        _refreshItemFor(materialId);
+      }
+      // Otros fallos (red, 5xx) conservan el fallback y se reintentan en la próxima carga.
+    } finally {
+      if (identical(_detailCancelToken, cancelToken)) {
+        _detailRequestsInFlight.remove(materialId);
       }
     }
   }
+
+  /// Recompone la tarjeta de un material ya presente en el listado.
+  void _refreshItemFor(String materialId) {
+    final favorite = _serverFavoritesByMaterialId[materialId];
+    if (favorite == null) return;
+    final index = state.items.indexWhere(
+      (item) => item.materialId == materialId,
+    );
+    if (index < 0) return;
+    final updated = _mapFavoriteToItem(favorite);
+    if (_confirmedAdded.containsKey(materialId)) {
+      _confirmedAdded[materialId] = updated;
+    }
+    final items = [...state.items]..[index] = updated;
+    state = state.copyWith(
+      items: List<FavoriteItem>.unmodifiable(items),
+      errorMessage: state.errorMessage,
+    );
+  }
+
+  static bool _isGenericTitle(String title) =>
+      title.trim().isEmpty ||
+      title == 'Material guardado' ||
+      title == 'Material no disponible';
 
   FavoriteItem _mapFavoriteToItem(Favorite favorite) {
     final summary = _knownSummaries[favorite.materialId];
@@ -517,13 +614,15 @@ class FavoritesNotifier extends Notifier<FavoritesState> {
       }
     }
 
+    final isAvailable =
+        favorite.available &&
+        !_unavailableMaterialIds.contains(favorite.materialId);
+
     final resolvedTitle = (summary != null && summary.title.trim().isNotEmpty)
         ? summary.title
-        : (existing != null && existing.title.trim().isNotEmpty)
+        : (existing != null && !_isGenericTitle(existing.title))
         ? existing.title
-        : (favorite.available
-              ? 'Material guardado'
-              : 'Material no disponible');
+        : (isAvailable ? 'Material guardado' : 'Material no disponible');
 
     return FavoriteItem(
       id: favorite.id,
@@ -539,7 +638,7 @@ class FavoritesNotifier extends Notifier<FavoritesState> {
       rating: summary?.rating ?? existing?.rating ?? 0.0,
       downloadCount: summary?.downloadCount ?? existing?.downloadCount ?? 0,
       createdAt: favorite.createdAt,
-      available: favorite.available,
+      available: isAvailable,
     );
   }
 
@@ -677,18 +776,6 @@ class FavoritesNotifier extends Notifier<FavoritesState> {
         return;
       }
 
-      await _enrichMissingMaterialSummaries(
-        pageResult.items,
-        cancelToken: cancelToken,
-      );
-
-      if (!ref.mounted ||
-          _activeOperationId != operationId ||
-          ref.read(sessionRevisionProvider) != revision ||
-          readActiveQualityUserId(ref) != userId) {
-        return;
-      }
-
       final items = _composeServerPageItems(pageResult.items);
       final effectiveTotal = pageResult.total < items.length
           ? items.length
@@ -704,6 +791,7 @@ class FavoritesNotifier extends Notifier<FavoritesState> {
         total: effectiveTotal,
         isLoadingMore: false,
       );
+      _startDetailEnrichment(pageResult.items, userId: userId);
     } catch (error) {
       if (!ref.mounted || _activeOperationId != operationId) {
         return;
@@ -746,7 +834,8 @@ class FavoritesNotifier extends Notifier<FavoritesState> {
         errorMessage: favoritesListErrorMessage(error),
         statusCode: apiErr?.statusCode,
         errorCode:
-            qualityErr?.errorCode ?? (isUnauthorized ? 'UNAUTHENTICATED' : null),
+            qualityErr?.errorCode ??
+            (isUnauthorized ? 'UNAUTHENTICATED' : null),
         activeUserId: isUnauthorized ? null : currentUserId,
         isPreparationMode: false,
         page: page,
@@ -799,28 +888,13 @@ class FavoritesNotifier extends Notifier<FavoritesState> {
     _confirmedAdded.clear();
     _confirmedRemoved.clear();
 
-    state = state.copyWith(
-      isLoadingMore: true,
-      clearError: true,
-    );
+    state = state.copyWith(isLoadingMore: true, clearError: true);
 
     try {
       final repository = ref.read(qualityRepositoryProvider);
       final pageResult = await repository.getFavorites(
         page: nextPage,
         pageSize: pageSize,
-        cancelToken: cancelToken,
-      );
-
-      if (!ref.mounted ||
-          _activeOperationId != operationId ||
-          ref.read(sessionRevisionProvider) != revision ||
-          readActiveQualityUserId(ref) != userId) {
-        return;
-      }
-
-      await _enrichMissingMaterialSummaries(
-        pageResult.items,
         cancelToken: cancelToken,
       );
 
@@ -851,6 +925,7 @@ class FavoritesNotifier extends Notifier<FavoritesState> {
         total: effectiveTotal,
         isLoadingMore: false,
       );
+      _startDetailEnrichment(pageResult.items, userId: userId);
     } catch (error) {
       if (!ref.mounted || _activeOperationId != operationId) {
         return;
@@ -1041,9 +1116,7 @@ class FavoritesNotifier extends Notifier<FavoritesState> {
 
     switch (scenario) {
       case FavoritesDemoScenario.loading:
-        state = state.copyWith(
-          status: FavoritesStatus.loading,
-        );
+        state = state.copyWith(status: FavoritesStatus.loading);
         break;
       case FavoritesDemoScenario.withData:
         final items = _composeConfirmedItems();
@@ -1064,8 +1137,7 @@ class FavoritesNotifier extends Notifier<FavoritesState> {
         state = state.copyWith(
           status: FavoritesStatus.error,
           items: const [],
-          errorMessage:
-              'No fue posible conectar con el servicio de favoritos. Verifica tu conexión e intenta nuevamente.',
+          errorMessage: 'No fue posible conectar con el servicio de favoritos. Verifica tu conexión e intenta nuevamente.',
         );
         break;
     }
