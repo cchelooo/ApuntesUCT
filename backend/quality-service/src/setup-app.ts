@@ -2,11 +2,13 @@ import { QualityErrorFilter } from './infrastructure/moderation/quality-error.fi
 import { installModerationAudit } from './infrastructure/moderation/access-audit';
 import { HttpAdapterHost } from '@nestjs/core';
 import { ReportRoutingErrorFilter } from './reports/report-error.filter';
+import { FavoriteRoutingErrorFilter } from './favorites/favorite-error.filter';
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 
 export function setupApp(app: INestApplication): void {
   app.useGlobalFilters(new ReportRoutingErrorFilter(app.get(HttpAdapterHost).httpAdapter));
+  app.useGlobalFilters(new FavoriteRoutingErrorFilter(app.get(HttpAdapterHost).httpAdapter));
   app.setGlobalPrefix('api/v1', { exclude: ['health'] });
   installModerationAudit(app, 'quality-service');
   app.useGlobalFilters(new QualityErrorFilter());

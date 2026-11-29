@@ -26,8 +26,11 @@
     "test:cov": "npm run prisma:generate && npm run test:cov --workspaces --",
     "test:ci": "npm run prisma:generate && npm run test:ci --workspaces --",
     "test:api-docs": "node --test scripts/api-docs.test.cjs",
-    "test:moderation": "npm run prisma:generate --workspace=auth-service --workspace=material-service --workspace=quality-service && npm run build --workspace=auth-service --workspace=material-service --workspace=quality-service --workspace=api-gateway && node --test test/quality-moderation.integration.cjs",
-    "test:reports": "npm run prisma:generate --workspace=auth-service --workspace=material-service --workspace=quality-service && npm run build --workspace=auth-service --workspace=material-service --workspace=quality-service --workspace=api-gateway && node --test test/quality-reports.integration.cjs"
+    "test:moderation": "npm run prisma:generate --workspace=auth-service --workspace=material-service --workspace=quality-service && npm run build --workspace=auth-service --workspace=material-service --workspace=quality-service --workspace=search-service --workspace=api-gateway && node --test test/quality-moderation.integration.cjs",
+    "test:reports": "npm run prisma:generate --workspace=auth-service --workspace=material-service --workspace=quality-service && npm run build --workspace=auth-service --workspace=material-service --workspace=quality-service --workspace=api-gateway && node --test test/quality-reports.integration.cjs",
+    "test:reputation": "npm run prisma:generate --workspace=auth-service --workspace=material-service --workspace=quality-service && npm run build --workspace=auth-service --workspace=material-service --workspace=quality-service --workspace=api-gateway && node --test test/quality-reputation.integration.cjs",
+    "test:ratings": "npm run prisma:generate --workspace=auth-service --workspace=material-service --workspace=quality-service && npm run build --workspace=auth-service --workspace=material-service --workspace=quality-service --workspace=api-gateway && node --test test/quality-ratings.integration.cjs",
+    "test:favorites": "npm run prisma:generate --workspace=auth-service --workspace=material-service --workspace=quality-service && npm run build --workspace=auth-service --workspace=material-service --workspace=quality-service --workspace=api-gateway && node --test test/quality-favorites.integration.cjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

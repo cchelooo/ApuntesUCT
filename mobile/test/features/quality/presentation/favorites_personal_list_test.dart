@@ -869,5 +869,144 @@ void main() {
         );
       },
     );
+
+    test(
+      'Regresión carrera página 2 vs PUT en vuelo: Si un PUT se confirma mientras la página 2 está en vuelo, su respuesta tardía no quita el favorito del listado ni desmarca la tarjeta',
+      () async {
+        final page2Completer = Completer<ResponseBody>();
+
+        final adapter = _FavoritesListGatewayAdapter()
+          ..handler = (options) async {
+            if (options.method == 'GET' &&
+                options.path == '/quality/favorites/me') {
+              final page = options.queryParameters['page'] as int? ?? 1;
+              final pageSize = options.queryParameters['pageSize'] as int? ?? 1;
+              if (page == 1) {
+                return ResponseBody.fromString(
+                  jsonEncode({
+                    'items': [
+                      {
+                        'id': fav1Uuid,
+                        'materialId': mat1Uuid,
+                        'createdAt': '2026-11-28T16:00:00Z',
+                        'available': true,
+                      },
+                    ],
+                    'page': 1,
+                    'pageSize': pageSize,
+                    'total': 2,
+                  }),
+                  200,
+                  headers: {
+                    Headers.contentTypeHeader: [Headers.jsonContentType],
+                  },
+                );
+              }
+              if (page == 2) {
+                return page2Completer.future;
+              }
+            }
+            if (options.method == 'PUT' &&
+                options.path ==
+                    '/quality/materials/$mat3UnavailableUuid/favorite') {
+              return ResponseBody.fromString(
+                jsonEncode({
+                  'id': fav3Uuid,
+                  'materialId': mat3UnavailableUuid,
+                  'createdAt': '2026-11-28T16:10:00Z',
+                  'available': true,
+                }),
+                201,
+                headers: {
+                  Headers.contentTypeHeader: [Headers.jsonContentType],
+                },
+              );
+            }
+            throw StateError(
+              'Petición inesperada: ${options.method} ${options.path}',
+            );
+          };
+
+        final container = await createSessionContainer(adapter);
+        final subFavs = container.listen(favoritesProvider, (_, _) {});
+        final subAct3 = container.listen(
+          favoriteActionProvider(mat3UnavailableUuid),
+          (_, _) {},
+        );
+        addTearDown(() {
+          subAct3.close();
+          subFavs.close();
+        });
+
+        final notifier = container.read(favoritesProvider.notifier)
+          ..registerMaterialSummary(mat1Summary)
+          ..registerMaterialSummary(mat2Summary)
+          ..registerMaterialSummary(mat3Summary);
+
+        // 1. Cargar página 1 (pageSize: 1, total: 2)
+        await notifier.loadFavorites(page: 1, pageSize: 1);
+        expect(container.read(favoritesProvider).items.length, 1);
+        expect(container.read(favoritesProvider).hasNextPage, isTrue);
+
+        // 2. Iniciar la carga de la página 2 (queda en vuelo)
+        final page2Future = notifier.loadNextPage();
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        expect(container.read(favoritesProvider).isLoadingMore, isTrue);
+
+        // 3. Mientras la página 2 está en vuelo, un PUT confirma un nuevo favorito (mat3UnavailableUuid)
+        final addedOk = await container
+            .read(favoriteActionProvider(mat3UnavailableUuid).notifier)
+            .addFavorite(summary: mat3Summary);
+        expect(addedOk, isTrue);
+        expect(
+          container
+              .read(favoriteActionProvider(mat3UnavailableUuid))
+              .isFavorite,
+          isTrue,
+        );
+        expect(
+          container
+              .read(favoritesProvider)
+              .containsMaterial(mat3UnavailableUuid),
+          isTrue,
+        );
+
+        // 4. Llega la respuesta tardía de la página 2 (con mat2Uuid, anterior al PUT de mat3)
+        page2Completer.complete(
+          ResponseBody.fromString(
+            jsonEncode({
+              'items': [
+                {
+                  'id': fav2Uuid,
+                  'materialId': mat2Uuid,
+                  'createdAt': '2026-11-28T16:05:00Z',
+                  'available': true,
+                },
+              ],
+              'page': 2,
+              'pageSize': 1,
+              'total': 2,
+            }),
+            200,
+            headers: {
+              Headers.contentTypeHeader: [Headers.jsonContentType],
+            },
+          ),
+        );
+        await page2Future;
+
+        // La respuesta tardía de la página 2 NO quita el favorito recién confirmado (mat3) ni desmarca su tarjeta
+        final stateAfterPage2 = container.read(favoritesProvider);
+        expect(stateAfterPage2.containsMaterial(mat3UnavailableUuid), isTrue);
+        expect(stateAfterPage2.containsMaterial(mat1Uuid), isTrue);
+        expect(stateAfterPage2.containsMaterial(mat2Uuid), isTrue);
+        expect(
+          container
+              .read(favoriteActionProvider(mat3UnavailableUuid))
+              .isFavorite,
+          isTrue,
+        );
+      },
+    );
   });
 }

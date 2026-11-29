@@ -89,6 +89,7 @@ test(
       base,
       materialBase,
       gatewayBase,
+      searchBase,
       moderator,
       admin,
       student,
@@ -229,6 +230,30 @@ test(
       );
       process.env.QUALITY_SERVICE_URL = base;
       process.env.MATERIAL_SERVICE_URL = materialBase;
+      // Search solo consulta el listado público de Material; el catálogo se
+      // sustituye por un puerto vacío porque las pruebas no usan filtros académicos.
+      const searchModule = await Test.createTestingModule({
+        controllers: [
+          load('search-service', 'presentation/controllers/search.controller').SearchController,
+        ],
+        providers: [
+          load('search-service', 'application/services/search.service').SearchService,
+          {
+            provide: load('search-service', 'application/ports/catalog.port').CatalogPort,
+            useValue: { getAcademicContext: async () => [] },
+          },
+          {
+            provide: load('search-service', 'application/ports/material.port').MaterialPort,
+            useClass: load('search-service', 'infrastructure/http/material-http.adapter')
+              .MaterialHttpAdapter,
+          },
+        ],
+      }).compile();
+      const searchApp = await start(
+        searchModule,
+        load('search-service', 'setup-app').setupApp,
+      );
+      searchBase = await searchApp.getUrl();
       const gatewayModule = await Test.createTestingModule({
         imports: [load('api-gateway', 'app.module').AppModule],
       }).compile();
@@ -238,13 +263,13 @@ test(
       );
       gatewayBase = await gateway.getUrl();
       const type = await m.materialType.findUniqueOrThrow({ where: { name: 'DOCUMENT' } });
-      async function material(uploader = author.id) {
+      async function material(uploader = author.id, title = 'Material de prueba') {
         return m.material.create({
           data: {
             uploaderId: uploader,
             subjectId: randomUUID(),
             materialTypeId: type.id,
-            title: 'Material de prueba',
+            title,
             academicYear: 2026,
             versions: {
               create: {
@@ -759,6 +784,177 @@ test(
           assert.ok(!serialized.includes(token));
           assert.ok(!serialized.includes('storageKey'));
           assert.ok(audits.some((e) => e.outcome === 'DENIED'));
+        },
+      );
+      await t.test(
+        'sincronización S3-04: visibilidad pública en Material y Search para cada estado',
+        async () => {
+          const tag = 'Sync' + randomUUID().replaceAll('-', '').slice(0, 10);
+          const mat = await material(author.id, tag);
+          const search = () =>
+            http(searchBase, '/api/v1/search?q=' + encodeURIComponent(tag));
+          const visible = async () => {
+            const response = await search();
+            assert.equal(response.status, 200, JSON.stringify(response.body));
+            return response.body.results.some((item) => item.id === mat.id);
+          };
+          const downloadStatus = async () =>
+            (await fetch(materialBase + '/api/v1/materials/' + mat.id + '/download')).status;
+          const decide = async (body, key = randomUUID()) => {
+            const accepted = await submit(mat, body, key);
+            assert.equal(accepted.status, 202, JSON.stringify(accepted.body));
+            await worker.tick();
+            const operation = await q.moderationOperation.findUnique({
+              where: { id: accepted.body.id },
+            });
+            assert.equal(operation.state, 'APPLIED', JSON.stringify(operation.failure));
+            return operation;
+          };
+          const state = async () => {
+            const row = await m.material.findUnique({ where: { id: mat.id } });
+            return { status: row.status, verified: row.verified, revision: row.revision };
+          };
+
+          // PENDING_REVIEW: oculto en búsqueda, detalle y descarga pública.
+          assert.deepEqual(await state(), {
+            status: 'PENDING_REVIEW',
+            verified: false,
+            revision: 1,
+          });
+          assert.equal(await visible(), false);
+          assert.equal((await http(materialBase, '/api/v1/materials/' + mat.id)).status, 404);
+          assert.equal(await downloadStatus(), 404);
+
+          // APPROVE publica el agregado y Search lo refleja sin consultar Quality.
+          await decide({ action: 'APPROVE', expectedRevision: 1 });
+          assert.deepEqual(await state(), {
+            status: 'PUBLISHED',
+            verified: false,
+            revision: 2,
+          });
+          assert.equal(await visible(), true);
+          assert.equal((await http(materialBase, '/api/v1/materials/' + mat.id)).status, 200);
+          assert.equal(await downloadStatus(), 200);
+
+          // VERIFY y REVOKE_VERIFICATION conservan la visibilidad y alternan verified.
+          await decide({ action: 'VERIFY', expectedRevision: 2 });
+          assert.deepEqual(await state(), {
+            status: 'PUBLISHED',
+            verified: true,
+            revision: 3,
+          });
+          assert.equal(
+            (await search()).body.results.find((item) => item.id === mat.id).verified,
+            true,
+          );
+          await decide({
+            action: 'REVOKE_VERIFICATION',
+            expectedRevision: 3,
+            reason: 'Dato obsoleto',
+          });
+          assert.deepEqual(await state(), {
+            status: 'PUBLISHED',
+            verified: false,
+            revision: 4,
+          });
+          assert.equal(
+            (await search()).body.results.find((item) => item.id === mat.id).verified,
+            false,
+          );
+
+          // RETIRE oculta el material en todos los canales públicos.
+          await decide({ action: 'RETIRE', expectedRevision: 4, reason: 'Fuera de programa' });
+          assert.deepEqual(await state(), {
+            status: 'RETIRED',
+            verified: false,
+            revision: 5,
+          });
+          assert.equal(await visible(), false);
+          assert.equal((await http(materialBase, '/api/v1/materials/' + mat.id)).status, 404);
+          assert.equal(await downloadStatus(), 404);
+
+          // REOPEN desde RETIRED no publica; requiere una aprobación posterior.
+          await decide({ action: 'REOPEN', expectedRevision: 5, reason: 'Revisión solicitada' });
+          assert.deepEqual(await state(), {
+            status: 'PENDING_REVIEW',
+            verified: false,
+            revision: 6,
+          });
+          assert.equal(await visible(), false);
+          assert.equal(await downloadStatus(), 404);
+
+          // REJECT mantiene el material oculto; REOPEN desde REJECTED tampoco publica.
+          await decide({ action: 'REJECT', expectedRevision: 6, reason: 'Incompleto' });
+          assert.deepEqual(await state(), {
+            status: 'REJECTED',
+            verified: false,
+            revision: 7,
+          });
+          assert.equal(await visible(), false);
+          assert.equal((await http(materialBase, '/api/v1/materials/' + mat.id)).status, 404);
+          await decide({ action: 'REOPEN', expectedRevision: 7, reason: 'Nueva revisión' });
+          assert.equal((await state()).status, 'PENDING_REVIEW');
+          assert.equal(await visible(), false);
+          await decide({ action: 'APPROVE', expectedRevision: 8 });
+          assert.equal((await state()).status, 'PUBLISHED');
+          assert.equal(await visible(), true);
+          assert.equal(await downloadStatus(), 200);
+
+          // Transiciones inválidas y motivos ausentes no producen efectos.
+          const before = await state();
+          assert.equal(
+            (await submit(mat, { action: 'APPROVE', expectedRevision: 9 })).body.code,
+            'INVALID_TRANSITION',
+          );
+          assert.equal(
+            (await submit(mat, { action: 'RETIRE', expectedRevision: 9 })).status,
+            400,
+          );
+          assert.equal(
+            (await submit(mat, { action: 'REVOKE_VERIFICATION', expectedRevision: 9 })).status,
+            400,
+          );
+          assert.equal(
+            (await submit(mat, { action: 'RETIRE', expectedRevision: 1, reason: 'Antiguo' }))
+              .body.code,
+            'STALE_REVISION',
+          );
+          assert.deepEqual(await state(), before);
+        },
+      );
+      await t.test(
+        'repetir RETIRE con la misma clave no duplica transiciones ni recibos',
+        async () => {
+          const mat = await material(author.id, 'Idem' + randomUUID().replaceAll('-', ''));
+          const approved = await submit(mat, { action: 'APPROVE', expectedRevision: 1 });
+          assert.equal(approved.status, 202);
+          await worker.tick();
+          const key = randomUUID();
+          const body = { action: 'RETIRE', expectedRevision: 2, reason: 'Fuera de programa' };
+          const first = await submit(mat, body, key);
+          assert.equal(first.status, 202);
+          await worker.tick();
+          const replay = await submit(mat, body, key);
+          assert.equal(replay.status, 200);
+          assert.equal(replay.body.id, first.body.id);
+          const conflict = await submit(
+            mat,
+            { ...body, reason: 'Otro motivo' },
+            key,
+          );
+          assert.equal(conflict.status, 409);
+          assert.equal(conflict.body.code, 'IDEMPOTENCY_CONFLICT');
+          const row = await m.material.findUnique({ where: { id: mat.id } });
+          assert.equal(row.status, 'RETIRED');
+          assert.equal(row.revision, 3);
+          assert.equal(
+            await m.qualityDecisionReceipt.count({ where: { operationId: first.body.id } }),
+            1,
+          );
+          assert.equal(
+            (await q.moderationOperation.count({ where: { id: first.body.id } })),
+            1,
+          );
         },
       );
     } finally {

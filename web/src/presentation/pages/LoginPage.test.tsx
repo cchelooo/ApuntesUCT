@@ -4,6 +4,7 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { SessionProvider } from '../../application/auth/SessionProvider';
 import { LoginPage } from './LoginPage';
 
 const GATEWAY = 'https://gateway.test/api/v1';
@@ -18,9 +19,11 @@ describe('LoginPage', () => {
   function renderAndSubmit() {
     render(
       <QueryClientProvider client={new QueryClient()}>
-        <MemoryRouter>
-          <LoginPage />
-        </MemoryRouter>
+        <SessionProvider>
+          <MemoryRouter>
+            <LoginPage />
+          </MemoryRouter>
+        </SessionProvider>
       </QueryClientProvider>
     );
     fireEvent.change(screen.getByLabelText('Correo electrónico'), {
@@ -118,8 +121,24 @@ describe('LoginPage', () => {
       email: 'qa@alu.uct.cl',
       password: 'demo',
     });
-    resolveResponse(new Response('{}', { status: 200 }));
-    expect(await screen.findByRole('status')).toHaveTextContent(
+    resolveResponse(
+      new Response(
+        JSON.stringify({
+          accessToken: 'test-token',
+          tokenType: 'Bearer',
+          expiresIn: 3600,
+          user: {
+            id: 'test-user',
+            name: 'Persona',
+            email: 'qa@alu.uct.cl',
+            role: 'STUDENT',
+            active: true,
+          },
+        }),
+        { status: 200 }
+      )
+    );
+    expect((await screen.findAllByRole('status'))[0]).toHaveTextContent(
       'Inicio de sesión exitoso.'
     );
   });
@@ -129,9 +148,11 @@ describe('LoginPage', () => {
 
     render(
       <QueryClientProvider client={queryClient}>
-        <MemoryRouter>
-          <LoginPage />
-        </MemoryRouter>
+        <SessionProvider>
+          <MemoryRouter>
+            <LoginPage />
+          </MemoryRouter>
+        </SessionProvider>
       </QueryClientProvider>
     );
 
