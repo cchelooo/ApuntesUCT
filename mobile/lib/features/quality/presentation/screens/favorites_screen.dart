@@ -199,14 +199,58 @@ class _FavoritesScreenState extends ConsumerState<FavoritesScreen> {
                     horizontal: 16,
                     vertical: 12,
                   ),
-                  child: Center(
-                    child: OutlinedButton.icon(
-                      key: const ValueKey('favorites-load-more-button'),
-                      onPressed: () =>
-                          ref.read(favoritesProvider.notifier).loadNextPage(),
-                      icon: const Icon(Icons.expand_more_rounded),
-                      label: const Text('Cargar más favoritos'),
-                    ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (state.errorMessage != null) ...[
+                        Container(
+                          key: const ValueKey('favorites-load-more-error'),
+                          margin: const EdgeInsets.only(bottom: 8),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 8,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Theme.of(context).colorScheme.errorContainer,
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.error_outline_rounded,
+                                size: 18,
+                                color: Theme.of(
+                                  context,
+                                ).colorScheme.onErrorContainer,
+                              ),
+                              const SizedBox(width: 8),
+                              Flexible(
+                                child: Text(
+                                  state.errorMessage!,
+                                  style: Theme.of(context).textTheme.bodySmall
+                                      ?.copyWith(
+                                        color: Theme.of(
+                                          context,
+                                        ).colorScheme.onErrorContainer,
+                                      ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                      Center(
+                        child: OutlinedButton.icon(
+                          key: const ValueKey('favorites-load-more-button'),
+                          onPressed: () => ref
+                              .read(favoritesProvider.notifier)
+                              .loadNextPage(),
+                          icon: const Icon(Icons.expand_more_rounded),
+                          label: const Text('Cargar más favoritos'),
+                        ),
+                      ),
+                    ],
                   ),
                 );
               }
