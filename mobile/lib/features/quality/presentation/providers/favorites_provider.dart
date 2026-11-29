@@ -464,7 +464,10 @@ class FavoritesNotifier extends Notifier<FavoritesState> {
     for (final materialId in missingIds) {
       if (cancelToken != null && cancelToken.isCancelled) return;
       try {
-        final detail = await materialRepo.getDetail(materialId);
+        final detail = await materialRepo.getDetail(
+          materialId,
+          cancelToken: cancelToken,
+        );
         final summary = detail.summary;
         _knownSummaries[materialId] = MaterialSummary(
           id: summary.id,

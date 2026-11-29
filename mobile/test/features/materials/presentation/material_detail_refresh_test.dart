@@ -83,8 +83,10 @@ class _FakeBackend implements MaterialsRepository, MaterialRepository {
       throw UnimplementedError();
 
   @override
-  Future<MaterialDetail> getDetail(String materialId) =>
-      throw UnimplementedError();
+  Future<MaterialDetail> getDetail(
+    String materialId, {
+    CancelToken? cancelToken,
+  }) => throw UnimplementedError();
 
   @override
   Future<MaterialDetail> upload(UploadMaterialRequest request) =>
