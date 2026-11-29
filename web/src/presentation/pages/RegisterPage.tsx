@@ -22,6 +22,7 @@ export function RegisterPage() {
   const [status, setStatus] = useState('');
   const registration = useMutation({
     mutationFn: authApi.register,
+    retry: false,
     onSuccess: () => {
       setValues((current) => ({ ...current, password: '' }));
       setStatus('Cuenta creada correctamente. Ya puedes iniciar sesión.');

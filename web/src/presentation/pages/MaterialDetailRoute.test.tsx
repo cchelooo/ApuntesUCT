@@ -9,10 +9,25 @@ import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { SessionContext } from '../../application/auth/session';
+import type { LoginResponse } from '../../domain/auth/auth';
 import { MaterialDetailRoute } from './MaterialDetailRoute';
 
 const GATEWAY = 'https://gateway.test/api/v1';
 const MATERIAL_ID = '11111111-1111-4111-8111-111111111111';
+const AUTHOR_ID = '33333333-3333-4333-8333-333333333333';
+const authorSession: LoginResponse = {
+  accessToken: 'jwt-author-token',
+  tokenType: 'Bearer',
+  expiresIn: 3600,
+  user: {
+    id: AUTHOR_ID,
+    name: 'Autor Material',
+    email: 'autor@alu.uct.cl',
+    role: 'STUDENT',
+    active: true,
+  },
+};
 const fetchMock = vi.fn();
 const originalCreateObjectURL = URL.createObjectURL;
 const originalRevokeObjectURL = URL.revokeObjectURL;
@@ -77,21 +92,30 @@ function callsTo(suffix: RegExp): string[] {
     .filter((url) => suffix.test(new URL(url).pathname));
 }
 
-function renderRoute(path: string) {
+function renderRoute(path: string, session: LoginResponse | null = null) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={[path]}>
-        <Routes>
-          <Route
-            path="/material/:materialId"
-            element={<MaterialDetailRoute />}
-          />
-          <Route path="/catalog" element={<p>Catálogo</p>} />
-        </Routes>
-      </MemoryRouter>
+      <SessionContext.Provider
+        value={{
+          session,
+          notice: '',
+          startSession: vi.fn(),
+          logout: vi.fn(),
+        }}
+      >
+        <MemoryRouter initialEntries={[path]}>
+          <Routes>
+            <Route
+              path="/material/:materialId"
+              element={<MaterialDetailRoute />}
+            />
+            <Route path="/catalog" element={<p>Catálogo</p>} />
+          </Routes>
+        </MemoryRouter>
+      </SessionContext.Provider>
     </QueryClientProvider>
   );
 }
@@ -210,8 +234,6 @@ describe('versionado de materiales', () => {
     fetchMock.mockReset();
     vi.stubGlobal('fetch', fetchMock);
     vi.stubEnv('VITE_API_URL', GATEWAY);
-    vi.stubEnv('DEV', true);
-    vi.stubEnv('VITE_MATERIAL_VERSION_UPLOAD_ENABLED', 'true');
     URL.createObjectURL = vi.fn(() => 'blob:mock');
     URL.revokeObjectURL = vi.fn();
     vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(
@@ -233,8 +255,8 @@ describe('versionado de materiales', () => {
     originalFilename: 'nuevo.pdf',
   };
 
-  async function openForm() {
-    renderRoute(`/material/${MATERIAL_ID}`);
+  async function openForm(session: LoginResponse | null = authorSession) {
+    renderRoute(`/material/${MATERIAL_ID}`, session);
     await userEvent.click(
       await screen.findByRole('button', { name: 'Subir nueva versión' })
     );
@@ -296,7 +318,9 @@ describe('versionado de materiales', () => {
     )![1];
     expect(options.method).toBe('POST');
     expect(Array.from(options.body.keys())).toEqual(['file']);
-    expect(options.headers).toBeUndefined();
+    expect(options.headers).toEqual({
+      Authorization: 'Bearer jwt-author-token',
+    });
     uploaded = true;
     finish(json(v2, 201));
     expect(
@@ -381,15 +405,53 @@ describe('versionado de materiales', () => {
       expect(
         screen.getByRole('button', { name: 'Confirmar subida' })
       ).toBeEnabled();
+      expect(callsTo(/versions$/)).toHaveLength(1);
     }
   );
 
-  it.each(['LINK', 'production', 'disabled'])(
+  it.each([
+    [
+      401,
+      'Debes iniciar sesión para subir una nueva versión. Por favor, autentícate para continuar.',
+    ],
+    [403, 'Solo el autor del material puede subir una nueva versión.'],
+  ])(
+    'muestra el mensaje claro de error HTTP %s sin reintentar',
+    async (status, expectedMessage) => {
+      fetchMock.mockImplementation((input: RequestInfo | URL) => {
+        const path = new URL(String(input)).pathname;
+        return Promise.resolve(
+          path.endsWith('/versions')
+            ? json({}, status)
+            : path.endsWith(MATERIAL_ID)
+              ? json(contract())
+              : json([])
+        );
+      });
+      const input = await openForm();
+      await userEvent.upload(input, new File(['pdf'], 'apunte.pdf'));
+      await userEvent.click(
+        screen.getByRole('button', { name: 'Confirmar subida' })
+      );
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        expectedMessage
+      );
+      expect(callsTo(/versions$/)).toHaveLength(1);
+    }
+  );
+
+  it.each(['LINK', 'guest', 'non-author'])(
     'oculta la subida para %s',
     async (mode) => {
-      if (mode === 'production') vi.stubEnv('DEV', false);
-      if (mode === 'disabled')
-        vi.stubEnv('VITE_MATERIAL_VERSION_UPLOAD_ENABLED', 'false');
+      const session =
+        mode === 'guest'
+          ? null
+          : mode === 'non-author'
+            ? {
+                ...authorSession,
+                user: { ...authorSession.user, id: 'other-user-id' },
+              }
+            : authorSession;
       mockApi(() =>
         json(
           contract(
@@ -399,7 +461,7 @@ describe('versionado de materiales', () => {
           )
         )
       );
-      renderRoute(`/material/${MATERIAL_ID}`);
+      renderRoute(`/material/${MATERIAL_ID}`, session);
       await screen.findByText('Certamen 1');
       expect(
         screen.queryByRole('button', { name: 'Subir nueva versión' })
