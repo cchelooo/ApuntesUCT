@@ -165,9 +165,28 @@ class MaterialPreviewState {
   }
 }
 
-/// Parsea y prepara las páginas renderizables de un binario PDF (#403):
-/// - Descomprime streams `/FlateDecode` (zlib) antes de interpretar operadores PDF (`BT..ET`, `Tj`, `TJ`).
-/// - Detecta y extrae imágenes de páginas escaneadas (`/Subtype /Image`, JPEG `/DCTDecode` o PNG).
+/// Objeto indirecto parseado del grafo de un archivo PDF (`N G obj ... endobj`).
+class _ParsedPdfObject {
+  final int id;
+  final String dict;
+  final Uint8List? streamBytes;
+  final String rawBody;
+
+  const _ParsedPdfObject({
+    required this.id,
+    required this.dict,
+    this.streamBytes,
+    required this.rawBody,
+  });
+}
+
+/// Parsea el grafo de objetos y páginas de un binario PDF (#403):
+/// - Asocia cada página (`/Type /Page`) exactamente con sus propios streams de contenido (`/Contents`)
+///   y sus propios recursos de imagen (`/Resources /XObject`), sin mezclar líneas entre páginas.
+/// - Descomprime streams `/FlateDecode` (zlib) tanto en flujos de texto/vectores como en
+///   objetos `/Subtype /Image`.
+/// - Convierte imágenes escaneadas crudas (`/DeviceRGB`, `/DeviceGray`, `/DeviceCMYK` comprimidas
+///   con `/FlateDecode`) en PNG válidos en memoria para que `Image.memory` renderice la imagen real.
 /// - Nunca expone flujos binarios comprimidos como si fueran texto.
 ({
   int pageCount,
@@ -175,139 +194,662 @@ class MaterialPreviewState {
   List<PdfRenderedPage> renderedPages,
 }) inspectPdfBytes(List<int> bytes) {
   final raw = latin1.decode(bytes, allowInvalid: true);
+  final objects = _parsePdfObjects(raw);
 
-  final pageMatches = RegExp(r'/Type\s*/Page\b(?!s)').allMatches(raw).length;
-  final countMatch = RegExp(r'/Count\s+(\d+)').firstMatch(raw);
-  final declaredCount = countMatch != null
-      ? int.tryParse(countMatch.group(1)!)
-      : null;
-  final resolvedPageCount = pageMatches > 0
-      ? pageMatches
-      : (declaredCount != null && declaredCount > 0 ? declaredCount : 1);
+  // 1. Identificar los objetos de página (/Type /Page) en el orden del árbol /Pages (/Kids) o de aparición
+  final pageObjects = _resolveOrderedPageObjects(objects);
 
-  double pageWidth = 595.0;
-  double pageHeight = 842.0;
-  final mediaBoxMatch = RegExp(
-    r'/MediaBox\s*\[\s*([0-9.]+)\s+([0-9.]+)\s+([0-9.]+)\s+([0-9.]+)\s*\]',
-  ).firstMatch(raw);
-  if (mediaBoxMatch != null) {
-    final w = double.tryParse(mediaBoxMatch.group(3)!);
-    final h = double.tryParse(mediaBoxMatch.group(4)!);
-    if (w != null && w > 0 && h != null && h > 0) {
-      pageWidth = w;
-      pageHeight = h;
-    }
+  double defaultWidth = 595.0;
+  double defaultHeight = 842.0;
+  final globalBox = _parseMediaBox(raw);
+  if (globalBox != null) {
+    defaultWidth = globalBox.$1;
+    defaultHeight = globalBox.$2;
   }
 
-  final hasImageSubtype = RegExp(r'/Subtype\s*/Image\b').hasMatch(raw);
-  final extractedTextBlocks = <String>[];
-  final embeddedImages = <Uint8List>[];
-  var hasVectorOps = false;
+  // Si el PDF tiene objetos /Type /Page estructurados, procesamos cada página con sus propios objetos
+  if (pageObjects.isNotEmpty) {
+    final renderedPages = <PdfRenderedPage>[];
+    final pageSummaries = <String>[];
 
-  // Analiza cada objeto/stream del PDF de manera estructurada
-  final streamRegex = RegExp(
-    r'<<([\s\S]*?)>>\s*stream\r?\n([\s\S]*?)\r?\nendstream',
-  );
-  final streamMatches = streamRegex.allMatches(raw).toList();
+    for (var i = 0; i < pageObjects.length; i++) {
+      final pageObj = pageObjects[i];
+      final box = _parseMediaBox(pageObj.dict) ??
+          _resolveInheritedMediaBox(pageObj.dict, objects) ??
+          (defaultWidth, defaultHeight);
 
-  for (final match in streamMatches) {
-    final dict = match.group(1) ?? '';
-    final bodyLatin1 = match.group(2) ?? '';
-    final rawStreamBytes = Uint8List.fromList(latin1.encode(bodyLatin1));
+      final contentIds = _resolvePageContentObjectIds(pageObj, objects);
+      final imageXObjectMap = _resolvePageImageXObjects(pageObj, objects);
 
-    final isImage = RegExp(r'/Subtype\s*/Image\b').hasMatch(dict);
-    final isFlate = RegExp(r'/Filter\s*(?:\[\s*)?/FlateDecode\b').hasMatch(dict);
-    final isDct = RegExp(r'/Filter\s*(?:\[\s*)?/DCTDecode\b').hasMatch(dict);
+      final pageLines = <String>[];
+      final pageImages = <Uint8List>[];
+      final referencedXNames = <String>{};
+      var hasVectorOps = false;
+      var hasScannedImageObj = false;
 
-    if (isImage) {
-      var candidateImage = rawStreamBytes;
-      if (isFlate && !isDct) {
-        final decompressed = _tryZlibDecode(rawStreamBytes);
-        if (decompressed != null) {
-          candidateImage = Uint8List.fromList(decompressed);
+      // Procesar únicamente los streams /Contents que pertenecen a ESTA página
+      for (final cid in contentIds) {
+        final contentObj = objects[cid];
+        if (contentObj == null) continue;
+        final decodedStream = _decodeObjectStreamText(contentObj);
+        if (decodedStream == null) continue;
+
+        if (RegExp(r'\b(re|m|l|S|f|cm|Do)\b').hasMatch(decodedStream)) {
+          hasVectorOps = true;
+        }
+        for (final doMatch in RegExp(r'/([A-Za-z0-9_.-]+)\s+Do\b')
+            .allMatches(decodedStream)) {
+          referencedXNames.add(doMatch.group(1)!);
+        }
+        pageLines.addAll(_extractPdfTextOperators(decodedStream));
+      }
+
+      // Si el contenido se definió inline en el propio objeto de página
+      if (contentIds.isEmpty && pageObj.streamBytes != null) {
+        final decodedInline = _decodeObjectStreamText(pageObj);
+        if (decodedInline != null) {
+          pageLines.addAll(_extractPdfTextOperators(decodedInline));
         }
       }
-      if (_isValidRasterFormat(candidateImage)) {
-        embeddedImages.add(candidateImage);
+
+      // Resolver las imágenes (/Subtype /Image) asociadas a ESTA página
+      final candidateImageIds = <int>[];
+      if (referencedXNames.isNotEmpty) {
+        for (final name in referencedXNames) {
+          final targetId = imageXObjectMap[name];
+          if (targetId != null && !candidateImageIds.contains(targetId)) {
+            candidateImageIds.add(targetId);
+          }
+        }
       }
+      for (final targetId in imageXObjectMap.values) {
+        if (!candidateImageIds.contains(targetId)) {
+          candidateImageIds.add(targetId);
+        }
+      }
+
+      // Si el PDF solo tiene 1 página y hay un objeto /Subtype /Image global no listado en XObject
+      if (candidateImageIds.isEmpty && pageObjects.length == 1) {
+        for (final obj in objects.values) {
+          if (RegExp(r'/Subtype\s*/Image\b').hasMatch(obj.dict)) {
+            candidateImageIds.add(obj.id);
+          }
+        }
+      }
+
+      for (final imgId in candidateImageIds) {
+        final imgObj = objects[imgId];
+        if (imgObj == null) continue;
+        if (!RegExp(r'/Subtype\s*/Image\b').hasMatch(imgObj.dict)) continue;
+        hasScannedImageObj = true;
+        final rasterBytes = _decodePdfImageObjectToDisplayableBytes(imgObj);
+        if (rasterBytes != null) {
+          pageImages.add(rasterBytes);
+        }
+      }
+
+      final page = PdfRenderedPage(
+        pageNumber: i + 1,
+        width: box.$1,
+        height: box.$2,
+        textLines: pageLines,
+        embeddedImages: pageImages,
+        hasScannedImageObject: hasScannedImageObj || pageImages.isNotEmpty,
+        hasVectorContent: hasVectorOps,
+      );
+      renderedPages.add(page);
+
+      if (pageLines.isNotEmpty) {
+        pageSummaries.add(pageLines.join('\n'));
+      } else if (page.isScannedPage) {
+        pageSummaries.add('Página ${i + 1} (documento escaneado)');
+      } else {
+        pageSummaries.add('Página ${i + 1}');
+      }
+    }
+
+    return (
+      pageCount: renderedPages.length,
+      pages: pageSummaries,
+      renderedPages: renderedPages,
+    );
+  }
+
+  // Fallback para fixtures mínimos sin árbol /Type /Page explícito
+  final fallbackText = <String>[];
+  final fallbackImages = <Uint8List>[];
+  for (final obj in objects.values) {
+    if (RegExp(r'/Subtype\s*/Image\b').hasMatch(obj.dict)) {
+      final img = _decodePdfImageObjectToDisplayableBytes(obj);
+      if (img != null) fallbackImages.add(img);
+    } else if (obj.streamBytes != null) {
+      final txt = _decodeObjectStreamText(obj);
+      if (txt != null) fallbackText.addAll(_extractPdfTextOperators(txt));
+    }
+  }
+  if (fallbackText.isEmpty && !raw.contains('/FlateDecode')) {
+    fallbackText.addAll(_extractPdfTextOperators(raw));
+  }
+
+  final page = PdfRenderedPage(
+    pageNumber: 1,
+    width: defaultWidth,
+    height: defaultHeight,
+    textLines: fallbackText,
+    embeddedImages: fallbackImages,
+    hasScannedImageObject: fallbackImages.isNotEmpty,
+  );
+  return (
+    pageCount: 1,
+    pages: [
+      fallbackText.isNotEmpty ? fallbackText.join('\n') : 'Página 1',
+    ],
+    renderedPages: [page],
+  );
+}
+
+Map<int, _ParsedPdfObject> _parsePdfObjects(String raw) {
+  final map = <int, _ParsedPdfObject>{};
+  final objRegex = RegExp(r'(\d+)\s+\d+\s+obj\b([\s\S]*?)endobj');
+
+  for (final match in objRegex.allMatches(raw)) {
+    final id = int.tryParse(match.group(1)!);
+    if (id == null) continue;
+    final body = match.group(2) ?? '';
+
+    final streamStart = RegExp(r'stream\r?\n').firstMatch(body);
+    final streamEnd = body.lastIndexOf('endstream');
+    if (streamStart != null &&
+        streamEnd != -1 &&
+        streamEnd >= streamStart.end) {
+      final headerPart = body.substring(0, streamStart.start);
+      var streamContent = body.substring(streamStart.end, streamEnd);
+      if (streamContent.endsWith('\r\n')) {
+        streamContent = streamContent.substring(0, streamContent.length - 2);
+      } else if (streamContent.endsWith('\n') || streamContent.endsWith('\r')) {
+        streamContent = streamContent.substring(0, streamContent.length - 1);
+      }
+      map[id] = _ParsedPdfObject(
+        id: id,
+        dict: headerPart,
+        streamBytes: Uint8List.fromList(latin1.encode(streamContent)),
+        rawBody: body,
+      );
+    } else {
+      map[id] = _ParsedPdfObject(
+        id: id,
+        dict: body,
+        streamBytes: null,
+        rawBody: body,
+      );
+    }
+  }
+
+  // Si algún objeto se comprimió dentro de un Object Stream (/Type /ObjStm), lo expandimos
+  final objStms = map.values
+      .where((o) => RegExp(r'/Type\s*/ObjStm\b').hasMatch(o.dict))
+      .toList();
+  for (final stm in objStms) {
+    final expanded = _decodeObjectStreamText(stm);
+    if (expanded == null) continue;
+    final firstMatch = RegExp(r'/First\s+(\d+)').firstMatch(stm.dict);
+    final firstOffset =
+        firstMatch != null ? int.tryParse(firstMatch.group(1)!) : null;
+    if (firstOffset == null ||
+        firstOffset <= 0 ||
+        firstOffset >= expanded.length) {
       continue;
     }
-
-    // Stream de contenido de página
-    List<int>? contentBytes;
-    if (isFlate) {
-      contentBytes = _tryZlibDecode(rawStreamBytes);
-      // Si un stream FlateDecode no se puede descomprimir, nunca se interpreta como texto ASCII crudo
-      if (contentBytes == null) continue;
-    } else {
-      contentBytes = rawStreamBytes;
+    final headerTokens = expanded
+        .substring(0, firstOffset)
+        .trim()
+        .split(RegExp(r'\s+'))
+        .map(int.tryParse)
+        .whereType<int>()
+        .toList();
+    final contentSection = expanded.substring(firstOffset);
+    for (var i = 0; i + 1 < headerTokens.length; i += 2) {
+      final objId = headerTokens[i];
+      final relOffset = headerTokens[i + 1];
+      if (relOffset < 0 || relOffset >= contentSection.length) continue;
+      final nextOffset = (i + 3 < headerTokens.length)
+          ? headerTokens[i + 3].clamp(relOffset, contentSection.length)
+          : contentSection.length;
+      final subBody = contentSection.substring(relOffset, nextOffset);
+      map.putIfAbsent(
+        objId,
+        () => _ParsedPdfObject(
+          id: objId,
+          dict: subBody,
+          streamBytes: null,
+          rawBody: subBody,
+        ),
+      );
     }
-
-    final contentStr = latin1.decode(contentBytes, allowInvalid: true);
-    if (RegExp(r'\b(re|m|l|S|f|cm|Do)\b').hasMatch(contentStr)) {
-      hasVectorOps = true;
-    }
-    extractedTextBlocks.addAll(_extractPdfTextOperators(contentStr));
   }
 
-  // Si el PDF no tenía streams emparejados o tenía texto fuera de stream en fixtures simples sin compresión
-  if (streamMatches.isEmpty && !raw.contains('/FlateDecode')) {
-    extractedTextBlocks.addAll(_extractPdfTextOperators(raw));
+  return map;
+}
+
+List<_ParsedPdfObject> _resolveOrderedPageObjects(
+  Map<int, _ParsedPdfObject> objects,
+) {
+  bool isPageObject(_ParsedPdfObject obj) =>
+      RegExp(r'/Type\s*/Page\b(?!s)').hasMatch(obj.dict);
+
+  bool isPagesNode(_ParsedPdfObject obj) =>
+      RegExp(r'/Type\s*/Pages\b').hasMatch(obj.dict);
+
+  final ordered = <_ParsedPdfObject>[];
+  final visited = <int>{};
+
+  void traverseKids(int nodeId) {
+    if (!visited.add(nodeId)) return;
+    final node = objects[nodeId];
+    if (node == null) return;
+    if (isPageObject(node)) {
+      ordered.add(node);
+      return;
+    }
+    final kidsMatch = RegExp(r'/Kids\s*\[([\s\S]*?)\]').firstMatch(node.dict);
+    if (kidsMatch == null) return;
+    for (final refMatch
+        in RegExp(r'(\d+)\s+\d+\s+R').allMatches(kidsMatch.group(1)!)) {
+      final childId = int.tryParse(refMatch.group(1)!);
+      if (childId != null) traverseKids(childId);
+    }
   }
 
-  final renderedPages = <PdfRenderedPage>[];
-  final pageSummaries = <String>[];
-
-  final perPageText = extractedTextBlocks.isEmpty
-      ? 0
-      : (extractedTextBlocks.length / resolvedPageCount).ceil();
-
-  for (var i = 0; i < resolvedPageCount; i++) {
-    final pageLines = <String>[];
-    if (perPageText > 0) {
-      final start = i * perPageText;
-      if (start < extractedTextBlocks.length) {
-        final end = (start + perPageText < extractedTextBlocks.length)
-            ? start + perPageText
-            : extractedTextBlocks.length;
-        pageLines.addAll(extractedTextBlocks.sublist(start, end));
+  // Buscar el nodo raíz /Pages desde /Catalog o el primer /Type /Pages
+  for (final obj in objects.values) {
+    if (RegExp(r'/Type\s*/Catalog\b').hasMatch(obj.dict)) {
+      final pagesRef =
+          RegExp(r'/Pages\s+(\d+)\s+\d+\s+R').firstMatch(obj.dict);
+      if (pagesRef != null) {
+        final rootPagesId = int.tryParse(pagesRef.group(1)!);
+        if (rootPagesId != null) traverseKids(rootPagesId);
       }
     }
+  }
 
-    final pageImages = <Uint8List>[];
-    if (embeddedImages.isNotEmpty) {
-      if (i < embeddedImages.length) {
-        pageImages.add(embeddedImages[i]);
-      } else if (resolvedPageCount == 1) {
-        pageImages.addAll(embeddedImages);
-      }
-    }
-
-    final page = PdfRenderedPage(
-      pageNumber: i + 1,
-      width: pageWidth,
-      height: pageHeight,
-      textLines: pageLines,
-      embeddedImages: pageImages,
-      hasScannedImageObject: hasImageSubtype || pageImages.isNotEmpty,
-      hasVectorContent: hasVectorOps,
-    );
-    renderedPages.add(page);
-
-    if (pageLines.isNotEmpty) {
-      pageSummaries.add(pageLines.join('\n'));
-    } else if (page.isScannedPage) {
-      pageSummaries.add('Página ${i + 1} (documento escaneado)');
-    } else {
-      pageSummaries.add('Página ${i + 1}');
+  if (ordered.isEmpty) {
+    for (final obj in objects.values.where(isPagesNode)) {
+      traverseKids(obj.id);
     }
   }
 
-  return (
-    pageCount: resolvedPageCount,
-    pages: pageSummaries,
-    renderedPages: renderedPages,
+  // Añadir cualquier objeto /Type /Page restante en orden de ID
+  final remainingIds = objects.keys.toList()..sort();
+  for (final id in remainingIds) {
+    final obj = objects[id]!;
+    if (isPageObject(obj) && !ordered.any((p) => p.id == obj.id)) {
+      ordered.add(obj);
+    }
+  }
+
+  return ordered;
+}
+
+(double, double)? _parseMediaBox(String dict) {
+  final match = RegExp(
+    r'/MediaBox\s*\[\s*([0-9.-]+)\s+([0-9.-]+)\s+([0-9.-]+)\s+([0-9.-]+)\s*\]',
+  ).firstMatch(dict);
+  if (match == null) return null;
+  final x0 = double.tryParse(match.group(1)!) ?? 0;
+  final y0 = double.tryParse(match.group(2)!) ?? 0;
+  final x1 = double.tryParse(match.group(3)!);
+  final y1 = double.tryParse(match.group(4)!);
+  if (x1 == null || y1 == null) return null;
+  final w = (x1 - x0).abs();
+  final h = (y1 - y0).abs();
+  return (w > 0 && h > 0) ? (w, h) : null;
+}
+
+(double, double)? _resolveInheritedMediaBox(
+  String pageDict,
+  Map<int, _ParsedPdfObject> objects,
+) {
+  final parentMatch = RegExp(r'/Parent\s+(\d+)\s+\d+\s+R').firstMatch(pageDict);
+  if (parentMatch == null) return null;
+  final parentId = int.tryParse(parentMatch.group(1)!);
+  if (parentId == null) return null;
+  final parent = objects[parentId];
+  if (parent == null) return null;
+  return _parseMediaBox(parent.dict);
+}
+
+List<int> _resolvePageContentObjectIds(
+  _ParsedPdfObject pageObj,
+  Map<int, _ParsedPdfObject> objects,
+) {
+  final result = <int>[];
+
+  // 1. /Contents [ 4 0 R 5 0 R ]
+  final arrayMatch =
+      RegExp(r'/Contents\s*\[([\s\S]*?)\]').firstMatch(pageObj.dict);
+  if (arrayMatch != null) {
+    for (final ref
+        in RegExp(r'(\d+)\s+\d+\s+R').allMatches(arrayMatch.group(1)!)) {
+      final id = int.tryParse(ref.group(1)!);
+      if (id != null) result.add(id);
+    }
+    return result;
+  }
+
+  // 2. /Contents 4 0 R (que a su vez puede ser un stream o un array indirecto de referencias)
+  final singleMatch =
+      RegExp(r'/Contents\s+(\d+)\s+\d+\s+R').firstMatch(pageObj.dict);
+  if (singleMatch != null) {
+    final targetId = int.tryParse(singleMatch.group(1)!);
+    if (targetId != null) {
+      final targetObj = objects[targetId];
+      if (targetObj != null &&
+          targetObj.streamBytes == null &&
+          targetObj.dict.trim().startsWith('[')) {
+        for (final ref in RegExp(r'(\d+)\s+\d+\s+R').allMatches(targetObj.dict)) {
+          final subId = int.tryParse(ref.group(1)!);
+          if (subId != null) result.add(subId);
+        }
+      } else {
+        result.add(targetId);
+      }
+    }
+  }
+
+  return result;
+}
+
+Map<String, int> _resolvePageImageXObjects(
+  _ParsedPdfObject pageObj,
+  Map<int, _ParsedPdfObject> objects,
+) {
+  final xObjects = <String, int>{};
+
+  void extractFromText(String text) {
+    // Pares /ImName 5 0 R
+    for (final m
+        in RegExp(r'/([A-Za-z0-9_.-]+)\s+(\d+)\s+\d+\s+R').allMatches(text)) {
+      final name = m.group(1)!;
+      final id = int.tryParse(m.group(2)!);
+      if (id == null) continue;
+      final target = objects[id];
+      if (target != null &&
+          RegExp(r'/Subtype\s*/Image\b').hasMatch(target.dict)) {
+        xObjects[name] = id;
+      }
+    }
+  }
+
+  extractFromText(pageObj.dict);
+
+  // Si /Resources o /XObject son referencias indirectas
+  for (final resMatch in RegExp(r'/(?:Resources|XObject)\s+(\d+)\s+\d+\s+R')
+      .allMatches(pageObj.dict)) {
+    final resId = int.tryParse(resMatch.group(1)!);
+    final resObj = resId != null ? objects[resId] : null;
+    if (resObj != null) {
+      extractFromText(resObj.dict);
+      for (final subMatch
+          in RegExp(r'/XObject\s+(\d+)\s+\d+\s+R').allMatches(resObj.dict)) {
+        final subId = int.tryParse(subMatch.group(1)!);
+        final subObj = subId != null ? objects[subId] : null;
+        if (subObj != null) extractFromText(subObj.dict);
+      }
+    }
+  }
+
+  return xObjects;
+}
+
+String? _decodeObjectStreamText(_ParsedPdfObject obj) {
+  final rawBytes = obj.streamBytes;
+  if (rawBytes == null) return null;
+  final isFlate = RegExp(r'/Filter\s*(?:\[\s*)?/FlateDecode\b').hasMatch(
+    obj.dict,
   );
+  if (isFlate) {
+    final decompressed = _tryZlibDecode(rawBytes);
+    if (decompressed == null) return null;
+    return latin1.decode(decompressed, allowInvalid: true);
+  }
+  return latin1.decode(rawBytes, allowInvalid: true);
+}
+
+/// Convierte un objeto `/Subtype /Image` de PDF en un binario de imagen renderizable (`PNG` o `JPEG`):
+/// - Si ya es un JPEG (`/DCTDecode`) o PNG directo, lo devuelve tal cual.
+/// - Si es un mapa de píxeles crudos comprimido con `/FlateDecode` (o sin comprimir) en
+///   `/DeviceRGB`, `/DeviceGray` o `/DeviceCMYK`, deshace predictores PNG si existen y
+///   codifica un archivo PNG válido en memoria para que Flutter lo renderice como imagen real.
+Uint8List? _decodePdfImageObjectToDisplayableBytes(_ParsedPdfObject imgObj) {
+  final streamBytes = imgObj.streamBytes;
+  if (streamBytes == null || streamBytes.isEmpty) return null;
+
+  if (_isValidRasterFormat(streamBytes)) {
+    return streamBytes;
+  }
+
+  final isFlate = RegExp(r'/Filter\s*(?:\[\s*)?/FlateDecode\b').hasMatch(
+    imgObj.dict,
+  );
+  final isDct = RegExp(r'/Filter\s*(?:\[\s*)?/DCTDecode\b').hasMatch(
+    imgObj.dict,
+  );
+
+  Uint8List decodedBytes = streamBytes;
+  if (isFlate && !isDct) {
+    final decompressed = _tryZlibDecode(streamBytes);
+    if (decompressed == null) return null;
+    decodedBytes = Uint8List.fromList(decompressed);
+    if (_isValidRasterFormat(decodedBytes)) {
+      return decodedBytes;
+    }
+  }
+
+  // Extraer metadatos del diccionario de la imagen (/Width, /Height, /ColorSpace, /BitsPerComponent)
+  final widthMatch =
+      RegExp(r'(?:/Width|/W)\s+(\d+)').firstMatch(imgObj.dict);
+  final heightMatch =
+      RegExp(r'(?:/Height|/H)\s+(\d+)').firstMatch(imgObj.dict);
+  final width =
+      widthMatch != null ? int.tryParse(widthMatch.group(1)!) : null;
+  final height =
+      heightMatch != null ? int.tryParse(heightMatch.group(1)!) : null;
+  if (width == null ||
+      height == null ||
+      width <= 0 ||
+      height <= 0 ||
+      width > 4096 ||
+      height > 4096) {
+    return null;
+  }
+
+  final bpcMatch =
+      RegExp(r'(?:/BitsPerComponent|/BPC)\s+(\d+)').firstMatch(imgObj.dict);
+  final bitsPerComponent =
+      bpcMatch != null ? (int.tryParse(bpcMatch.group(1)!) ?? 8) : 8;
+
+  final isGray =
+      RegExp(r'(?:/ColorSpace|/CS)\s*(?:\[\s*)?(?:/DeviceGray|/G|/CalGray)\b')
+          .hasMatch(imgObj.dict);
+  final isCmyk =
+      RegExp(r'(?:/ColorSpace|/CS)\s*(?:\[\s*)?(?:/DeviceCMYK|/CMYK)\b')
+          .hasMatch(imgObj.dict);
+  final channels = isCmyk ? 4 : (isGray ? 1 : 3);
+
+  return _encodeRawPixelsToPng(
+    rawPixels: decodedBytes,
+    width: width,
+    height: height,
+    channels: channels,
+    bitsPerComponent: bitsPerComponent,
+  );
+}
+
+/// Codifica un buffer de píxeles crudos PDF (RGB, Grayscale o CMYK) en un PNG estándar (RGBA de 8 bits).
+Uint8List? _encodeRawPixelsToPng({
+  required Uint8List rawPixels,
+  required int width,
+  required int height,
+  required int channels,
+  required int bitsPerComponent,
+}) {
+  if (bitsPerComponent != 8 && bitsPerComponent != 1) return null;
+
+  final rowBytes = bitsPerComponent == 1
+      ? ((width * channels + 7) >> 3)
+      : width * channels;
+
+  // Soporte tanto para filas crudas (height * rowBytes) como para filas con byte de filtro PNG Predictor (height * (rowBytes + 1))
+  Uint8List unpackedRows;
+  if (rawPixels.length == height * (rowBytes + 1)) {
+    unpackedRows = _unfilterPngPredictorRows(rawPixels, rowBytes, height, channels);
+  } else if (rawPixels.length >= height * rowBytes) {
+    unpackedRows = rawPixels;
+  } else {
+    return null;
+  }
+
+  // Construir scanlines PNG en formato ColorType 6 (RGBA, 8 bits por canal):
+  // Cada fila lleva 1 byte de filtro (0 = None) seguido de width * 4 bytes (R, G, B, A).
+  final scanlines = BytesBuilder(copy: false);
+  for (var y = 0; y < height; y++) {
+    scanlines.addByte(0); // Filtro PNG: None
+    final rowStart = y * rowBytes;
+    for (var x = 0; x < width; x++) {
+      if (bitsPerComponent == 1) {
+        final byteIndex = rowStart + (x >> 3);
+        final bitOffset = 7 - (x & 7);
+        final bit = (unpackedRows[byteIndex] >> bitOffset) & 1;
+        final v = bit == 1 ? 255 : 0;
+        scanlines
+          ..addByte(v)
+          ..addByte(v)
+          ..addByte(v)
+          ..addByte(255);
+      } else if (channels == 1) {
+        final g = unpackedRows[rowStart + x];
+        scanlines
+          ..addByte(g)
+          ..addByte(g)
+          ..addByte(g)
+          ..addByte(255);
+      } else if (channels == 3) {
+        final idx = rowStart + x * 3;
+        scanlines
+          ..addByte(unpackedRows[idx])
+          ..addByte(unpackedRows[idx + 1])
+          ..addByte(unpackedRows[idx + 2])
+          ..addByte(255);
+      } else {
+        // CMYK -> RGB
+        final idx = rowStart + x * 4;
+        final c = unpackedRows[idx];
+        final m = unpackedRows[idx + 1];
+        final yCh = unpackedRows[idx + 2];
+        final k = unpackedRows[idx + 3];
+        final r = ((255 - c) * (255 - k)) ~/ 255;
+        final g = ((255 - m) * (255 - k)) ~/ 255;
+        final b = ((255 - yCh) * (255 - k)) ~/ 255;
+        scanlines
+          ..addByte(r.clamp(0, 255))
+          ..addByte(g.clamp(0, 255))
+          ..addByte(b.clamp(0, 255))
+          ..addByte(255);
+      }
+    }
+  }
+
+  final compressedIdat = Uint8List.fromList(zlib.encode(scanlines.toBytes()));
+  final png = BytesBuilder(copy: false);
+
+  // Firma PNG
+  png.add(const [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
+
+  // Chunk IHDR (13 bytes): width(4), height(4), bitDepth=8, colorType=6 (RGBA), compression=0, filter=0, interlace=0
+  final ihdr = ByteData(13)
+    ..setUint32(0, width, Endian.big)
+    ..setUint32(4, height, Endian.big)
+    ..setUint8(8, 8)
+    ..setUint8(9, 6)
+    ..setUint8(10, 0)
+    ..setUint8(11, 0)
+    ..setUint8(12, 0);
+  _writePngChunk(png, 'IHDR', ihdr.buffer.asUint8List());
+  _writePngChunk(png, 'IDAT', compressedIdat);
+  _writePngChunk(png, 'IEND', Uint8List(0));
+
+  return png.toBytes();
+}
+
+Uint8List _unfilterPngPredictorRows(
+  Uint8List src,
+  int rowBytes,
+  int height,
+  int bpp,
+) {
+  final out = Uint8List(height * rowBytes);
+  final stride = rowBytes + 1;
+  for (var y = 0; y < height; y++) {
+    final filterType = src[y * stride];
+    final srcRowOffset = y * stride + 1;
+    final dstRowOffset = y * rowBytes;
+    final prevRowOffset = (y - 1) * rowBytes;
+
+    for (var i = 0; i < rowBytes; i++) {
+      final rawByte = src[srcRowOffset + i];
+      final left = i >= bpp ? out[dstRowOffset + i - bpp] : 0;
+      final up = y > 0 ? out[prevRowOffset + i] : 0;
+      final upLeft = (y > 0 && i >= bpp) ? out[prevRowOffset + i - bpp] : 0;
+
+      final recon = switch (filterType) {
+        1 => (rawByte + left) & 0xFF,
+        2 => (rawByte + up) & 0xFF,
+        3 => (rawByte + ((left + up) >> 1)) & 0xFF,
+        4 => (rawByte + _paethPredictor(left, up, upLeft)) & 0xFF,
+        _ => rawByte,
+      };
+      out[dstRowOffset + i] = recon;
+    }
+  }
+  return out;
+}
+
+int _paethPredictor(int a, int b, int c) {
+  final p = a + b - c;
+  final pa = (p - a).abs();
+  final pb = (p - b).abs();
+  final pc = (p - c).abs();
+  if (pa <= pb && pa <= pc) return a;
+  if (pb <= pc) return b;
+  return c;
+}
+
+void _writePngChunk(BytesBuilder builder, String type, Uint8List data) {
+  final lenData = ByteData(4)..setUint32(0, data.length, Endian.big);
+  builder.add(lenData.buffer.asUint8List());
+
+  final typeBytes = ascii.encode(type);
+  builder.add(typeBytes);
+  builder.add(data);
+
+  final crc = _crc32([...typeBytes, ...data]);
+  final crcData = ByteData(4)..setUint32(0, crc, Endian.big);
+  builder.add(crcData.buffer.asUint8List());
+}
+
+int _crc32(List<int> bytes) {
+  var crc = 0xFFFFFFFF;
+  for (final b in bytes) {
+    crc ^= b & 0xFF;
+    for (var i = 0; i < 8; i++) {
+      if ((crc & 1) != 0) {
+        crc = (crc >>> 1) ^ 0xEDB88320;
+      } else {
+        crc = crc >>> 1;
+      }
+    }
+  }
+  return (crc ^ 0xFFFFFFFF) & 0xFFFFFFFF;
 }
 
 List<int>? _tryZlibDecode(Uint8List compressed) {

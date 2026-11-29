@@ -32,32 +32,52 @@ Uint8List _buildSamplePdf({String text = 'Apuntes de Cálculo UCT'}) {
   return Uint8List.fromList(utf8.encode(content));
 }
 
-/// Construye un PDF real con stream comprimido mediante `/FlateDecode` (zlib).
-/// Los bytes comprimidos contienen caracteres binarios y paréntesis que un regex ingenuo mostraría como basura.
-Uint8List _buildFlateCompressedPdf({required String text}) {
-  final rawStream = latin1.encode('BT /F1 12 Tf 72 720 Td ($text) Tj ET');
-  final compressed = Uint8List.fromList(zlib.encode(rawStream));
-  final compressedLatin1 = latin1.decode(compressed);
+/// Construye un PDF de dos páginas donde la página 1 y la página 2 tienen distinta cantidad de bloques/líneas
+/// (p. ej. 1 línea en la página 1 y 3 líneas en la página 2) asociadas a sus propios `/Contents` comprimidos con `/FlateDecode`.
+Uint8List _buildTwoPageFlatePdf({
+  required List<String> page1Lines,
+  required List<String> page2Lines,
+}) {
+  Uint8List encodeTextStream(List<String> lines) {
+    final ops = lines
+        .map((line) => 'BT /F1 12 Tf 72 700 Td ($line) Tj ET')
+        .join('\n');
+    return Uint8List.fromList(zlib.encode(latin1.encode(ops)));
+  }
+
+  final stream1 = encodeTextStream(page1Lines);
+  final stream2 = encodeTextStream(page2Lines);
+  final stream1Latin1 = latin1.decode(stream1);
+  final stream2Latin1 = latin1.decode(stream2);
 
   final pdf =
       '%PDF-1.7\n'
       '1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n'
-      '2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n'
+      '2 0 obj\n<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >>\nendobj\n'
       '3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R >>\nendobj\n'
-      '4 0 obj\n<< /Filter /FlateDecode /Length ${compressed.length} >>\nstream\n'
-      '$compressedLatin1\n'
+      '4 0 obj\n<< /Filter /FlateDecode /Length ${stream1.length} >>\nstream\n'
+      '$stream1Latin1\n'
+      'endstream\nendobj\n'
+      '5 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 6 0 R >>\nendobj\n'
+      '6 0 obj\n<< /Filter /FlateDecode /Length ${stream2.length} >>\nstream\n'
+      '$stream2Latin1\n'
       'endstream\nendobj\n'
       '%%EOF\n';
   return Uint8List.fromList(latin1.encode(pdf));
 }
 
-/// Construye un PDF escaneado válido cuya página es una imagen incrustada (`/Subtype /Image`) sin texto seleccionable.
+/// Construye un PDF escaneado válido cuya página contiene un `/Subtype /Image` en espacio
+/// `/DeviceRGB` crudo comprimido con `/FlateDecode` (sin cabecera PNG/JPEG previa).
 Uint8List _buildScannedImagePdf() {
-  // PNG 1x1 válido transparente
-  final png1x1 = base64Decode(
-    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
-  );
-  final pngLatin1 = latin1.decode(png1x1);
+  // Imagen RGB cruda de 2x2 píxeles (2 * 2 * 3 = 12 bytes) comprimida con FlateDecode (zlib)
+  final rawRgbPixels = Uint8List.fromList([
+    30, 64, 175, // Azul UCT
+    245, 158, 11, // Ámbar UCT
+    255, 255, 255, // Blanco
+    15, 23, 42, // Pizarra
+  ]);
+  final compressedRgb = Uint8List.fromList(zlib.encode(rawRgbPixels));
+  final compressedLatin1 = latin1.decode(compressedRgb);
 
   final pdf =
       '%PDF-1.7\n'
@@ -65,8 +85,8 @@ Uint8List _buildScannedImagePdf() {
       '2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n'
       '3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /XObject << /Im1 5 0 R >> >> /Contents 4 0 R >>\nendobj\n'
       '4 0 obj\n<< /Length 25 >>\nstream\nq 595 0 0 842 0 0 cm /Im1 Do Q\nendstream\nendobj\n'
-      '5 0 obj\n<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Length ${png1x1.length} >>\nstream\n'
-      '$pngLatin1\n'
+      '5 0 obj\n<< /Type /XObject /Subtype /Image /Width 2 /Height 2 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode /Length ${compressedRgb.length} >>\nstream\n'
+      '$compressedLatin1\n'
       'endstream\nendobj\n'
       '%%EOF\n';
   return Uint8List.fromList(latin1.encode(pdf));
@@ -422,16 +442,22 @@ void main() {
       );
 
       testWidgets(
-        'Renderiza correctamente un PDF comprimido (/FlateDecode) y un PDF escaneado (/Subtype /Image) sin mostrar caracteres basura',
+        'Renderiza correctamente un PDF de 2 páginas respetando los bloques de cada página y un PDF escaneado con imagen RGB comprimida (/FlateDecode) sin mostrar tarjeta genérica ni caracteres basura',
         (tester) async {
-          // 1. PDF comprimido con FlateDecode (zlib)
-          final compressedPdf = _buildFlateCompressedPdf(
-            text: 'Demostracion por Induccion Matematica UCT',
+          // 1. PDF de 2 páginas comprimido con FlateDecode donde la página 1 tiene 1 línea
+          // y la página 2 tiene 3 líneas (antes un reparto por cantidad metía la primera línea de la pág. 2 en la pág. 1).
+          final twoPagePdf = _buildTwoPageFlatePdf(
+            page1Lines: ['Portada Unica de la Pagina Uno'],
+            page2Lines: [
+              'Primera linea exclusiva de la Pagina Dos',
+              'Segunda linea de desarrollo en Pagina Dos',
+              'Conclusion final de la Pagina Dos',
+            ],
           );
           final adapter = _PreviewGatewayAdapter()
             ..respondPdf(
-              bytes: compressedPdf,
-              fileName: 'comprimido-flate.pdf',
+              bytes: twoPagePdf,
+              fileName: 'dos-paginas-flate.pdf',
             );
           final container = createContainer(adapter: adapter);
 
@@ -440,7 +466,7 @@ void main() {
               container: container,
               child: const MaterialApp(
                 home: MaterialPdfPreviewScreen(
-                  key: ValueKey('flate-pdf'),
+                  key: ValueKey('two-page-flate-pdf'),
                   materialId: materialId,
                   versionId: versionId,
                 ),
@@ -453,13 +479,44 @@ void main() {
             find.byKey(const Key('pdf_preview_document_canvas')),
             findsOneWidget,
           );
-          expect(find.text('comprimido-flate.pdf'), findsOneWidget);
+          expect(find.text('dos-paginas-flate.pdf'), findsOneWidget);
+          expect(find.text('1 / 2'), findsOneWidget);
+
+          // En la página 1 SOLO aparece el contenido de la página 1 y NUNCA la primera línea de la página 2
           expect(
-            find.textContaining('Demostracion por Induccion Matematica UCT'),
+            find.textContaining('Portada Unica de la Pagina Uno'),
+            findsOneWidget,
+          );
+          expect(
+            find.textContaining('Primera linea exclusiva de la Pagina Dos'),
+            findsNothing,
+          );
+
+          // Navegar a la página 2
+          await tester.tap(
+            find.byKey(const Key('pdf_preview_next_page_button')),
+          );
+          await tester.pumpAndSettle();
+
+          expect(find.text('2 / 2'), findsOneWidget);
+          expect(
+            find.textContaining('Portada Unica de la Pagina Uno'),
+            findsNothing,
+          );
+          expect(
+            find.textContaining('Primera linea exclusiva de la Pagina Dos'),
+            findsOneWidget,
+          );
+          expect(
+            find.textContaining('Segunda linea de desarrollo en Pagina Dos'),
+            findsOneWidget,
+          );
+          expect(
+            find.textContaining('Conclusion final de la Pagina Dos'),
             findsOneWidget,
           );
 
-          // 2. PDF escaneado con imagen incrustada (/Subtype /Image)
+          // 2. PDF escaneado con imagen RGB cruda comprimida (/DeviceRGB + /FlateDecode)
           final scannedPdf = _buildScannedImagePdf();
           adapter.respondPdf(
             bytes: scannedPdf,
@@ -486,11 +543,22 @@ void main() {
             findsOneWidget,
           );
           expect(find.text('escaneado-certamen.pdf'), findsOneWidget);
+          // Renderiza el widget Image real con los píxeles RGB decodificados a PNG y NO la tarjeta genérica
           expect(
             find.byKey(const Key('pdf_preview_rendered_image_1_0')),
             findsOneWidget,
           );
-          // Ningún carácter de control o basura binaria en pantalla
+          expect(
+            find.byKey(const Key('pdf_preview_scanned_surface_1')),
+            findsNothing,
+          );
+          final renderedImage = tester.widget<Image>(
+            find.byKey(const Key('pdf_preview_rendered_image_1_0')),
+          );
+          expect(renderedImage.image, isA<MemoryImage>());
+          final pngBytes = (renderedImage.image as MemoryImage).bytes;
+          // Firma PNG válida generada a partir del stream /DeviceRGB comprimido
+          expect(pngBytes.sublist(0, 4), [0x89, 0x50, 0x4E, 0x47]);
           expect(tester.takeException(), isNull);
         },
       );
