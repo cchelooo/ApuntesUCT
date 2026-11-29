@@ -4,74 +4,33 @@ import { useMutation } from '@tanstack/react-query';
 import { Button } from '../components/Button';
 import { Input } from '../components/Input';
 import { Alert } from '../components/Alert';
-import { getApiBaseUrl } from '../../infrastructure/apiBaseUrl';
+import { authApi, AuthUserError } from '../../infrastructure/auth/authApi';
+import { useSession } from '../../application/auth/session';
+import { isInstitutionalEmail, normalizeEmail } from '../../domain/auth/auth';
 
 type LoginAlert = {
-  variant: 'error' | 'success';
+  variant: 'error';
   message: string;
 };
 
-class LoginUserError extends Error {}
-
 export function LoginPage() {
+  const { startSession, notice } = useSession();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loginAlert, setLoginAlert] = useState<LoginAlert | null>(null);
 
   const loginMutation = useMutation({
-    mutationFn: async (credentials: Record<string, string>) => {
-      const loginUrl = `${getApiBaseUrl()}/auth/login`;
-      let response: Response;
-
-      try {
-        response = await fetch(loginUrl, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify(credentials),
-        });
-      } catch {
-        throw new LoginUserError(
-          'No se pudo conectar con el servidor. Revisa tu conexión e inténtalo nuevamente.'
-        );
-      }
-
-      if (response.status === 400) {
-        throw new LoginUserError(
-          'Los datos ingresados no son válidos. Revisa tu correo y contraseña.'
-        );
-      }
-
-      if (response.status === 401) {
-        throw new LoginUserError('El correo o la contraseña no son correctos.');
-      }
-
-      if (response.status === 502) {
-        throw new LoginUserError(
-          'El servicio de autenticación no está disponible. Inténtalo nuevamente más tarde.'
-        );
-      }
-
-      if (!response.ok) {
-        throw new LoginUserError(
-          'No fue posible iniciar sesión. Inténtalo nuevamente más tarde.'
-        );
-      }
-
-      return response.json();
-    },
-    onSuccess: () => {
-      setLoginAlert({
-        variant: 'success',
-        message: 'Inicio de sesión exitoso.',
-      });
+    mutationFn: authApi.login,
+    onSuccess: (response) => {
+      startSession(response);
+      setPassword('');
+      setLoginAlert(null);
     },
     onError: (error) => {
       setLoginAlert({
         variant: 'error',
         message:
-          error instanceof LoginUserError
+          error instanceof AuthUserError
             ? error.message
             : 'No fue posible iniciar sesión. Inténtalo nuevamente.',
       });
@@ -80,6 +39,7 @@ export function LoginPage() {
 
   const handleSubmit = (event: React.FormEvent) => {
     event.preventDefault();
+    if (loginMutation.isPending) return;
     setLoginAlert(null);
 
     if (!email.trim() || !password.trim()) {
@@ -90,7 +50,14 @@ export function LoginPage() {
       return;
     }
 
-    loginMutation.mutate({ email, password });
+    if (!isInstitutionalEmail(normalizeEmail(email))) {
+      setLoginAlert({
+        variant: 'error',
+        message: 'Usa un correo institucional @uct.cl o @alu.uct.cl.',
+      });
+      return;
+    }
+    loginMutation.mutate({ email: normalizeEmail(email), password });
   };
 
   return (
@@ -165,6 +132,8 @@ export function LoginPage() {
           <div className="space-y-6">
             {/* Botón de Google */}
             <Button
+              disabled
+              title="Disponible próximamente"
               variant="secondary"
               className="w-full bg-white border border-gray-300 shadow-xs flex gap-2 items-center justify-center hover:bg-gray-50"
             >
@@ -201,7 +170,13 @@ export function LoginPage() {
               </div>
             </div>
 
-            <form className="space-y-4" onSubmit={handleSubmit}>
+            <form
+              className="space-y-4"
+              onSubmit={handleSubmit}
+              noValidate
+              aria-busy={loginMutation.isPending}
+            >
+              {notice && <Alert variant="info" message={notice} />}
               {loginAlert && (
                 <Alert
                   variant={loginAlert.variant}
@@ -211,7 +186,10 @@ export function LoginPage() {
 
               <Input
                 label="Correo electrónico"
-                placeholder="tu@correo.cl"
+                placeholder="tu@alu.uct.cl"
+                required
+                autoComplete="username"
+                disabled={loginMutation.isPending}
                 type="email"
                 value={email}
                 onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
@@ -224,18 +202,18 @@ export function LoginPage() {
                   label="Contraseña"
                   placeholder="••••••••"
                   type="password"
+                  required
+                  autoComplete="current-password"
+                  disabled={loginMutation.isPending}
                   value={password}
                   onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
                     setPassword(e.target.value)
                   }
                 />
                 <div className="flex justify-end">
-                  <a
-                    href="#"
-                    className="text-xs text-uct-blue hover:text-uct-sky font-medium transition-colors"
-                  >
-                    Olvidé mi contraseña
-                  </a>
+                  <span className="text-xs text-uct-blue hover:text-uct-sky font-medium transition-colors">
+                    Recuperación de contraseña próximamente
+                  </span>
                 </div>
               </div>
 

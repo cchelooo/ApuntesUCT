@@ -109,7 +109,9 @@ model ModerationOperation {
   operationFamily String @default("moderation.decisions") @map("operation_family")
   idempotencyKey String @map("idempotency_key") @db.Uuid
   fingerprint String
+  // CHECK en migration.sql: APPROVE, REJECT, RETIRE, REOPEN, VERIFY, REVOKE_VERIFICATION.
   action String
+  // CHECK en migration.sql: obligatorio para REJECT, RETIRE, REOPEN y REVOKE_VERIFICATION.
   reason String?
   expectedRevision Int @map("expected_revision")
   state ModerationOperationState @default(PENDING_APPLICATION)

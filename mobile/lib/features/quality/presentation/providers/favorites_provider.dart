@@ -458,30 +458,21 @@ class FavoritesNotifier extends Notifier<FavoritesState> {
     final seenMaterialIds = <String>{};
     final result = <FavoriteItem>[];
 
-    for (final prev in existingPrefix) {
-      if (_confirmedRemoved.contains(prev.materialId)) continue;
-      if (seenMaterialIds.add(prev.materialId)) {
-        result.add(prev);
-      }
-    }
-
     final mappedServerItems = <FavoriteItem>[];
     final serverMaterialIds = <String>{};
     for (final fav in serverFavorites) {
       if (_confirmedRemoved.contains(fav.materialId)) continue;
       serverMaterialIds.add(fav.materialId);
-      if (seenMaterialIds.add(fav.materialId)) {
-        final item = _mapFavoriteToItem(fav);
-        if (_confirmedAdded.containsKey(fav.materialId)) {
-          _confirmedAdded[fav.materialId] = item;
-        }
-        mappedServerItems.add(item);
+      final item = _mapFavoriteToItem(fav);
+      if (_confirmedAdded.containsKey(fav.materialId)) {
+        _confirmedAdded[fav.materialId] = item;
       }
+      mappedServerItems.add(item);
     }
 
-    // Conserva únicamente los favoritos cuyo PUT se confirmó mientras esta consulta
-    // del listado estaba en vuelo y cuya respuesta del servidor es anterior al PUT.
-    if (existingPrefix.isEmpty && _confirmedAdded.isNotEmpty) {
+    // Conserva los favoritos cuyo PUT se confirmó mientras esta consulta
+    // (de cualquier página) estaba en vuelo y cuya respuesta del servidor es anterior al PUT.
+    if (_confirmedAdded.isNotEmpty) {
       final inFlightAdditions = _confirmedAdded.values
           .where(
             (item) =>
@@ -494,7 +485,19 @@ class FavoritesNotifier extends Notifier<FavoritesState> {
       result.addAll(inFlightAdditions);
     }
 
-    result.addAll(mappedServerItems);
+    for (final prev in existingPrefix) {
+      if (_confirmedRemoved.contains(prev.materialId)) continue;
+      if (seenMaterialIds.add(prev.materialId)) {
+        result.add(prev);
+      }
+    }
+
+    for (final item in mappedServerItems) {
+      if (seenMaterialIds.add(item.materialId)) {
+        result.add(item);
+      }
+    }
+
     return List<FavoriteItem>.unmodifiable(result);
   }
 
@@ -533,13 +536,11 @@ class FavoritesNotifier extends Notifier<FavoritesState> {
     final cancelToken = CancelToken();
     _cancelToken = cancelToken;
 
-    // Al iniciar la consulta de la primera página, el servidor es la fuente de verdad
+    // Al iniciar cualquier consulta de página, el servidor es la fuente de verdad
     // respecto de operaciones previas; sólo se registrarán en _confirmedAdded / _confirmedRemoved
     // las mutaciones que se confirmen mientras este GET esté en vuelo.
-    if (page == 1) {
-      _confirmedAdded.clear();
-      _confirmedRemoved.clear();
-    }
+    _confirmedAdded.clear();
+    _confirmedRemoved.clear();
 
     state = state.copyWith(
       status: FavoritesStatus.loading,
@@ -668,6 +669,12 @@ class FavoritesNotifier extends Notifier<FavoritesState> {
     final cancelToken = CancelToken();
     _cancelToken = cancelToken;
 
+    // Al iniciar la carga de la siguiente página, sólo se registrarán en
+    // _confirmedAdded / _confirmedRemoved las mutaciones que se confirmen mientras
+    // esta consulta esté en vuelo, evitando que su respuesta tardía las sobrescriba.
+    _confirmedAdded.clear();
+    _confirmedRemoved.clear();
+
     state = state.copyWith(
       isLoadingMore: true,
       clearError: true,
@@ -692,6 +699,9 @@ class FavoritesNotifier extends Notifier<FavoritesState> {
         pageResult.items,
         existingPrefix: previousItems,
       );
+      final effectiveTotal = pageResult.total < mergedItems.length
+          ? mergedItems.length
+          : pageResult.total;
 
       state = FavoritesState(
         status: mergedItems.isEmpty
@@ -702,7 +712,7 @@ class FavoritesNotifier extends Notifier<FavoritesState> {
         isPreparationMode: false,
         page: pageResult.page,
         pageSize: pageResult.pageSize,
-        total: pageResult.total,
+        total: effectiveTotal,
         isLoadingMore: false,
       );
     } catch (error) {
