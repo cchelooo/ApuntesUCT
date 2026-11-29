@@ -203,7 +203,6 @@ aceptada; revisa el historial antes de volver a enviar.
 Verificación local: `npm run lint`, `npx tsc -b --pretty false`,
 `npm run test:run` y `npm run build` desde `web/`.
 
-
 ## Registro, ingreso y sesión Web (#447)
 
 Las vistas conservan los componentes visuales existentes y delegan las llamadas

@@ -58,22 +58,20 @@ describe('RegisterPage', () => {
     vi.stubEnv('VITE_API_URL', 'https://gateway.test/api/v1');
     vi.stubGlobal(
       'fetch',
-      vi
-        .fn()
-        .mockResolvedValue(
-          new Response(
-            JSON.stringify({
-              user: {
-                id: 'test-user',
-                name: 'Valentina',
-                email: 'valentina@uct.cl',
-                role: 'STUDENT',
-                active: true,
-              },
-            }),
-            { status: 201 }
-          )
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            user: {
+              id: 'test-user',
+              name: 'Valentina',
+              email: 'valentina@uct.cl',
+              role: 'STUDENT',
+              active: true,
+            },
+          }),
+          { status: 201 }
         )
+      )
     );
     renderPage();
 
