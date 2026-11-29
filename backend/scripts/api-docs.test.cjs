@@ -41,7 +41,7 @@ test('Material provides all five operations and usable multipart fields', () => 
 test('Search documents real enums and filter dependencies', () => {
   const operation = spec.paths['/api/v1/search'].get;
   const parameters = Object.fromEntries(operation.parameters.map((p) => [p.name, p]));
-  assert.deepEqual(parameters.sortBy.schema.enum, ['createdAt', 'title', 'year']);
+  assert.deepEqual(parameters.sortBy.schema.enum, ['createdAt', 'title', 'year', 'rating', 'verified', 'reputation']);
   assert.ok(!parameters.type.schema.enum);
   assert.match(parameters.careerId.description, /universityId/);
   assert.match(parameters.professorId.description, /subjectId.*careerId.*universityId/);

@@ -16,6 +16,9 @@ export enum SearchSortBy {
   CREATED_AT = 'createdAt',
   TITLE = 'title',
   YEAR = 'year',
+  RATING = 'rating',
+  VERIFIED = 'verified',
+  REPUTATION = 'reputation',
 }
 
 export enum SearchOrder {
@@ -114,7 +117,7 @@ export class SearchQueryDto {
     enum: SearchSortBy,
     default: SearchSortBy.CREATED_AT,
     description:
-      'Campo de ordenamiento. title compara texto normalizado sin mayúsculas ni tildes por orden lexicográfico Unicode. No se admite valoración. Nulos al final; empates por id DESC.',
+      'Campo de ordenamiento. title compara texto normalizado sin mayúsculas ni tildes por orden lexicográfico Unicode. rating usa promedio 1..5; verified prioriza verificados; reputation usa reputación 0..100 del autor. Los tres requieren Quality. Nulos al final; empates por id DESC.',
   })
   @IsOptional()
   @IsEnum(SearchSortBy)

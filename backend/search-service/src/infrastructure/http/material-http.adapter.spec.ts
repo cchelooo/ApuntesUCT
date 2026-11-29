@@ -4,6 +4,7 @@ import { MaterialHttpAdapter } from './material-http.adapter';
 const fetchMock = jest.fn();
 
 const validItem = (overrides: Record<string, unknown> = {}) => ({
+  status: 'PUBLISHED',
   id: 'material-1',
   title: 'Apunte de listas enlazadas',
   description: null,
@@ -77,6 +78,11 @@ describe('MaterialHttpAdapter', () => {
       pageSize: 5,
       total: 7,
     });
+  });
+
+  it.each(['PENDING_REVIEW', 'REJECTED', 'RETIRED', undefined])('rechaza estado público inválido %s', async (status) => {
+    respondWith(validPage({ items: [validItem({ status })] }));
+    await expect(new MaterialHttpAdapter().findCandidates({ page: 2, pageSize: 5 })).rejects.toMatchObject({ failure: 'invalid-response' });
   });
 
   it('lanza DependencyError cuando Material responde con error HTTP', async () => {

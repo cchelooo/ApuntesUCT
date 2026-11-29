@@ -41,6 +41,7 @@ test('Gateway → contrato HTTP real de Search', async (t) => {
   });
 
   const materialCandidate = () => ({
+    status: 'PUBLISHED',
     id: 'material-1',
     title: 'Apunte de listas enlazadas',
     description: null,
@@ -286,7 +287,7 @@ test('Gateway → contrato HTTP real de Search', async (t) => {
         const callsBefore = [catalogCalls.length, materialCalls.length];
         for (const path of [
           '/api/v1/search?page=0',
-          '/api/v1/search?sortBy=rating',
+          '/api/v1/search?sortBy=popularity',
           '/api/v1/search?year=1899',
           `/api/v1/search?careerId=${materialCandidate().careerId}`,
           '/api/v1/search?pageSize=101',

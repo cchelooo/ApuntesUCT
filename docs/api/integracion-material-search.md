@@ -237,3 +237,7 @@ Search usa `{ statusCode, message, error }`. No exigir `error`, `timestamp` ni
 `path` universalmente. Conservar el estado HTTP para distinguir validación,
 autorización, ausencia y dependencia indisponible. La colección incluye ejemplos
 Material de `401`, `404`, `413`, `415` y `502`.
+
+## Extensión S3-28
+
+El alcance previo de ordenamientos se amplía con rating, verified y reputation. Ver [contrato Search–Quality](search-quality-ranking.md) y [OpenAPI](search-quality.openapi.json). No se cambian las operaciones previas.

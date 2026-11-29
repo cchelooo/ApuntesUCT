@@ -1,4 +1,4 @@
-import { Controller, Get, Query } from '@nestjs/common';
+import { Controller, Get, Query, Header } from '@nestjs/common';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { SearchQueryDto } from '../../application/dtos/search-query.dto';
 import { SearchResponseDto } from '../../application/dtos/search-response.dto';
@@ -10,21 +10,22 @@ export class SearchController {
   constructor(private readonly searchService: SearchService) {}
 
   @Get()
+  @Header('Cache-Control', 'no-store')
   @ApiOperation({
     summary: 'Buscar materiales con filtros y ordenamiento',
     description:
       'Endpoint público. Busca coincidencias parciales en título o descripción sin distinguir mayúsculas ni tildes. ' +
       'Todos los filtros se combinan con AND. q vacío o compuesto solo por espacios equivale a omitir el texto. ' +
-      'Search consulta los contratos REST de Catalog y Material, sin acceder a bases ajenas. ' +
+      'Search consulta los contratos REST de Catalog, Material y Quality, sin acceder a bases ajenas. ' +
       '\n\nJerarquía académica: careerId requiere universityId; subjectId requiere careerId y universityId; ' +
       'professorId requiere los tres niveles anteriores. Una secuencia incompleta devuelve 400. ' +
       'Catalog determina el contexto activo y sus relaciones. El profesor también debe ser el asociado al material. ' +
       'Materiales sin contexto verificable o con carrera/universidad contradictorias no coinciden con filtros académicos. ' +
       'Una combinación completa incompatible o sin coincidencias devuelve 200 con total 0, results [] y context []. ' +
       'year y type son independientes: no requieren profesor ni niveles académicos anteriores. ' +
-      '\n\nOrden predeterminado: createdAt DESC, id DESC. Se permiten createdAt, title y year, con asc o desc. ' +
+      '\n\nOrden predeterminado: createdAt DESC, id DESC. Se permiten createdAt, title, year, rating, verified y reputation, con asc o desc. ' +
       'Nulos al final; desempate siempre por id DESC. Se filtra y ordena antes de calcular el total y paginar. ' +
-      'context incluye solo las asignaturas de la página devuelta. La valoración no está implementada. ' +
+      'context incluye solo las asignaturas de la página devuelta. Los nuevos órdenes requieren señales completas de Quality: caída/timeout devuelve 503 y respuesta inválida 502. No hay fallback silencioso; los órdenes anteriores no consultan Quality. ' +
       '\n\nLímite: toda consulta con texto, filtros o un orden distinto de createdAt DESC recorre hasta ' +
       '10.000 materiales publicados (100 páginas de 100). Si Material informa más de 10.000, devuelve 503, ' +
       'aunque las coincidencias pudieran ser pocas. No se entregan resultados parciales. El listado sin texto ' +
