@@ -9,6 +9,8 @@ import '../../../../core/session/session_revision.dart';
 import '../../../../models/user_model.dart';
 import '../../../auth/data/mock_auth_repository.dart'
     show AuthStateNotifier, authStateProvider;
+import '../../../materials/data/dio_material_repository.dart';
+import '../../../materials/domain/models/material_detail.dart';
 import '../../../materials/domain/models/material_summary.dart';
 import '../../domain/models/favorite_item.dart';
 import '../../domain/models/favorite_model.dart';
@@ -226,6 +228,7 @@ class FavoritesNotifier extends Notifier<FavoritesState> {
   String? _trackedUserId;
   final Map<String, FavoriteItem> _confirmedAdded = {};
   final Set<String> _confirmedRemoved = {};
+  final Set<String> _sessionRemovedMaterialIds = {};
   final Map<String, MaterialSummary> _knownSummaries = {};
 
   CancelToken? _cancelToken;
@@ -238,6 +241,10 @@ class FavoritesNotifier extends Notifier<FavoritesState> {
 
   /// Indica si el listado ya fue consultado al menos una vez contra el repositorio en la sesión actual.
   bool get hasLoadedFromRepository => _hasRequestedRepositoryLoad;
+
+  /// Indica si un material fue eliminado explícitamente de favoritos durante la sesión activa.
+  bool wasRemovedInSession(String materialId) =>
+      _sessionRemovedMaterialIds.contains(materialId);
 
   @override
   FavoritesState build() {
@@ -257,6 +264,7 @@ class FavoritesNotifier extends Notifier<FavoritesState> {
     if (_trackedUserId != currentUserId) {
       _confirmedAdded.clear();
       _confirmedRemoved.clear();
+      _sessionRemovedMaterialIds.clear();
       _hasRequestedRepositoryLoad = false;
       _trackedUserId = currentUserId;
     }
@@ -327,6 +335,7 @@ class FavoritesNotifier extends Notifier<FavoritesState> {
     if (currentUserId == null) {
       _confirmedAdded.clear();
       _confirmedRemoved.clear();
+      _sessionRemovedMaterialIds.clear();
       _trackedUserId = null;
       state = const FavoritesState(
         status: FavoritesStatus.empty,
@@ -345,6 +354,7 @@ class FavoritesNotifier extends Notifier<FavoritesState> {
     if (userChanged) {
       _confirmedAdded.clear();
       _confirmedRemoved.clear();
+      _sessionRemovedMaterialIds.clear();
       _trackedUserId = currentUserId;
     }
 
@@ -384,6 +394,104 @@ class FavoritesNotifier extends Notifier<FavoritesState> {
   void registerMaterialSummary(MaterialSummary summary) {
     if (summary.id.trim().isNotEmpty) {
       _knownSummaries[summary.id] = summary;
+    }
+  }
+
+  String _resolveFileTypeFromDetail(MaterialDetail detail) {
+    final summary = detail.summary;
+    if (summary.fileType.trim().isNotEmpty) {
+      return summary.fileType.trim();
+    }
+    final mime = detail.currentVersion?.mimeType?.toLowerCase() ?? '';
+    if (mime.contains('pdf')) return 'PDF';
+    if (mime.contains('word') || mime.contains('document')) return 'DOCX';
+    if (mime.contains('presentation') || mime.contains('powerpoint')) {
+      return 'PPTX';
+    }
+    if (summary.materialType.trim().isNotEmpty) {
+      return summary.materialType.trim().toUpperCase();
+    }
+    return 'PDF';
+  }
+
+  bool _hasKnownPresentationMetadata(String materialId) {
+    final summary = _knownSummaries[materialId];
+    if (summary != null && summary.title.trim().isNotEmpty) {
+      return true;
+    }
+    for (final item in state.items) {
+      if (item.materialId == materialId &&
+          item.title.trim().isNotEmpty &&
+          item.title != 'Material guardado' &&
+          item.title != 'Material no disponible') {
+        return true;
+      }
+    }
+    final added = _confirmedAdded[materialId];
+    if (added != null &&
+        added.title.trim().isNotEmpty &&
+        added.title != 'Material guardado' &&
+        added.title != 'Material no disponible') {
+      return true;
+    }
+    for (final fixture in FavoritesFixtures.defaultFavorites) {
+      if (fixture.materialId == materialId &&
+          fixture.title.trim().isNotEmpty) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// Consulta el detalle público (`GET /materials/:id`) para los favoritos disponibles
+  /// cuyos metadatos aún no se conocen en la sesión actual (p. ej. guardados desde otro dispositivo).
+  Future<void> _enrichMissingMaterialSummaries(
+    List<Favorite> favorites, {
+    CancelToken? cancelToken,
+  }) async {
+    final missingIds = <String>[];
+    final seen = <String>{};
+    for (final fav in favorites) {
+      if (!fav.available) continue;
+      if (_hasKnownPresentationMetadata(fav.materialId)) continue;
+      if (seen.add(fav.materialId)) {
+        missingIds.add(fav.materialId);
+      }
+    }
+    if (missingIds.isEmpty) return;
+
+    final materialRepo = ref.read(dioMaterialRepositoryProvider);
+    for (final materialId in missingIds) {
+      if (cancelToken != null && cancelToken.isCancelled) return;
+      try {
+        final detail = await materialRepo.getDetail(materialId);
+        final summary = detail.summary;
+        _knownSummaries[materialId] = MaterialSummary(
+          id: summary.id,
+          title: summary.title,
+          description: summary.description,
+          authorName: summary.authorName,
+          uploaderId: summary.uploaderId,
+          university: summary.university,
+          career: summary.career,
+          subject: summary.subject,
+          professorReference: summary.professorReference,
+          subjectName: summary.subjectName,
+          careerName: summary.careerName,
+          professor: summary.professor,
+          fileType: _resolveFileTypeFromDetail(detail),
+          academicYear: summary.academicYear,
+          materialType: summary.materialType,
+          status: summary.status,
+          verified: summary.verified,
+          downloadCount: summary.downloadCount,
+          rating: summary.rating,
+          createdAt: summary.createdAt,
+        );
+      } catch (_) {
+        // Si el endpoint de detalle no está disponible o falla en un entorno aislado,
+        // conserva el fallback seguro sin abortar la carga del listado de favoritos.
+      }
     }
   }
 
@@ -462,6 +570,7 @@ class FavoritesNotifier extends Notifier<FavoritesState> {
     final serverMaterialIds = <String>{};
     for (final fav in serverFavorites) {
       if (_confirmedRemoved.contains(fav.materialId)) continue;
+      _sessionRemovedMaterialIds.remove(fav.materialId);
       serverMaterialIds.add(fav.materialId);
       final item = _mapFavoriteToItem(fav);
       if (_confirmedAdded.containsKey(fav.materialId)) {
@@ -555,6 +664,18 @@ class FavoritesNotifier extends Notifier<FavoritesState> {
       final pageResult = await repository.getFavorites(
         page: page,
         pageSize: effectivePageSize,
+        cancelToken: cancelToken,
+      );
+
+      if (!ref.mounted ||
+          _activeOperationId != operationId ||
+          ref.read(sessionRevisionProvider) != revision ||
+          readActiveQualityUserId(ref) != userId) {
+        return;
+      }
+
+      await _enrichMissingMaterialSummaries(
+        pageResult.items,
         cancelToken: cancelToken,
       );
 
@@ -695,6 +816,18 @@ class FavoritesNotifier extends Notifier<FavoritesState> {
         return;
       }
 
+      await _enrichMissingMaterialSummaries(
+        pageResult.items,
+        cancelToken: cancelToken,
+      );
+
+      if (!ref.mounted ||
+          _activeOperationId != operationId ||
+          ref.read(sessionRevisionProvider) != revision ||
+          readActiveQualityUserId(ref) != userId) {
+        return;
+      }
+
       final mergedItems = _composeServerPageItems(
         pageResult.items,
         existingPrefix: previousItems,
@@ -797,6 +930,7 @@ class FavoritesNotifier extends Notifier<FavoritesState> {
     }
 
     _confirmedRemoved.remove(favorite.materialId);
+    _sessionRemovedMaterialIds.remove(favorite.materialId);
     final newItem = _mapFavoriteToItem(favorite);
     _confirmedAdded[favorite.materialId] = newItem;
 
@@ -853,6 +987,7 @@ class FavoritesNotifier extends Notifier<FavoritesState> {
   void removeLocalFavorite(String materialId) {
     _confirmedAdded.remove(materialId);
     _confirmedRemoved.add(materialId);
+    _sessionRemovedMaterialIds.add(materialId);
     final hadItem = state.items.any((item) => item.materialId == materialId);
     final updated = state.items
         .where((item) => item.materialId != materialId)
@@ -876,6 +1011,7 @@ class FavoritesNotifier extends Notifier<FavoritesState> {
     _submittingRevision = null;
     _confirmedAdded.clear();
     _confirmedRemoved.clear();
+    _sessionRemovedMaterialIds.clear();
     _trackedUserId = null;
     state = const FavoritesState(
       status: FavoritesStatus.empty,
