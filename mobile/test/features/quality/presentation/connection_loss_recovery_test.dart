@@ -463,6 +463,107 @@ void main() {
       },
     );
 
+    testWidgets(
+      'Criterio 1 y 2 en Paginación de Favoritos: Si se corta la red al pulsar "Cargar más favoritos", conserva la primera página, muestra el error junto al botón y permite reintentar esa página',
+      (WidgetTester tester) async {
+        final adapter = _ResilientGatewayNetworkAdapter();
+        adapter.serverFavorites[_ResilientGatewayNetworkAdapter.matUuid] = {
+          'id': _ResilientGatewayNetworkAdapter.favUuid,
+          'materialId': _ResilientGatewayNetworkAdapter.matUuid,
+          'createdAt': '2026-11-28T15:00:00Z',
+          'available': true,
+        };
+        adapter
+            .serverFavorites[_ResilientGatewayNetworkAdapter.matPage2Uuid] = {
+          'id': _ResilientGatewayNetworkAdapter.favPage2Uuid,
+          'materialId': _ResilientGatewayNetworkAdapter.matPage2Uuid,
+          'createdAt': '2026-11-28T15:05:00Z',
+          'available': true,
+        };
+
+        final container = await createAuthenticatedContainer(adapter);
+        container
+            .read(favoritesProvider.notifier)
+            .registerMaterialSummary(sampleSummary);
+        container
+            .read(favoritesProvider.notifier)
+            .registerMaterialSummary(
+              const MaterialSummary(
+                id: _ResilientGatewayNetworkAdapter.matPage2Uuid,
+                title: 'Sistemas Distribuidos Avanzados',
+                subjectName: 'Sistemas Distribuidos',
+                careerName: 'Ingeniería Civil Informática',
+                authorName: 'Prof. Elena Vidal',
+                academicYear: 2025,
+                materialType: 'DOCUMENT',
+                status: 'PUBLISHED',
+              ),
+            );
+
+        // Cargar primera página con pageSize = 1 (total = 2)
+        unawaited(
+          container
+              .read(favoritesProvider.notifier)
+              .loadFavorites(page: 1, pageSize: 1),
+        );
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              theme: AppTheme.claro,
+              home: const FavoritesScreen(),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byType(FavoriteCard), findsOneWidget);
+        expect(find.text('Arquitectura de Computadores'), findsOneWidget);
+        expect(find.text('Cargar más favoritos'), findsOneWidget);
+
+        // 1. Se corta la red al pulsar "Cargar más favoritos" (página 2)
+        adapter.nextNetworkFailure = DioExceptionType.connectionError;
+        await tester.tap(find.text('Cargar más favoritos'));
+        await tester.pumpAndSettle();
+
+        // Conserva la primera página y muestra el mensaje de error junto al botón "Cargar más favoritos"
+        final stateAfterPage2Error = container.read(favoritesProvider);
+        expect(stateAfterPage2Error.items.length, 1);
+        expect(stateAfterPage2Error.errorMessage, isNotNull);
+        expect(find.byType(FavoriteCard), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('favorites-load-more-error')),
+          findsOneWidget,
+        );
+        expect(
+          find.text(stateAfterPage2Error.errorMessage!),
+          findsOneWidget,
+        );
+        expect(find.text('Cargar más favoritos'), findsOneWidget);
+
+        // 2. Se recupera la conexión y el usuario vuelve a pulsar "Cargar más favoritos" para reintentar la página 2
+        adapter.nextNetworkFailure = null;
+        await tester.tap(find.text('Cargar más favoritos'));
+        await tester.pumpAndSettle();
+
+        // El error desaparece y se muestran ambas páginas (2 favoritos)
+        expect(
+          find.byKey(const ValueKey('favorites-load-more-error')),
+          findsNothing,
+        );
+        expect(find.byType(FavoriteCard), findsNWidgets(2));
+        expect(find.text('Arquitectura de Computadores'), findsOneWidget);
+        expect(
+          find.text('Sistemas Distribuidos Avanzados'),
+          findsOneWidget,
+        );
+
+        unawaited(container.read(sessionControllerProvider).clear());
+        await tester.pumpAndSettle();
+      },
+    );
+
     test(
       'Criterio 2, 3 y 4 en Acciones de Favoritos: Cuando el servidor recibe la solicitud, se corta la conexión y el cambio queda SIN aplicar (incluso con el favorito en página 2), repite PUT/DELETE idempotente sin confirmaciones falsas ni duplicados',
       () async {
