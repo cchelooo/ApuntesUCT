@@ -58,6 +58,6 @@ Los registros se escriben al sistema de logging de Nest. El despliegue debe envi
 
 ## Alcance funcional
 
-Se implementan APPROVE y REJECT, seguimiento y lecturas/descargas privadas necesarias para revisar. Las otras cuatro acciones del contrato completo aún no se implementan y se rechazan con 400; el Swagger de ejecución muestra solo APPROVE/REJECT. No se incorporan calificaciones, reportes ni favoritos.
+Se implementan las seis acciones S3-04 (APPROVE, REJECT, RETIRE, REOPEN, VERIFY y REVOKE_VERIFICATION), seguimiento y lecturas/descargas privadas necesarias para revisar. El Swagger de ejecución y el contrato interno exponen el mismo conjunto. No se incorporan calificaciones, reportes ni favoritos en este perfil.
 
-Una versión nueva de un material publicado o pendiente incrementa revision y deja el agregado PENDING_REVIEW/verified=false. Añadir versiones a REJECTED/RETIRED devuelve 409 hasta contar con reapertura autorizada. La nueva migración renombra el valor físico WITHDRAWN a RETIRED sin borrar filas. Los consumidores deben desplegarse coordinadamente; no editar migraciones aplicadas ni ejecutar reset.
+Una versión nueva de un material publicado o pendiente incrementa revision y deja el agregado PENDING_REVIEW/verified=false. Añadir versiones a REJECTED/RETIRED devuelve 409 hasta que un moderador autorizado ejecute REOPEN. La nueva migración renombra el valor físico WITHDRAWN a RETIRED sin borrar filas. Los consumidores deben desplegarse coordinadamente; no editar migraciones aplicadas ni ejecutar reset.

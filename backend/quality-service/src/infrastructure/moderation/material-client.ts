@@ -1,7 +1,7 @@
 import { Injectable, HttpException } from '@nestjs/common';
 import { privateDownload } from './private-download';
 import { Actor, serviceToken, fault, uuid } from './service-assertion';
-import { Decision } from './decision';
+import { Decision, outcomeFor } from './decision';
 export type Snapshot = {
   id: string;
   uploaderId: string;
@@ -99,14 +99,17 @@ export function parseReceipt(
   body: Decision,
 ): Receipt {
   const r = value as Receipt;
+  // La transición se validó sobre el snapshot; el recibo debe corresponder a
+  // la acción enviada, también en reintentos donde Material ya cambió después.
+  const expected = outcomeFor(body.action);
   if (
     !r ||
     r.operationId !== id ||
     r.actorId !== actorId ||
     !r.result ||
     r.result.materialId !== materialId ||
-    r.result.status !== (body.action === 'APPROVE' ? 'PUBLISHED' : 'REJECTED') ||
-    r.result.verified !== false ||
+    r.result.status !== expected.status ||
+    r.result.verified !== expected.verified ||
     !integer(r.result.revision, 1) ||
     r.result.revision !== body.expectedRevision + 1 ||
     !date(r.appliedAt)
@@ -118,8 +121,8 @@ export function parseReceipt(
     appliedAt: r.appliedAt,
     result: {
       materialId: r.result.materialId,
-      status: r.result.status,
-      verified: false,
+      status: expected.status,
+      verified: expected.verified,
       revision: r.result.revision,
     },
   };

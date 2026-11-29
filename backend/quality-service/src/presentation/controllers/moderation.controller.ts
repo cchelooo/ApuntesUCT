@@ -89,11 +89,15 @@ export class ModerationController {
       additionalProperties: false,
       required: ['action', 'expectedRevision'],
       properties: {
-        action: { type: 'string', enum: ['APPROVE', 'REJECT'] },
+        action: {
+          type: 'string',
+          enum: ['APPROVE', 'REJECT', 'RETIRE', 'REOPEN', 'VERIFY', 'REVOKE_VERIFICATION'],
+        },
         expectedRevision: { type: 'integer', minimum: 1, maximum: 2147483647 },
         reason: { type: 'string', minLength: 1, maxLength: 2000 },
       },
-      description: 'REJECT exige reason no vacío.',
+      description:
+        'Transiciones S3-04. reason obligatorio para REJECT, RETIRE, REOPEN y REVOKE_VERIFICATION.',
     },
   })
   @ApiResponse({

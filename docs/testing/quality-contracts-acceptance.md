@@ -109,6 +109,7 @@ escenarios hayan sido implementados o ejecutados.
 | RAT-05 | Resumen sin calificaciones | count=0 y average=null; no sustituir null por 0.0 en el DTO |
 | RAT-06 | Resumen con calificaciones | count positivo y average entre 1 y 5 |
 | RAT-07 | Republicar material con calificaciones previas | Según propuesta A4: conservar las notas y volver a incluirlas en el resumen |
+| RAT-08 | Resumen público de calificaciones vía Gateway | Pendiente: la validación del acceso público al resumen de calificaciones queda pendiente de que Quality implemente ese endpoint; cuando exista, Gateway debe exponerlo y se debe verificar acceso público y propagación de errores. |
 | REP-01 | OTHER sin detalles o motivo desconocido | 400 |
 | REP-02 | Dos reportes abiertos del mismo usuario/material, distintas claves | Uno aceptado; otro 409 incluso bajo concurrencia |
 | REP-03 | Repetir creación o PATCH con misma clave y payload | Mismo recurso o snapshot; sin reabrir ni duplicar |
@@ -274,13 +275,19 @@ tabla; no son números de issues.
 | IMP-02 | Autenticación y autorización de usuarios | JWT real, roles, actividad y revocación conforme a A6 | Backend / Auth y servicios consumidores | Pendiente de vincular | Pendiente |
 | IMP-03 | Comunicación autorizada Quality → Material | Credencial de servicio, permisos, verificación del actor y protección de rutas internas | Backend / Quality y Material | Pendiente de vincular | Pendiente |
 | IMP-04 | Consulta y descarga privada | Listado de pendientes, snapshot con revision y acceso autorizado a versiones | Backend / Quality y Material | Pendiente de vincular | Pendiente |
-| IMP-05 | Aplicación de decisiones | Moderación, verificación, retiro, revision, idempotencia, recibos y recuperación | Backend / Quality y Material | Pendiente de vincular | Pendiente |
+| IMP-05 | Aplicación de decisiones | Moderación, verificación, retiro, revision, idempotencia, recibos y recuperación | Backend / Quality y Material | [#456](https://github.com/cchelooo/ApuntesUCT/issues/456), [#459](https://github.com/cchelooo/ApuntesUCT/issues/459) | Implementado; pendiente de aceptación formal |
 | IMP-06 | Calificaciones, reportes y favoritos | Endpoints, validaciones, autorización y persistencia conforme al contrato | Backend / Quality | Pendiente de vincular | Pendiente |
-| IMP-07 | Gateway y visibilidad pública | Enrutamiento de Quality, exclusión de rutas internas y comprobaciones de visibilidad en Material/Search | Backend / Gateway, Material y Search | Pendiente de vincular | Pendiente |
+| IMP-07 | Gateway y visibilidad pública | Enrutamiento de Quality, exclusión de rutas internas y comprobaciones de visibilidad en Material/Search | Backend / Gateway, Material y Search | [#458](https://github.com/cchelooo/ApuntesUCT/issues/458), [#459](https://github.com/cchelooo/ApuntesUCT/issues/459) | Implementado; pendiente de aceptación formal |
 | IMP-08 | Integración de clientes | Consumo de endpoints reales, estados de operación, errores y tratamiento de materiales ocultos | Web y Mobile | Pendiente de vincular | Pendiente |
 
 Una tarea real puede cubrir varias filas. Si una tarea ya fue implementada,
 registrar su enlace y evidencia en lugar de mantenerla como pendiente.
+
+La evidencia automatizada de IMP-05 e IMP-07 se ejecuta con
+`npm run test:moderation` desde `backend/`: levanta PostgreSQL desechable por
+servicio y comprueba por HTTP las seis acciones S3-04, sus transiciones,
+idempotencia, recibos y la visibilidad en Material y Search para
+`PENDING_REVIEW`, `PUBLISHED`, `REJECTED` y `RETIRED`.
 
 No es necesario completar estas implementaciones para cerrar la tarea de
 contratos.

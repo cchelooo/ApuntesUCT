@@ -3,10 +3,14 @@
   "info": {
     "title": "Material Service — contrato interno para Quality (propuesto)",
     "version": "0.1.0",
-    "description": "CONTRATO FUNCIONAL PROPUESTO. NO PÚBLICO. No exponer por las rutas wildcard del Gateway. Adopta S3-05 / #445 como referencia común. Esta entrega implementa el perfil interno v1 descrito en docs/architecture/quality-moderation-service-profile.md para consulta privada, APPROVE/REJECT y recibos. Su adopción se revisa en el PR de implementación; no se atribuye su aprobación a S3-05. Las restantes acciones del contrato son trabajo posterior. Configurar claves y restricciones de red antes de habilitar las rutas. Sin acceso a bases ajenas. Ver quality-publication.md para idempotencia, aplicación atómica y auditoría.",
+    "description": "CONTRATO FUNCIONAL PROPUESTO. NO PÚBLICO. No exponer por las rutas wildcard del Gateway. Adopta S3-05 / #445 como referencia común. Esta entrega implementa el perfil interno v1 descrito en docs/architecture/quality-moderation-service-profile.md para consulta privada, las seis acciones S3-04 y recibos. Su adopción se revisa en el PR de implementación; no se atribuye su aprobación a S3-05. Configurar claves y restricciones de red antes de habilitar las rutas. Sin acceso a bases ajenas. Ver quality-publication.md para idempotencia, aplicación atómica y auditoría.",
     "x-implemented-actions": [
       "APPROVE",
-      "REJECT"
+      "REJECT",
+      "RETIRE",
+      "REOPEN",
+      "VERIFY",
+      "REVOKE_VERIFICATION"
     ]
   },
   "servers": [
@@ -404,7 +408,7 @@
         "type": "http",
         "scheme": "bearer",
         "bearerFormat": "JWT",
-        "description": "Perfil interno v1 implementado para APPROVE/REJECT: JWT RS256 firmado por Quality con clave propia; iss/sub=quality-service, aud=material-service, exp-iat<=60 s, jti UUID, scope, actorId, actorRole, authorizedAt, resource y bodyHash. Aplicación/recibo requieren operationId. Ver docs/architecture/quality-moderation-service-profile.md. La adopción del perfil se revisa en este PR; no se atribuye a S3-05.",
+        "description": "Perfil interno v1 implementado para las seis acciones S3-04: JWT RS256 firmado por Quality con clave propia; iss/sub=quality-service, aud=material-service, exp-iat<=60 s, jti UUID, scope, actorId, actorRole, authorizedAt, resource y bodyHash. Aplicación/recibo requieren operationId. Ver docs/architecture/quality-moderation-service-profile.md. La adopción del perfil se revisa en este PR; no se atribuye a S3-05.",
         "x-agreement-status": "IMPLEMENTED_FOR_REVIEW"
       }
     },
