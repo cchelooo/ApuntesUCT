@@ -33,9 +33,9 @@ export function MaterialDetailRoute() {
 
   const canUploadVersion = Boolean(
     session &&
-      material &&
-      material.type !== 'LINK' &&
-      data?.uploaderId === session.user.id
+    material &&
+    material.type !== 'LINK' &&
+    data?.uploaderId === session.user.id
   );
 
   return (

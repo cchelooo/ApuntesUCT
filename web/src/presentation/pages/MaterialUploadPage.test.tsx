@@ -121,7 +121,9 @@ describe('Formulario de subida de material', () => {
 
     await waitFor(() =>
       expect(
-        screen.getByText('Material enviado a revisión (estado: PENDING_REVIEW). Aún no está publicado.')
+        screen.getByText(
+          'Material enviado a revisión (estado: PENDING_REVIEW). Aún no está publicado.'
+        )
       ).toBeInTheDocument()
     );
 
@@ -194,7 +196,9 @@ describe('Formulario de subida de material', () => {
       const errorAlert = await screen.findByRole('alert');
       expect(errorAlert).toHaveTextContent(visibleMessage);
       expect(
-        screen.queryByText('Material enviado a revisión (estado: PENDING_REVIEW). Aún no está publicado.')
+        screen.queryByText(
+          'Material enviado a revisión (estado: PENDING_REVIEW). Aún no está publicado.'
+        )
       ).not.toBeInTheDocument();
       expect(submitButton).toBeEnabled();
       expect(
@@ -205,7 +209,9 @@ describe('Formulario de subida de material', () => {
       await user.click(submitButton);
 
       expect(
-        await screen.findByText('Material enviado a revisión (estado: PENDING_REVIEW). Aún no está publicado.')
+        await screen.findByText(
+          'Material enviado a revisión (estado: PENDING_REVIEW). Aún no está publicado.'
+        )
       ).toBeInTheDocument();
       expect(screen.queryByRole('alert')).not.toBeInTheDocument();
       expect(postAttempts).toBe(2);
