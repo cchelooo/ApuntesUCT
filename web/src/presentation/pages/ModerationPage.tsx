@@ -20,6 +20,7 @@ import type { ModerationAction } from '../../domain/quality/moderation';
 import { ModerationRequestError } from '../../infrastructure/quality/moderationApi';
 import { Alert } from '../components/Alert';
 import { Button } from '../components/Button';
+import { ModerationPanel } from '../components/moderation/ModerationPanel';
 import { Spinner } from '../components/Spinner';
 
 function getErrorMessage(error: unknown): string {
@@ -29,6 +30,18 @@ function getErrorMessage(error: unknown): string {
 
 function errorAlert(error: unknown) {
   return <Alert variant="error" message={getErrorMessage(error)} />;
+}
+
+function safeExternalHref(value: string | null): string | null {
+  if (!value) return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'http:' || url.protocol === 'https:'
+      ? url.href
+      : null;
+  } catch {
+    return null;
+  }
 }
 
 export function ModerationPage() {
@@ -64,11 +77,21 @@ function ModerationQueue({
   page: number;
 }) {
   const navigate = useNavigate();
-  const { data, isPending, isError, error, isFetching } =
+  const { data, isPending, isError, error, isFetching, isPlaceholderData } =
     usePendingModerationMaterials(accessToken, page);
   const totalPages = data
     ? Math.max(1, Math.ceil(data.total / data.pageSize))
     : 1;
+
+  useEffect(() => {
+    if (data && !isFetching && !isPlaceholderData && page > totalPages) {
+      navigate(`/moderation?page=${totalPages}`, { replace: true });
+    }
+  }, [data, isFetching, isPlaceholderData, navigate, page, totalPages]);
+
+  const isPageOutOfRange = Boolean(
+    data && !isFetching && !isPlaceholderData && page > totalPages
+  );
 
   return (
     <section className="mx-auto max-w-5xl space-y-6 px-4 py-8 sm:px-6">
@@ -91,16 +114,24 @@ function ModerationQueue({
         </div>
       )}
       {isError && errorAlert(error)}
-      {!isPending && !isError && data?.items.length === 0 && (
-        <div className="rounded-xl border border-uct-border bg-catalog-paper p-6">
-          <h2 className="font-semibold text-uct-navy">
-            No hay materiales pendientes
-          </h2>
-          <p className="mt-1 text-sm text-catalog-ink/70">
-            La cola está vacía por ahora.
-          </p>
-        </div>
+      {isPageOutOfRange && (
+        <p role="status" className="text-sm text-catalog-ink/70">
+          La cola cambió. Volviendo a una página disponible…
+        </p>
       )}
+      {!isPending &&
+        !isError &&
+        !isPageOutOfRange &&
+        data?.items.length === 0 && (
+          <div className="rounded-xl border border-uct-border bg-catalog-paper p-6">
+            <h2 className="font-semibold text-uct-navy">
+              No hay materiales pendientes
+            </h2>
+            <p className="mt-1 text-sm text-catalog-ink/70">
+              La cola está vacía por ahora.
+            </p>
+          </div>
+        )}
       {data && data.items.length > 0 && (
         <>
           {isFetching && (
@@ -181,6 +212,13 @@ function ModerationDetail({
   const [rejectReason, setRejectReason] = useState('');
   const [operationId, setOperationId] = useState('');
   const [polling, setPolling] = useState(true);
+  const pendingDecision = useRef<{
+    materialId: string;
+    action: ModerationAction;
+    expectedRevision: number;
+    reason?: string;
+    idempotencyKey: string;
+  } | null>(null);
   const operation = useModerationOperation(accessToken, operationId, polling);
   const handledTerminalOperation = useRef('');
   const isSelfReview = material?.uploaderId === actorId;
@@ -208,21 +246,31 @@ function ModerationDetail({
     }
     const reason = rejectReason.trim();
     if (action === 'REJECT' && !reason) return;
-    decision.mutate(
-      {
-        materialId: material.id,
-        action,
-        expectedRevision: material.revision,
-        ...(action === 'REJECT' ? { reason } : {}),
-        idempotencyKey: crypto.randomUUID(),
+    const request = {
+      materialId: material.id,
+      action,
+      expectedRevision: material.revision,
+      ...(action === 'REJECT' ? { reason } : {}),
+    };
+    const previous = pendingDecision.current;
+    const idempotencyKey =
+      previous &&
+      previous.materialId === request.materialId &&
+      previous.action === request.action &&
+      previous.expectedRevision === request.expectedRevision &&
+      previous.reason === request.reason
+        ? previous.idempotencyKey
+        : crypto.randomUUID();
+    const submission = { ...request, idempotencyKey };
+    pendingDecision.current = submission;
+
+    decision.mutate(submission, {
+      onSuccess: (acceptedOperation) => {
+        pendingDecision.current = null;
+        setOperationId(acceptedOperation.id);
+        setPolling(acceptedOperation.state === 'PENDING_APPLICATION');
       },
-      {
-        onSuccess: (acceptedOperation) => {
-          setOperationId(acceptedOperation.id);
-          setPolling(acceptedOperation.state === 'PENDING_APPLICATION');
-        },
-      }
-    );
+    });
   };
 
   const versions = [...(material?.versions ?? [])].sort((a, b) => {
@@ -230,6 +278,7 @@ function ModerationDetail({
     if (b.id === material?.currentVersionId) return 1;
     return b.versionNumber - a.versionNumber;
   });
+  const externalHref = safeExternalHref(material?.externalLink ?? null);
 
   return (
     <section className="mx-auto max-w-4xl space-y-6 px-4 py-8 sm:px-6">
@@ -258,6 +307,23 @@ function ModerationDetail({
             <p className="whitespace-pre-wrap text-catalog-ink/80">
               {material.description || 'Sin descripción'}
             </p>
+            {material.externalLink && (
+              <p className="break-all text-sm">
+                Material externo:{' '}
+                {externalHref ? (
+                  <a
+                    href={externalHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="font-medium text-uct-blueDark underline"
+                  >
+                    {material.externalLink}
+                  </a>
+                ) : (
+                  <span>{material.externalLink}</span>
+                )}
+              </p>
+            )}
             <dl className="grid gap-3 rounded-xl border border-uct-border bg-catalog-paper p-5 text-sm sm:grid-cols-2">
               <div>
                 <dt className="font-semibold">Estado</dt>
@@ -289,7 +355,9 @@ function ModerationDetail({
             </h2>
             {versions.length === 0 ? (
               <p className="rounded-lg border border-uct-border bg-catalog-paper p-4 text-sm">
-                Este material no tiene un archivo asociado para descargar.
+                {material.materialType === 'LINK'
+                  ? 'Este material se revisa mediante el enlace externo.'
+                  : 'Este material no tiene un archivo asociado para descargar.'}
               </p>
             ) : (
               <ul className="space-y-2">
@@ -437,46 +505,13 @@ function ModerationDetail({
               isPendingReview &&
               operation.data?.state !== 'PENDING_APPLICATION' &&
               operation.data?.state !== 'APPLIED' && (
-                <div className="space-y-4">
-                  <Button
-                    disabled={decision.isPending || !material}
-                    onClick={() => submitDecision('APPROVE')}
-                  >
-                    {decision.isPending &&
-                    decision.variables?.action === 'APPROVE'
-                      ? 'Enviando aprobación…'
-                      : 'Aprobar material'}
-                  </Button>
-                  <div className="space-y-2">
-                    <label
-                      htmlFor="moderation-reason"
-                      className="block text-sm font-medium text-catalog-ink"
-                    >
-                      Motivo del rechazo (obligatorio)
-                    </label>
-                    <textarea
-                      id="moderation-reason"
-                      value={rejectReason}
-                      maxLength={2000}
-                      disabled={decision.isPending}
-                      onChange={(event) => setRejectReason(event.target.value)}
-                      rows={3}
-                      className="w-full rounded-md border border-uct-border bg-white p-3 text-sm focus:outline-hidden focus:ring-2 focus:ring-uct-blue"
-                    />
-                    <Button
-                      variant="danger"
-                      disabled={
-                        decision.isPending || rejectReason.trim().length === 0
-                      }
-                      onClick={() => submitDecision('REJECT')}
-                    >
-                      {decision.isPending &&
-                      decision.variables?.action === 'REJECT'
-                        ? 'Enviando rechazo…'
-                        : 'Rechazar material'}
-                    </Button>
-                  </div>
-                </div>
+                <ModerationPanel
+                  isSubmitting={decision.isPending}
+                  submittingAction={decision.variables?.action}
+                  rejectReason={rejectReason}
+                  onRejectReasonChange={setRejectReason}
+                  onSubmit={submitDecision}
+                />
               )}
           </section>
         </>
