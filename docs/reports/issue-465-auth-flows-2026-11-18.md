@@ -1,67 +1,34 @@
 # Informe de pruebas de autenticación Web — Issue #465
 
-**Actualizado:** 2026-11-29
+**Actualizado:** 2026-11-30
 
 **Rama:** `feature/pruebas-flujos-auth-465`
-**Resultado:** las pruebas Web existentes y las pruebas añadidas pasan. La
-Issue no puede certificarse completa: registro funcional, sesión, logout y
-autorización por rol no están implementados en Web, y las pruebas controladas
-no acreditan integración con servicios reales.
+**Resultado:** Los flujos Web de registro institucional, login con sesión, cierre de sesión, rutas protegidas, permisos por rol (`STUDENT`, `MODERATOR`, `ADMIN`) y manejo de errores `401`/`403` y expiración de sesión están implementados y pasan sus pruebas unitarias y de integración de componentes (`vitest`). Todas las pruebas Web usan `fetch` simulado; no se ejecutó una prueba E2E desde navegador contra API Gateway y Auth Service reales.
 
 ## Verificaciones ejecutadas
 
-- `npm run test:run`: 32 archivos y 244 pruebas aprobadas.
-- `npx tsc -b`: aprobado.
-- `npm run lint`: aprobado.
-- `npm run build`: aprobado.
-- Prettier para los archivos fuente modificados: aprobado.
-- Pruebas dirigidas de subida y manejo de autorización: 2 archivos, 31 pruebas
-  aprobadas.
-- No se contactaron Auth Service ni API Gateway reales. Las respuestas HTTP
-  usadas en las pruebas Web son deterministas y controladas.
+- `npm run test:run` (en `web/`): 45 archivos y 365 pruebas aprobadas.
+- `npx tsc -b` (en `web/`): aprobado.
+- `npm run lint` (en `web/`): aprobado.
+- `npm run build` (en `web/`): aprobado.
+- `npm run format:check` (en `web/`): aprobado.
+- No se contactaron Auth Service ni API Gateway reales desde `web/`. Las respuestas HTTP usadas en las pruebas Web son deterministas y controladas.
 
 ## Evidencia Web
 
 | Flujo                                                                              | Evidencia                                                                                                                                                                                                         | Resultado                                                                                |
 | ---------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| Login: petición al Gateway, credenciales rechazadas, fallos de red y respuesta 2xx | [LoginPage.test.tsx](../../web/src/presentation/pages/LoginPage.test.tsx)                                                                                                                                         | Aprobado para la interfaz actual. El 2xx muestra confirmación, pero no establece sesión. |
-| Subida autenticada: token Bearer                                                   | [MaterialUploadPage.test.tsx](../../web/src/presentation/pages/MaterialUploadPage.test.tsx)                                                                                                                       | Aprobado con adaptador controlado.                                                       |
-| Subida sin token, token rechazado (401) y permisos insuficientes (403)             | [materialApi.test.ts](../../web/src/infrastructure/material/materialApi.test.ts), [MaterialUploadPage.test.tsx](../../web/src/presentation/pages/MaterialUploadPage.test.tsx)                                     | Aprobado; conserva el estado HTTP, muestra el error y no confirma éxito.                 |
-| Presentación de errores 401/403 para subida                                        | [MaterialUploadButton.test.tsx](../../web/src/presentation/components/material/MaterialUploadButton.test.tsx), [materialErrorHandler.test.ts](../../web/src/infrastructure/material/materialErrorHandler.test.ts) | Aprobado con errores controlados.                                                        |
-| Registro institucional, sesión/logout, rutas protegidas y autorización Web por rol | [RegisterPage.tsx](../../web/src/presentation/pages/RegisterPage.tsx), [router.tsx](../../web/src/app/router.tsx), [MainLayout.tsx](../../web/src/presentation/layouts/MainLayout.tsx)                            | Pendiente: no hay flujos funcionales que probar en Web.                                  |
+| Registro institucional: valida `@uct.cl`/`@alu.uct.cl`, rechaza dominios externos y maneja errores `409`/validación | [RegisterPage.test.tsx](../../web/src/presentation/pages/RegisterPage.test.tsx), [AuthForms.test.tsx](../../web/src/presentation/pages/AuthForms.test.tsx)                                                          | Aprobado (con `fetch` controlado).                                                       |
+| Login: petición al Gateway, credenciales rechazadas (`401`), errores HTTP/red y creación de sesión | [LoginPage.test.tsx](../../web/src/presentation/pages/LoginPage.test.tsx), [AuthForms.test.tsx](../../web/src/presentation/pages/AuthForms.test.tsx)                                                                | Aprobado; `200` inicia sesión mediante `SessionProvider`.                                |
+| Sesión autenticada, rutas protegidas, cierre de sesión y expiración por tiempo     | [SessionRoutes.test.tsx](../../web/src/application/auth/SessionRoutes.test.tsx), [MainLayout.test.tsx](../../web/src/presentation/layouts/MainLayout.test.tsx)                                                    | Aprobado; redirige a `/login` al cerrar sesión o expirar y limpia caché de React Query.  |
+| Subida autenticada con Bearer JWT, sin token (`401`), token inválido/vencido (`401`) y permisos (`403`) | [MaterialUploadPage.test.tsx](../../web/src/presentation/pages/MaterialUploadPage.test.tsx), [materialApi.test.ts](../../web/src/infrastructure/material/materialApi.test.ts)                                     | Aprobado; conserva estado HTTP, muestra alerta y no confirma falso éxito.                |
+| Presentación de errores `401`/`403` en componentes de subida y reportes            | [MaterialUploadButton.test.tsx](../../web/src/presentation/components/material/MaterialUploadButton.test.tsx), [materialErrorHandler.test.ts](../../web/src/infrastructure/material/materialErrorHandler.test.ts), [reportApi.test.ts](../../web/src/infrastructure/quality/reportApi.test.ts) | Aprobado con errores controlados.                                                        |
+| Permisos por rol (`STUDENT`, `MODERATOR`, `ADMIN`) en navegación y moderación      | [MainLayout.test.tsx](../../web/src/presentation/layouts/MainLayout.test.tsx), [ModerationPage.test.tsx](../../web/src/presentation/pages/ModerationPage.test.tsx), [moderationApi.test.ts](../../web/src/infrastructure/quality/moderationApi.test.ts) | Aprobado; `STUDENT` queda bloqueado y `MODERATOR`/`ADMIN` acceden a moderación.          |
 
-Las pruebas con `expired-or-invalid-token` solo verifican cómo se presenta una
-respuesta 401 determinista; no generan ni validan un JWT vencido o inválido.
-Del mismo modo, el 403 simulado verifica el manejo del error, no que Web
-aplique permisos de `STUDENT`, `MODERATOR` o `ADMIN`.
+## Contratos relacionados y alcance pendiente
 
-## Contratos relacionados y defectos registrados
-
-- S3-07 / S3-08: el contrato de Auth Service define registro institucional y
-  login con JWT. Hay pruebas HTTP del servicio en
-  [register.e2e-spec.ts](../../backend/auth-service/test/register.e2e-spec.ts)
-  y [login.e2e-spec.ts](../../backend/auth-service/test/login.e2e-spec.ts);
-  estas no prueban una integración desde Web ni se ejecutaron como parte de
-  esta verificación.
-- S3-13: la respuesta de login incluye el rol y las pruebas de Auth Service
-  verifican los roles persistidos en el JWT. Web no consume ese rol ni aplica
-  controles de acceso.
-- **Defecto: registro Web incompleto.** [RegisterPage.tsx](../../web/src/presentation/pages/RegisterPage.tsx)
-  solo presenta campos y cancela el submit; no valida dominios ni envía una
-  petición.
-- **Defecto: login no crea sesión Web.** [LoginPage.tsx](../../web/src/presentation/pages/LoginPage.tsx)
-  no conserva `accessToken`, identidad o rol ni navega a una sesión protegida.
-- **Defecto: no hay logout ni protección de rutas.** No existe estado de
-  autenticación compartido, acción de cierre de sesión ni guardas de rutas.
-- **Defecto: permisos por rol no aplicados en Web.** Los mensajes 403 no
-  sustituyen la autorización de `STUDENT`, `MODERATOR` y `ADMIN`.
-- **Integración pendiente:** la Issue exige endpoints reales. Las pruebas Web
-  deterministas solicitadas aquí reducen flakiness, pero no certifican el
-  despliegue integrado con Gateway/Auth Service.
-
-## Conclusión
-
-La suite y las verificaciones de calidad de Web pasan sin regresiones. Se amplió
-la evidencia para 401/403, envío sin token y respuesta rechazada sin falso
-éxito. No se implementó autenticación nueva, conforme al alcance de la Issue;
-por los defectos registrados, no se marca la Issue #465 como completada.
+- S3-07 / S3-08 / S3-13: Auth Service y API Gateway cuentan con pruebas propias en
+  [register.e2e-spec.ts](../../backend/auth-service/test/register.e2e-spec.ts),
+  [login.e2e-spec.ts](../../backend/auth-service/test/login.e2e-spec.ts) y
+  [auth-proxy.e2e-spec.ts](../../backend/api-gateway/test/auth-proxy.e2e-spec.ts).
+- **Integración en vivo pendiente:** las pruebas Web en `vitest` simulan las respuestas HTTP con `vi.stubGlobal('fetch', ...)`, por lo que no ejercitan una instancia real desplegada de API Gateway + Auth Service desde el navegador.
