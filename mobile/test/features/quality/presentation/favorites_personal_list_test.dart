@@ -1237,7 +1237,14 @@ void main() {
       expect(loaded.items.first.title, 'Material guardado');
 
       // 2. El 404 de mat2 se refleja en su tarjeta sin esperar a mat1.
-      await Future<void>.delayed(const Duration(milliseconds: 10));
+      for (var i = 0; i < 50; i++) {
+        final current = container
+            .read(favoritesProvider)
+            .items
+            .firstWhere((item) => item.materialId == mat2Uuid);
+        if (!current.available) break;
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
       final after404 = container.read(favoritesProvider);
       final item2 = after404.items.firstWhere((i) => i.materialId == mat2Uuid);
       expect(item2.available, isFalse);
@@ -1282,6 +1289,184 @@ void main() {
         (i) => i.materialId == mat2Uuid,
       );
       expect(item2Final.available, isFalse);
+    });
+
+    test('Regresión recuperación tras 404 al refrescar: si Quality sigue devolviendo available: true y el detalle deja de dar 404, la tarjeta se recupera al refrescar', () async {
+      var mat2NotFound = true;
+      final adapter = _FavoritesListGatewayAdapter()
+        ..handler = (options) async {
+          if (options.method == 'GET' &&
+              options.path == '/quality/favorites/me') {
+            return ResponseBody.fromString(
+              jsonEncode({
+                'items': [
+                  {
+                    'id': fav2Uuid,
+                    'materialId': mat2Uuid,
+                    'createdAt': '2026-11-28T18:05:00Z',
+                    'available': true,
+                  },
+                ],
+                'page': 1,
+                'pageSize': 20,
+                'total': 1,
+              }),
+              200,
+              headers: {
+                Headers.contentTypeHeader: [Headers.jsonContentType],
+              },
+            );
+          }
+          if (options.method == 'GET' &&
+              options.path == '/materials/$mat2Uuid') {
+            if (mat2NotFound) {
+              return ResponseBody.fromString(
+                jsonEncode({
+                  'statusCode': 404,
+                  'message': 'Material no encontrado',
+                }),
+                404,
+                headers: {
+                  Headers.contentTypeHeader: [Headers.jsonContentType],
+                },
+              );
+            }
+            return ResponseBody.fromString(
+              jsonEncode({
+                'id': mat2Uuid,
+                'title': 'Laboratorio de Bases de Datos Recuperado',
+                'description': 'Material republicado.',
+                'subjectId': '33333333-3333-4333-8333-333333333333',
+                'subjectName': 'Bases de Datos',
+                'careerName': 'Ingeniería Civil Informática',
+                'materialType': 'DOCUMENT',
+                'academicYear': 2025,
+                'status': 'PUBLISHED',
+                'verified': true,
+                'createdAt': '2026-11-25T11:00:00Z',
+                'currentVersion': null,
+              }),
+              200,
+              headers: {
+                Headers.contentTypeHeader: [Headers.jsonContentType],
+              },
+            );
+          }
+          throw StateError(
+            'Petición inesperada: ${options.method} ${options.path}',
+          );
+        };
+
+      final container = await createSessionContainer(adapter);
+      final sub = container.listen(favoritesProvider, (_, _) {});
+      addTearDown(sub.close);
+      final notifier = container.read(favoritesProvider.notifier);
+
+      // 1. Primera carga: detalle da 404 y la tarjeta queda marcada como no disponible.
+      await notifier.loadFavorites();
+      await notifier.detailEnrichmentDone;
+      final initialItem = container.read(favoritesProvider).items.single;
+      expect(initialItem.available, isFalse);
+      expect(initialItem.title, 'Material no disponible');
+
+      // 2. El material vuelve a estar disponible en GET /materials/:id y el usuario refresca.
+      mat2NotFound = false;
+      await notifier.refresh();
+      await notifier.detailEnrichmentDone;
+
+      final recoveredItem = container.read(favoritesProvider).items.single;
+      expect(recoveredItem.available, isTrue);
+      expect(recoveredItem.title, 'Laboratorio de Bases de Datos Recuperado');
+      expect(recoveredItem.subjectName, 'Bases de Datos');
+    });
+
+    test('Regresión recuperación tras 404 al refrescar: si Quality sigue devolviendo available: true y el detalle deja de dar 404, la tarjeta se recupera al refrescar', () async {
+      var mat2NotFound = true;
+      final adapter = _FavoritesListGatewayAdapter()
+        ..handler = (options) async {
+          if (options.method == 'GET' &&
+              options.path == '/quality/favorites/me') {
+            return ResponseBody.fromString(
+              jsonEncode({
+                'items': [
+                  {
+                    'id': fav2Uuid,
+                    'materialId': mat2Uuid,
+                    'createdAt': '2026-11-28T18:05:00Z',
+                    'available': true,
+                  },
+                ],
+                'page': 1,
+                'pageSize': 20,
+                'total': 1,
+              }),
+              200,
+              headers: {
+                Headers.contentTypeHeader: [Headers.jsonContentType],
+              },
+            );
+          }
+          if (options.method == 'GET' &&
+              options.path == '/materials/$mat2Uuid') {
+            if (mat2NotFound) {
+              return ResponseBody.fromString(
+                jsonEncode({
+                  'statusCode': 404,
+                  'message': 'Material no encontrado',
+                }),
+                404,
+                headers: {
+                  Headers.contentTypeHeader: [Headers.jsonContentType],
+                },
+              );
+            }
+            return ResponseBody.fromString(
+              jsonEncode({
+                'id': mat2Uuid,
+                'title': 'Laboratorio de Bases de Datos Recuperado',
+                'description': 'Material republicado.',
+                'subjectId': '33333333-3333-4333-8333-333333333333',
+                'subjectName': 'Bases de Datos',
+                'careerName': 'Ingeniería Civil Informática',
+                'materialType': 'DOCUMENT',
+                'academicYear': 2025,
+                'status': 'PUBLISHED',
+                'verified': true,
+                'createdAt': '2026-11-25T11:00:00Z',
+                'currentVersion': null,
+              }),
+              200,
+              headers: {
+                Headers.contentTypeHeader: [Headers.jsonContentType],
+              },
+            );
+          }
+          throw StateError(
+            'Petición inesperada: ${options.method} ${options.path}',
+          );
+        };
+
+      final container = await createSessionContainer(adapter);
+      final sub = container.listen(favoritesProvider, (_, _) {});
+      addTearDown(sub.close);
+      final notifier = container.read(favoritesProvider.notifier);
+
+      // 1. Primera carga: detalle da 404 y la tarjeta queda marcada como no disponible.
+      await notifier.loadFavorites();
+      await notifier.detailEnrichmentDone;
+      final initialItem = container.read(favoritesProvider).items.single;
+      expect(initialItem.available, isFalse);
+      expect(initialItem.title, 'Material no disponible');
+
+      // 2. El material vuelve a estar disponible en GET /materials/:id y el usuario refresca.
+      mat2NotFound = false;
+      await notifier.refresh();
+      await notifier.detailEnrichmentDone;
+
+      final recoveredItem = container.read(favoritesProvider).items.single;
+      expect(recoveredItem.available, isTrue);
+      expect(recoveredItem.title, 'Laboratorio de Bases de Datos Recuperado');
+      expect(recoveredItem.subjectName, 'Bases de Datos');
     });
   });
 }
