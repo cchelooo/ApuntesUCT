@@ -3,6 +3,7 @@ import 'package:apuntesuct_mobile/features/materials/data/material_file_handler.
 import 'package:apuntesuct_mobile/features/materials/domain/models/material_detail.dart';
 import 'package:apuntesuct_mobile/features/materials/domain/models/material_version.dart';
 import 'package:apuntesuct_mobile/features/materials/presentation/providers/material_download_provider.dart';
+import 'package:apuntesuct_mobile/features/materials/presentation/screens/material_pdf_preview_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -87,6 +88,7 @@ class _MaterialVersionHistoryState
     if (error is ApiException) {
       return switch (error.statusCode) {
         401 => 'Tu sesión no es válida. Vuelve a iniciar sesión.',
+        403 => 'No tienes permisos para descargar esta versión.',
         404 => 'Esa versión ya no está disponible.',
         502 || 503 => 'El servicio no está disponible. Intenta nuevamente.',
         _ => error.message,
@@ -131,6 +133,19 @@ class _MaterialVersionHistoryState
                     isCurrent: i == 0,
                     isBusy: _busyVersionId == _ordered[i].id,
                     busyAny: _busyVersionId != null,
+                    onPreview: _ordered[i].isPdf
+                        ? () => Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => MaterialPdfPreviewScreen(
+                                materialId: widget.materialId,
+                                versionId: _ordered[i].id,
+                                title:
+                                    '${widget.detail.summary.title} (v${_ordered[i].versionNumber})',
+                                fileName: _ordered[i].originalFileName,
+                              ),
+                            ),
+                          )
+                        : null,
                     onDownload: () => _download(_ordered[i]),
                   ),
                   if (i < _ordered.length - 1) const Divider(height: 1),
@@ -179,6 +194,7 @@ class _VersionRow extends StatelessWidget {
     required this.isCurrent,
     required this.isBusy,
     required this.busyAny,
+    this.onPreview,
     required this.onDownload,
   });
 
@@ -186,6 +202,7 @@ class _VersionRow extends StatelessWidget {
   final bool isCurrent;
   final bool isBusy;
   final bool busyAny;
+  final VoidCallback? onPreview;
   final VoidCallback onDownload;
 
   @override
@@ -268,6 +285,13 @@ class _VersionRow extends StatelessWidget {
               ],
             ),
           ),
+          if (onPreview != null)
+            IconButton(
+              key: ValueKey('preview-version-${version.id}'),
+              tooltip: 'Previsualizar versión ${version.versionNumber}',
+              onPressed: busyAny ? null : onPreview,
+              icon: const Icon(Icons.picture_as_pdf_outlined),
+            ),
           if (isBusy)
             const SizedBox.square(
               dimension: 22,

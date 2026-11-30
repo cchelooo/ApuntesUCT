@@ -119,6 +119,14 @@ class _DummyMaterialRepository implements MaterialRepository {
   Future<MaterialDownload> download(String materialId, {String? versionId}) =>
       throw UnimplementedError();
   @override
+  Future<MaterialDownload> preview(
+    String materialId, {
+    String? versionId,
+    bool admin = false,
+    CancelToken? cancelToken,
+    ProgressCallback? onReceiveProgress,
+  }) => throw UnimplementedError();
+  @override
   Future<MaterialVersion> createVersion(
     String materialId,
     MaterialSource source, {
