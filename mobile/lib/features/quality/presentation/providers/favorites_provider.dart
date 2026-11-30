@@ -560,6 +560,7 @@ class FavoritesNotifier extends Notifier<FavoritesState> {
       if (!isCurrent()) return;
       if (_isNotFoundError(error)) {
         // El material ya no existe o dejó de ser público: reflejarlo en su tarjeta.
+        _knownSummaries.remove(materialId);
         _unavailableMaterialIds.add(materialId);
         _refreshItemFor(materialId);
       }
@@ -752,6 +753,12 @@ class FavoritesNotifier extends Notifier<FavoritesState> {
     // las mutaciones que se confirmen mientras este GET esté en vuelo.
     _confirmedAdded.clear();
     _confirmedRemoved.clear();
+    // Al recargar o refrescar el listado, limpiar 404 previos para reconsultar detalles si Quality indica available: true.
+    _detailCancelToken?.cancel();
+    _detailCancelToken = null;
+    _detailRequestsInFlight.clear();
+    _unavailableMaterialIds.clear();
+    _detailEnrichment = Future<void>.value();
 
     state = state.copyWith(
       status: FavoritesStatus.loading,
@@ -903,6 +910,12 @@ class FavoritesNotifier extends Notifier<FavoritesState> {
           ref.read(sessionRevisionProvider) != revision ||
           readActiveQualityUserId(ref) != userId) {
         return;
+      }
+
+      for (final fav in pageResult.items) {
+        if (fav.available) {
+          _unavailableMaterialIds.remove(fav.materialId);
+        }
       }
 
       final mergedItems = _composeServerPageItems(
@@ -1089,6 +1102,7 @@ class FavoritesNotifier extends Notifier<FavoritesState> {
     _submittingRevision = null;
     _confirmedAdded.clear();
     _confirmedRemoved.clear();
+    _resetDetailEnrichment();
     _sessionRemovedMaterialIds.clear();
     _trackedUserId = null;
     state = const FavoritesState(
