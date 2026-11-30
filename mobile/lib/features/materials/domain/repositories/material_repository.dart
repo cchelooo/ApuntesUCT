@@ -11,7 +11,10 @@ abstract interface class MaterialRepository
     implements MaterialListingRepository {
   @override
   Future<MaterialPage> list({int page = 1, int pageSize = 10});
-  Future<MaterialDetail> getDetail(String materialId);
+  Future<MaterialDetail> getDetail(
+    String materialId, {
+    CancelToken? cancelToken,
+  });
   Future<MaterialDetail> upload(UploadMaterialRequest request);
   Future<MaterialDownload> download(String materialId, {String? versionId});
   Future<MaterialVersion> createVersion(
