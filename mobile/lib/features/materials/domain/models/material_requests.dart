@@ -1,4 +1,5 @@
 import 'academic_reference.dart';
+export 'search_sort_option.dart';
 
 /// Entradas del dominio, sin archivos de Flutter ni multipart de Dio.
 sealed class MaterialSource {
@@ -85,4 +86,38 @@ class MaterialSearchQuery {
     this.sortBy,
     this.order,
   });
+
+  MaterialSearchQuery copyWith({
+    String? text,
+    String? universityId,
+    bool clearUniversityId = false,
+    String? careerId,
+    bool clearCareerId = false,
+    String? subjectId,
+    bool clearSubjectId = false,
+    String? professorId,
+    bool clearProfessorId = false,
+    int? year,
+    bool clearYear = false,
+    String? type,
+    bool clearType = false,
+    String? sortBy,
+    bool clearSortBy = false,
+    String? order,
+    bool clearOrder = false,
+  }) {
+    return MaterialSearchQuery(
+      text: text ?? this.text,
+      universityId: clearUniversityId
+          ? null
+          : (universityId ?? this.universityId),
+      careerId: clearCareerId ? null : (careerId ?? this.careerId),
+      subjectId: clearSubjectId ? null : (subjectId ?? this.subjectId),
+      professorId: clearProfessorId ? null : (professorId ?? this.professorId),
+      year: clearYear ? null : (year ?? this.year),
+      type: clearType ? null : (type ?? this.type),
+      sortBy: clearSortBy ? null : (sortBy ?? this.sortBy),
+      order: clearOrder ? null : (order ?? this.order),
+    );
+  }
 }

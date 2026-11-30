@@ -5,6 +5,7 @@ import type {
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   createMaterial,
+  createMaterialVersion,
   downloadMaterial,
   fetchMaterial,
   fetchMaterials,
@@ -261,8 +262,13 @@ describe('materialApi', () => {
 
     it('envía FormData directamente vía POST al endpoint de materiales', async () => {
       vi.stubEnv('VITE_API_URL', GATEWAY);
-      const mockResult = { id: 'mat-100', status: 'uploaded' };
-      const fetchMock = vi.fn().mockResolvedValue(Response.json(mockResult));
+      const mockResult = {
+        ...createdResponse,
+        data: { ...createdResponse.data, id: 'mat-100' },
+      };
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValue(Response.json(mockResult, { status: 201 }));
       vi.stubGlobal('fetch', fetchMock);
 
       const formData = new FormData();
@@ -287,8 +293,13 @@ describe('materialApi', () => {
 
     it('construye FormData a partir de objeto UploadMaterialInput antes de enviarlo vía POST', async () => {
       vi.stubEnv('VITE_API_URL', GATEWAY);
-      const mockResult = { id: 'mat-200' };
-      const fetchMock = vi.fn().mockResolvedValue(Response.json(mockResult));
+      const mockResult = {
+        ...createdResponse,
+        data: { ...createdResponse.data, id: 'mat-200' },
+      };
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValue(Response.json(mockResult, { status: 201 }));
       vi.stubGlobal('fetch', fetchMock);
 
       const file = new File(['doc'], 'resumen.docx', {
@@ -379,6 +390,114 @@ describe('materialApi', () => {
         isNetworkError: true,
         message: 'Fallo de red al subir el material',
       });
+    });
+
+    it.each([
+      'PUBLISHED',
+      'REJECTED',
+      'UNKNOWN',
+      'pending_review',
+      ' PENDING_REVIEW ',
+      '',
+      null,
+      123,
+    ])('rechaza una respuesta 201 con estado %j', async (status) => {
+      vi.stubEnv('VITE_API_URL', GATEWAY);
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValue(
+          Response.json(
+            { ...createdResponse, data: { ...createdResponse.data, status } },
+            { status: 201 }
+          )
+        );
+      vi.stubGlobal('fetch', fetchMock);
+
+      await expect(uploadMaterial(new FormData())).rejects.toBeInstanceOf(
+        MaterialRequestError
+      );
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('rechaza una respuesta 201 sin identificador o estado válido', async () => {
+      vi.stubEnv('VITE_API_URL', GATEWAY);
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(Response.json({}, { status: 201 }))
+        .mockResolvedValueOnce(
+          Response.json({ data: { id: 'mat-1' } }, { status: 201 })
+        );
+      vi.stubGlobal('fetch', fetchMock);
+
+      const formData = new FormData();
+      formData.append('title', 'Sin cuerpo válido');
+
+      await expect(uploadMaterial(formData)).rejects.toBeInstanceOf(
+        MaterialRequestError
+      );
+      await expect(uploadMaterial(formData)).rejects.toBeInstanceOf(
+        MaterialRequestError
+      );
+    });
+  });
+
+  describe('createMaterialVersion', () => {
+    it('envía Authorization Bearer cuando se proporciona accessToken', async () => {
+      vi.stubEnv('VITE_API_URL', GATEWAY);
+      const versionResponse = {
+        id: 'ver-2',
+        versionNumber: 2,
+        originalFilename: 'apunte-v2.pdf',
+        mimeType: 'application/pdf',
+        fileSize: '1024',
+        createdAt: '2026-10-19T12:00:00.000Z',
+      };
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValue(Response.json(versionResponse, { status: 201 }));
+      vi.stubGlobal('fetch', fetchMock);
+
+      const file = new File(['pdf'], 'apunte-v2.pdf', {
+        type: 'application/pdf',
+      });
+      const result = await createMaterialVersion('mat-1', file, {
+        accessToken: 'jwt-version-token',
+      });
+
+      expect(result).toEqual(versionResponse);
+      const [url, options] = fetchMock.mock.calls[0] as [string, RequestInit];
+      expect(url).toBe('https://gateway.test/api/v1/materials/mat-1/versions');
+      expect(options.method).toBe('POST');
+      expect(options.headers).toEqual({
+        Authorization: 'Bearer jwt-version-token',
+      });
+      expect(options.body).toBeInstanceOf(FormData);
+    });
+
+    it('propaga MaterialRequestError con status 401 y 403 sin reintentar', async () => {
+      vi.stubEnv('VITE_API_URL', GATEWAY);
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(
+          Response.json({ message: 'No autorizado' }, { status: 401 })
+        )
+        .mockResolvedValueOnce(
+          Response.json({ message: 'No eres el autor' }, { status: 403 })
+        );
+      vi.stubGlobal('fetch', fetchMock);
+
+      const file = new File(['pdf'], 'apunte-v2.pdf', {
+        type: 'application/pdf',
+      });
+      await expect(createMaterialVersion('mat-1', file)).rejects.toMatchObject({
+        status: 401,
+      });
+      await expect(
+        createMaterialVersion('mat-1', file, { accessToken: 'other-user' })
+      ).rejects.toMatchObject({
+        status: 403,
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
     });
   });
 });

@@ -9,10 +9,25 @@ import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { SessionContext } from '../../application/auth/session';
+import type { LoginResponse } from '../../domain/auth/auth';
 import { MaterialDetailRoute } from './MaterialDetailRoute';
 
 const GATEWAY = 'https://gateway.test/api/v1';
 const MATERIAL_ID = '11111111-1111-4111-8111-111111111111';
+const AUTHOR_ID = '33333333-3333-4333-8333-333333333333';
+const authorSession: LoginResponse = {
+  accessToken: 'jwt-author-token',
+  tokenType: 'Bearer',
+  expiresIn: 3600,
+  user: {
+    id: AUTHOR_ID,
+    name: 'Autor Material',
+    email: 'autor@alu.uct.cl',
+    role: 'STUDENT',
+    active: true,
+  },
+};
 const fetchMock = vi.fn();
 const originalCreateObjectURL = URL.createObjectURL;
 const originalRevokeObjectURL = URL.revokeObjectURL;
@@ -77,21 +92,30 @@ function callsTo(suffix: RegExp): string[] {
     .filter((url) => suffix.test(new URL(url).pathname));
 }
 
-function renderRoute(path: string) {
+function renderRoute(path: string, session: LoginResponse | null = null) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={[path]}>
-        <Routes>
-          <Route
-            path="/material/:materialId"
-            element={<MaterialDetailRoute />}
-          />
-          <Route path="/catalog" element={<p>Catálogo</p>} />
-        </Routes>
-      </MemoryRouter>
+      <SessionContext.Provider
+        value={{
+          session,
+          notice: '',
+          startSession: vi.fn(),
+          logout: vi.fn(),
+        }}
+      >
+        <MemoryRouter initialEntries={[path]}>
+          <Routes>
+            <Route
+              path="/material/:materialId"
+              element={<MaterialDetailRoute />}
+            />
+            <Route path="/catalog" element={<p>Catálogo</p>} />
+          </Routes>
+        </MemoryRouter>
+      </SessionContext.Provider>
     </QueryClientProvider>
   );
 }
@@ -210,8 +234,6 @@ describe('versionado de materiales', () => {
     fetchMock.mockReset();
     vi.stubGlobal('fetch', fetchMock);
     vi.stubEnv('VITE_API_URL', GATEWAY);
-    vi.stubEnv('DEV', true);
-    vi.stubEnv('VITE_MATERIAL_VERSION_UPLOAD_ENABLED', 'true');
     URL.createObjectURL = vi.fn(() => 'blob:mock');
     URL.revokeObjectURL = vi.fn();
     vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(
@@ -233,8 +255,8 @@ describe('versionado de materiales', () => {
     originalFilename: 'nuevo.pdf',
   };
 
-  async function openForm() {
-    renderRoute(`/material/${MATERIAL_ID}`);
+  async function openForm(session: LoginResponse | null = authorSession) {
+    renderRoute(`/material/${MATERIAL_ID}`, session);
     await userEvent.click(
       await screen.findByRole('button', { name: 'Subir nueva versión' })
     );
@@ -296,7 +318,9 @@ describe('versionado de materiales', () => {
     )![1];
     expect(options.method).toBe('POST');
     expect(Array.from(options.body.keys())).toEqual(['file']);
-    expect(options.headers).toBeUndefined();
+    expect(options.headers).toEqual({
+      Authorization: 'Bearer jwt-author-token',
+    });
     uploaded = true;
     finish(json(v2, 201));
     expect(
@@ -381,15 +405,53 @@ describe('versionado de materiales', () => {
       expect(
         screen.getByRole('button', { name: 'Confirmar subida' })
       ).toBeEnabled();
+      expect(callsTo(/versions$/)).toHaveLength(1);
     }
   );
 
-  it.each(['LINK', 'production', 'disabled'])(
+  it.each([
+    [
+      401,
+      'Debes iniciar sesión para subir una nueva versión. Por favor, autentícate para continuar.',
+    ],
+    [403, 'Solo el autor del material puede subir una nueva versión.'],
+  ])(
+    'muestra el mensaje claro de error HTTP %s sin reintentar',
+    async (status, expectedMessage) => {
+      fetchMock.mockImplementation((input: RequestInfo | URL) => {
+        const path = new URL(String(input)).pathname;
+        return Promise.resolve(
+          path.endsWith('/versions')
+            ? json({}, status)
+            : path.endsWith(MATERIAL_ID)
+              ? json(contract())
+              : json([])
+        );
+      });
+      const input = await openForm();
+      await userEvent.upload(input, new File(['pdf'], 'apunte.pdf'));
+      await userEvent.click(
+        screen.getByRole('button', { name: 'Confirmar subida' })
+      );
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        expectedMessage
+      );
+      expect(callsTo(/versions$/)).toHaveLength(1);
+    }
+  );
+
+  it.each(['LINK', 'guest', 'non-author'])(
     'oculta la subida para %s',
     async (mode) => {
-      if (mode === 'production') vi.stubEnv('DEV', false);
-      if (mode === 'disabled')
-        vi.stubEnv('VITE_MATERIAL_VERSION_UPLOAD_ENABLED', 'false');
+      const session =
+        mode === 'guest'
+          ? null
+          : mode === 'non-author'
+            ? {
+                ...authorSession,
+                user: { ...authorSession.user, id: 'other-user-id' },
+              }
+            : authorSession;
       mockApi(() =>
         json(
           contract(
@@ -399,11 +461,131 @@ describe('versionado de materiales', () => {
           )
         )
       );
-      renderRoute(`/material/${MATERIAL_ID}`);
+      renderRoute(`/material/${MATERIAL_ID}`, session);
       await screen.findByText('Certamen 1');
       expect(
         screen.queryByRole('button', { name: 'Subir nueva versión' })
       ).not.toBeInTheDocument();
+    }
+  );
+});
+
+describe('reportes y PDF desde el detalle real', () => {
+  beforeEach(() => {
+    fetchMock.mockReset();
+    vi.stubGlobal('fetch', fetchMock);
+    vi.stubEnv('VITE_API_URL', GATEWAY);
+    URL.createObjectURL = vi.fn(() => 'blob:preview');
+    URL.revokeObjectURL = vi.fn();
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    URL.createObjectURL = originalCreateObjectURL;
+    URL.revokeObjectURL = originalRevokeObjectURL;
+  });
+
+  it.each([201, 200, 409, 403])(
+    'reporte HTTP %s conserva el material consultado y no envía retiros',
+    async (status) => {
+      fetchMock.mockImplementation((input: RequestInfo | URL) => {
+        const path = new URL(String(input)).pathname;
+        if (path.endsWith('/reports'))
+          return Promise.resolve(
+            json(
+              { id: '77777777-7777-4777-8777-777777777777', status: 'OPEN' },
+              status
+            )
+          );
+        if (path.endsWith(MATERIAL_ID))
+          return Promise.resolve(json(contract()));
+        return Promise.resolve(json([]));
+      });
+      renderRoute(`/material/${MATERIAL_ID}`, authorSession);
+      await screen.findByRole('heading', { name: 'Certamen 1' });
+      await userEvent.click(
+        screen.getByRole('button', { name: 'Reportar problema' })
+      );
+      await userEvent.selectOptions(
+        screen.getByLabelText('Motivo del reporte'),
+        'broken-link'
+      );
+      await userEvent.click(
+        screen.getByRole('button', { name: 'Enviar reporte' })
+      );
+      if (status < 300)
+        expect(await screen.findByRole('status')).toHaveTextContent(
+          'El reporte fue enviado correctamente.'
+        );
+      else {
+        expect(await screen.findByRole('alert')).toHaveTextContent(
+          'No se pudo enviar el reporte'
+        );
+        expect(
+          screen.queryByText('El reporte fue enviado correctamente.')
+        ).not.toBeInTheDocument();
+      }
+      const writes = fetchMock.mock.calls.filter(
+        ([, init]) => init?.method && init.method !== 'GET'
+      );
+      expect(writes).toHaveLength(1);
+      const [url, init] = writes[0];
+      expect(url).toBe(`${GATEWAY}/quality/materials/${MATERIAL_ID}/reports`);
+      expect(init.method).toBe('POST');
+      expect(init.headers.Authorization).toBe('Bearer jwt-author-token');
+      expect(init.headers['Idempotency-Key']).toMatch(
+        /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i
+      );
+      expect(JSON.parse(init.body)).toEqual({ reason: 'BROKEN_RESOURCE' });
+      expect(
+        screen.getByRole('heading', { name: 'Certamen 1' })
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole('button', { name: 'Descargar material' })
+      ).toBeEnabled();
+    }
+  );
+
+  it.each([200, 401, 403, 404, 500])(
+    'previsualiza mediante HTTP %s y ofrece descarga cuando falla',
+    async (status) => {
+      fetchMock.mockImplementation((input: RequestInfo | URL) => {
+        const path = new URL(String(input)).pathname;
+        if (path.endsWith('/preview'))
+          return Promise.resolve(
+            new Response(status === 200 ? '%PDF-1.7' : '', {
+              status,
+              headers: { 'Content-Type': 'application/pdf' },
+            })
+          );
+        if (path.endsWith(MATERIAL_ID))
+          return Promise.resolve(json(contract()));
+        return Promise.resolve(json([]));
+      });
+      renderRoute(`/material/${MATERIAL_ID}`);
+      await userEvent.click(
+        await screen.findByRole('button', { name: 'Previsualizar PDF' })
+      );
+      if (status === 200)
+        expect(
+          await screen.findByTitle('Previsualización del material')
+        ).toHaveAttribute('src', 'blob:preview');
+      else {
+        await screen.findByRole('alert');
+        expect(
+          screen.queryByTitle('Previsualización del material')
+        ).not.toBeInTheDocument();
+        expect(
+          screen.getByRole('link', { name: 'Descargar PDF' })
+        ).toHaveAttribute(
+          'href',
+          `${GATEWAY}/materials/${MATERIAL_ID}/download`
+        );
+      }
+      expect(callsTo(/preview$/)).toEqual([
+        `${GATEWAY}/materials/${MATERIAL_ID}/preview?versionId=22222222-2222-4222-8222-222222222222`,
+      ]);
     }
   );
 });

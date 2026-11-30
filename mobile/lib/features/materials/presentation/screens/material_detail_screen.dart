@@ -6,12 +6,16 @@ import 'package:apuntesuct_mobile/core/errors/api_exception.dart';
 import 'package:apuntesuct_mobile/core/widgets/error_state.dart';
 import 'package:apuntesuct_mobile/core/widgets/loading_state.dart';
 import 'package:apuntesuct_mobile/features/materials/domain/models/material_detail.dart';
+import 'package:apuntesuct_mobile/features/materials/domain/models/material_status.dart';
 import 'package:apuntesuct_mobile/features/materials/domain/models/material_summary.dart';
 import 'package:apuntesuct_mobile/features/materials/presentation/providers/material_detail_provider.dart';
 import 'package:apuntesuct_mobile/features/materials/presentation/validation/material_upload_validation.dart';
 import 'package:apuntesuct_mobile/features/materials/presentation/widgets/material_download_actions.dart';
+import 'package:apuntesuct_mobile/features/materials/presentation/screens/material_pdf_preview_screen.dart';
 import 'package:apuntesuct_mobile/features/materials/presentation/widgets/material_version_history.dart';
 import 'package:apuntesuct_mobile/features/materials/presentation/widgets/material_version_upload_sheet.dart';
+import 'package:apuntesuct_mobile/features/quality/presentation/widgets/material_favorite_button.dart';
+import 'package:apuntesuct_mobile/features/quality/presentation/widgets/material_report_form.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -350,7 +354,38 @@ class MaterialDetailScreen extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 28),
+          if (summary.isPublished ||
+              summary.reviewStatus == MaterialStatus.approved) ...[
+            MaterialFavoriteButton(
+              materialId: materialId,
+              materialSummary: summary,
+              compact: false,
+            ),
+            const SizedBox(height: 12),
+          ],
           if (summary.canDownload) ...[
+            if (data.isPdfPreviewable) ...[
+              SizedBox(
+                width: double.infinity,
+                height: 48,
+                child: OutlinedButton.icon(
+                  key: ValueKey('preview-pdf-detail-$materialId'),
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => MaterialPdfPreviewScreen(
+                        materialId: materialId,
+                        versionId: currentVersion?.id,
+                        title: summary.title,
+                        fileName: currentVersion?.originalFileName,
+                      ),
+                    ),
+                  ),
+                  icon: const Icon(Icons.picture_as_pdf_outlined),
+                  label: const Text('Previsualizar PDF'),
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
             MaterialDownloadActions(
               materialId: materialId,
               versionId: currentVersion?.id,
@@ -383,7 +418,43 @@ class MaterialDetailScreen extends StatelessWidget {
           const SizedBox(height: 28),
           if (summary.isPublished)
             MaterialVersionHistory(materialId: materialId, detail: data),
+          if (summary.id.isNotEmpty || materialId.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            OutlinedButton.icon(
+              key: ValueKey(
+                'report-material-detail-${summary.id.isNotEmpty ? summary.id : materialId}',
+              ),
+              onPressed: () => _openReportSheet(context, summary),
+              icon: const Icon(Icons.flag_outlined),
+              label: const Text('Reportar material'),
+            ),
+          ],
         ],
+      ),
+    );
+  }
+
+  void _openReportSheet(BuildContext context, MaterialSummary summary) {
+    final resolvedId = summary.id.isNotEmpty ? summary.id : materialId;
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (sheetContext) => Padding(
+        padding: EdgeInsets.only(
+          left: 16,
+          right: 16,
+          top: 16,
+          bottom: MediaQuery.of(sheetContext).viewInsets.bottom + 24,
+        ),
+        child: SingleChildScrollView(
+          child: MaterialReportForm(
+            materialId: resolvedId,
+            materialTitle: summary.title.isNotEmpty
+                ? summary.title
+                : 'Material #$resolvedId',
+          ),
+        ),
       ),
     );
   }

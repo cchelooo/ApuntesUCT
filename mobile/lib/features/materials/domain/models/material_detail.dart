@@ -37,6 +37,27 @@ class MaterialDetail {
     return null;
   }
 
+  /// Determina si la versión actual (o el material) es un documento PDF elegible para previsualización (#403).
+  bool get isPdfPreviewable {
+    if (!summary.canDownload) return false;
+    final current = currentVersion;
+    final mime = (current?.mimeType ?? mimeType ?? '').trim().toLowerCase();
+    final fileName = (current?.originalFileName ?? '').trim().toLowerCase();
+    final fileType = summary.fileType.trim().toLowerCase();
+    if (mime.isNotEmpty) {
+      return mime == 'application/pdf' || mime.endsWith('/pdf');
+    }
+    if (fileName.isNotEmpty) {
+      return fileName.endsWith('.pdf');
+    }
+    if (fileType.isNotEmpty) {
+      return fileType == 'pdf' || fileType.endsWith('/pdf');
+    }
+    // Si está publicado, es descargable y no especifica otro formato no-PDF,
+    // el contrato de previsualización de Material valida que sea PDF.
+    return true;
+  }
+
   factory MaterialDetail.fromJson(Map<String, dynamic> json) {
     final simulated = json['isSimulatedResponse'];
     if (simulated != null && simulated is! bool) {

@@ -1,17 +1,30 @@
-import { useId, useRef, useState } from 'react';
+import { useContext, useId, useRef, useState } from 'react';
+import { SessionContext } from '../../../application/auth/session';
 import { useCreateMaterialVersionMutation } from '../../../application/material/useMaterialQueries';
 import { mapMaterialError } from '../../../infrastructure/material/materialErrorHandler';
 import { Alert } from '../Alert';
 import { Button } from '../Button';
 
-export function MaterialVersionUpload({ materialId }: { materialId: string }) {
+export function MaterialVersionUpload({
+  materialId,
+  accessToken,
+}: {
+  materialId: string;
+  accessToken?: string;
+}) {
+  const sessionContext = useContext(SessionContext);
+  const resolvedAccessToken =
+    accessToken ?? sessionContext?.session?.accessToken;
   const inputId = useId();
   const fileInput = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);
   const [file, setFile] = useState<File | null>(null);
   const [validation, setValidation] = useState<string | null>(null);
   const submitting = useRef(false);
-  const mutation = useCreateMaterialVersionMutation(materialId);
+  const mutation = useCreateMaterialVersionMutation(
+    materialId,
+    resolvedAccessToken
+  );
 
   return (
     <div className="flex flex-col gap-3">
@@ -63,8 +76,8 @@ export function MaterialVersionUpload({ materialId }: { materialId: string }) {
           }}
         >
           <p className="text-sm text-catalog-ink/70">
-            Disponible para pruebas locales. Solo el autor puede subir
-            versiones; el servidor verifica el permiso.
+            Solo el autor puede subir nuevas versiones; el servidor verifica tu
+            sesión y permisos.
           </p>
           <label htmlFor={inputId}>Archivo de la nueva versión</label>
           <div className="flex min-w-0 flex-col gap-3 rounded-md border border-dashed border-catalog-line bg-catalog-paper p-4">

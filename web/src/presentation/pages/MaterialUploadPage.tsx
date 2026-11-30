@@ -1,7 +1,13 @@
+import { useContext } from 'react';
 import { Link } from 'react-router-dom';
+import { SessionContext } from '../../application/auth/session';
 import { MaterialUploadForm } from '../components/material/MaterialUploadForm';
 
 export function MaterialUploadPage({ accessToken }: { accessToken?: string }) {
+  const sessionContext = useContext(SessionContext);
+  const resolvedAccessToken =
+    accessToken ?? sessionContext?.session?.accessToken;
+
   return (
     <div className="mx-auto max-w-6xl px-4 py-8 font-body sm:px-6 sm:py-12 lg:px-8">
       <Link
@@ -31,7 +37,7 @@ export function MaterialUploadPage({ accessToken }: { accessToken?: string }) {
           <p className="mb-7 text-sm text-uct-muted">
             Completa los campos; descripción y profesor son opcionales.
           </p>
-          <MaterialUploadForm accessToken={accessToken} />
+          <MaterialUploadForm accessToken={resolvedAccessToken} />
         </div>
         <aside
           aria-labelledby="upload-advice"

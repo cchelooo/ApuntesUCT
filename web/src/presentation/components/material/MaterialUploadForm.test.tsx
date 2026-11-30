@@ -459,7 +459,7 @@ describe('MaterialUploadForm - Cobertura de pruebas, contratos y regresión (#24
         const successAlert = screen.getByRole('status');
         expect(successAlert).toBeInTheDocument();
         expect(successAlert).toHaveTextContent(
-          '¡Material subido exitosamente!'
+          'Material enviado a revisión (estado: PENDING_REVIEW). Aún no está publicado.'
         );
 
         // No debe haber alerta de error
@@ -905,7 +905,9 @@ describe('MaterialUploadForm - Cobertura de pruebas, contratos y regresión (#24
       // La confirmación de subida exitosa debe conservarse
       await waitFor(() => {
         expect(
-          screen.getByText('¡Material subido exitosamente!')
+          screen.getByText(
+            'Material enviado a revisión (estado: PENDING_REVIEW). Aún no está publicado.'
+          )
         ).toBeInTheDocument();
         expect(screen.getByRole('status')).toBeInTheDocument();
         expect(onSuccess).toHaveBeenCalledTimes(1);
@@ -962,7 +964,9 @@ describe('MaterialUploadForm - Cobertura de pruebas, contratos y regresión (#24
       // La confirmación de subida exitosa debe conservarse
       await waitFor(() => {
         expect(
-          screen.getByText('¡Material subido exitosamente!')
+          screen.getByText(
+            'Material enviado a revisión (estado: PENDING_REVIEW). Aún no está publicado.'
+          )
         ).toBeInTheDocument();
         expect(screen.getByRole('status')).toBeInTheDocument();
         expect(onSuccess).toHaveBeenCalledTimes(1);

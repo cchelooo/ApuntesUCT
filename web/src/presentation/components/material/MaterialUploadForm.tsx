@@ -1,4 +1,5 @@
-import React, { useId, useRef, useState } from 'react';
+import React, { useContext, useId, useRef, useState } from 'react';
+import { SessionContext } from '../../../application/auth/session';
 import { AcademicSelectors } from '../catalog/AcademicSelectors';
 import type { AcademicSelection } from '../catalog/AcademicSelectors';
 import { Button } from '../Button';
@@ -38,6 +39,9 @@ export function MaterialUploadForm({
   accessToken,
   className = '',
 }: MaterialUploadFormProps) {
+  const sessionContext = useContext(SessionContext);
+  const resolvedAccessToken =
+    accessToken ?? sessionContext?.session?.accessToken;
   const id = useId();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const reviewHeading = useRef<HTMLHeadingElement>(null);
@@ -119,7 +123,13 @@ export function MaterialUploadForm({
             ? 'Resumen'
             : type === 'DOCUMENT'
               ? 'Documento / guía'
-              : type
+              : type === 'PRESENTATION'
+                ? 'Presentación'
+                : type === 'EXAM'
+                  ? 'Evaluación'
+                  : type === 'LINK'
+                    ? 'Enlace'
+                    : type
         ),
       ],
       [
@@ -190,11 +200,42 @@ export function MaterialUploadForm({
 
       const result = uploadFn
         ? await uploadFn(formData)
-        : await uploadMaterial(formData, { accessToken });
+        : await uploadMaterial(formData, {
+            accessToken: resolvedAccessToken,
+          });
 
-      // Confirmación de subida exitosa
+      const directId =
+        typeof result === 'object' &&
+        result !== null &&
+        'id' in result &&
+        typeof (result as { id?: unknown }).id === 'string' &&
+        (result as { id: string }).id.trim().length > 0;
+      const wrappedData =
+        typeof result === 'object' && result !== null && 'data' in result
+          ? (result as { data?: { id?: unknown; status?: unknown } }).data
+          : undefined;
+      const hasValidData =
+        typeof wrappedData === 'object' &&
+        wrappedData !== null &&
+        typeof wrappedData.id === 'string' &&
+        wrappedData.id.trim().length > 0 &&
+        wrappedData.status === 'PENDING_REVIEW';
+
+      if (!directId && !hasValidData) {
+        throw new Error(
+          'La respuesta del servidor no incluye el identificador o estado del material.'
+        );
+      }
+
+      const uploadedStatus = hasValidData
+        ? (wrappedData as { status: string }).status
+        : 'PENDING_REVIEW';
+
+      // Confirmación de envío a revisión (estado PENDING_REVIEW, sin indicar publicación)
       setError(null);
-      setSuccess('¡Material subido exitosamente!');
+      setSuccess(
+        `Material enviado a revisión (estado: ${uploadedStatus}). Aún no está publicado.`
+      );
       setTitle('');
       setDescription('');
       setExternalLink('');
@@ -292,7 +333,7 @@ export function MaterialUploadForm({
               disabled={isUploading}
               data-testid="upload-description-input"
               placeholder="Cuenta qué incluye el material y cómo puede ayudar a estudiar."
-              className="block w-full rounded-md border border-gray-300 p-2 text-sm text-gray-900 transition-colors focus:border-uct-sky focus:outline-hidden focus:ring-2 focus:ring-uct-sky disabled:bg-gray-100 disabled:cursor-not-allowed"
+              className="block w-full rounded-xl border border-uct-border bg-uct-mist p-3 text-base text-uct-navy transition-colors placeholder:text-uct-muted focus:border-uct-sky focus:outline-hidden focus:ring-2 focus:ring-uct-sky disabled:bg-gray-100 disabled:cursor-not-allowed sm:text-sm"
             />
           </div>
           <div className="grid min-w-0 gap-5 sm:grid-cols-2">
@@ -450,6 +491,7 @@ export function MaterialUploadForm({
           <Button
             type="submit"
             onClick={handleReview}
+            variant="secondary"
             disabled={!hasAcademicSelection}
             aria-describedby={`${id}-review-help`}
             className="min-h-12 w-full shrink-0 rounded-xl sm:w-auto"
