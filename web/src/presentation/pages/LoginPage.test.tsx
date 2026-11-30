@@ -4,6 +4,7 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { SessionProvider } from '../../application/auth/SessionProvider';
 import { LoginPage } from './LoginPage';
 
 const GATEWAY = 'https://gateway.test/api/v1';
@@ -18,9 +19,11 @@ describe('LoginPage', () => {
   function renderAndSubmit() {
     render(
       <QueryClientProvider client={new QueryClient()}>
-        <MemoryRouter>
-          <LoginPage />
-        </MemoryRouter>
+        <SessionProvider>
+          <MemoryRouter>
+            <LoginPage />
+          </MemoryRouter>
+        </SessionProvider>
       </QueryClientProvider>
     );
     fireEvent.change(screen.getByLabelText('Correo electrónico'), {
@@ -38,6 +41,7 @@ describe('LoginPage', () => {
       400,
       'Los datos ingresados no son válidos. Revisa tu correo y contraseña.',
     ],
+    [403, 'No fue posible iniciar sesión. Inténtalo nuevamente más tarde.'],
     [
       502,
       'El servicio de autenticación no está disponible. Inténtalo nuevamente más tarde.',
@@ -118,10 +122,23 @@ describe('LoginPage', () => {
       email: 'qa@alu.uct.cl',
       password: 'demo',
     });
-    resolveResponse(new Response('{}', { status: 200 }));
-    expect(await screen.findByRole('status')).toHaveTextContent(
-      'Inicio de sesión exitoso.'
+    resolveResponse(
+      Response.json({
+        accessToken: 'test-access-token',
+        tokenType: 'Bearer',
+        expiresIn: 3600,
+        user: {
+          id: 'student-1',
+          name: 'QA Student',
+          email: 'qa@alu.uct.cl',
+          role: 'STUDENT',
+          active: true,
+        },
+      })
     );
+    expect(
+      await screen.findByText('Inicio de sesión exitoso.')
+    ).toBeInTheDocument();
   });
 
   it('renders the main login elements', () => {
@@ -129,9 +146,11 @@ describe('LoginPage', () => {
 
     render(
       <QueryClientProvider client={queryClient}>
-        <MemoryRouter>
-          <LoginPage />
-        </MemoryRouter>
+        <SessionProvider>
+          <MemoryRouter>
+            <LoginPage />
+          </MemoryRouter>
+        </SessionProvider>
       </QueryClientProvider>
     );
 

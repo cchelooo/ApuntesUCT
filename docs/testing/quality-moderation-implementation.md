@@ -1,6 +1,6 @@
 # Aprobación y rechazo de materiales: instalación y verificación
 
-Esta entrega implementa APPROVE/REJECT, consulta privada para revisión y seguimiento de operaciones. No implementa VERIFY, RETIRE, REOPEN ni endpoints de calificaciones/reportes/favoritos. El contrato completo sigue describiendo esos trabajos posteriores.
+Esta entrega implementa las seis acciones S3-04 (APPROVE, REJECT, RETIRE, REOPEN, VERIFY y REVOKE_VERIFICATION), consulta privada para revisión y seguimiento de operaciones. No implementa endpoints de calificaciones/reportes/favoritos en este paquete. El contrato completo sigue describiendo esos trabajos posteriores.
 
 ## 1. Aplicar el paquete
 
@@ -13,7 +13,7 @@ git switch -c feat/quality-approve-reject
 cd backend
 npm ci
 npm run prisma:generate --workspace=auth-service --workspace=material-service --workspace=quality-service
-npm run build --workspace=auth-service --workspace=material-service --workspace=quality-service --workspace=api-gateway
+npm run build --workspace=auth-service --workspace=material-service --workspace=quality-service --workspace=search-service --workspace=api-gateway
 ```
 
 No se necesita instalar globalmente Prisma ni Jest. El lockfile actualizado forma parte de la entrega.
@@ -30,7 +30,7 @@ $env:MODERATION_TEST_QUALITY_DATABASE_URL = 'postgresql://<usuario>:<clave>@127.
 npm run test:moderation
 ```
 
-La prueba genera claves temporales, crea usuarios/materiales propios, aplica migraciones en esquemas únicos `moderation_test_*`, inicia cuatro servidores HTTP en puertos libres y elimina sus esquemas al finalizar. No requiere un moderador creado manualmente. No usa tokens mock. Los JWT se firman con claves de prueba.
+La prueba genera claves temporales, crea usuarios/materiales propios, aplica migraciones en esquemas únicos `moderation_test_*`, inicia cinco servidores HTTP en puertos libres (Auth, Material, Quality, Search y Gateway) y elimina sus esquemas al finalizar. No requiere un moderador creado manualmente. No usa tokens mock. Los JWT se firman con claves de prueba.
 
 Usa PostgreSQL y HTTP reales. El almacenamiento de archivos se sustituye por un adaptador en memoria; esta prueba no acredita integración con MinIO. El worker se ejecuta de forma controlada para provocar y comprobar carreras y fallos. La recuperación crea otra instancia del worker sobre la misma outbox; no simula un reinicio del sistema operativo.
 

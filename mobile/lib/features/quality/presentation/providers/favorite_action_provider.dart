@@ -165,12 +165,30 @@ class FavoriteActionNotifier extends Notifier<FavoriteActionState> {
       if (next.status == FavoritesStatus.data ||
           next.status == FavoritesStatus.empty) {
         final confirmedInList = next.containsMaterial(materialId);
-        if (state.isFavorite != confirmedInList ||
+        final isListComplete =
+            !next.hasNextPage && next.items.length >= next.total;
+        final wasRemoved = ref
+            .read(favoritesProvider.notifier)
+            .wasRemovedInSession(materialId);
+
+        final bool nextIsFavorite;
+        if (confirmedInList) {
+          nextIsFavorite = true;
+        } else if (wasRemoved ||
+            isListComplete ||
+            state.activeUserId != next.activeUserId) {
+          nextIsFavorite = false;
+        } else {
+          // Mientras la lista siga incompleta, mantener el último estado confirmado
+          nextIsFavorite = state.isFavorite;
+        }
+
+        if (state.isFavorite != nextIsFavorite ||
             state.activeUserId != next.activeUserId) {
           state = state.copyWith(
-            isFavorite: confirmedInList,
+            isFavorite: nextIsFavorite,
             activeUserId: next.activeUserId,
-            clearFavorite: !confirmedInList,
+            clearFavorite: !nextIsFavorite,
           );
         }
       }
@@ -456,7 +474,9 @@ class FavoriteActionNotifier extends Notifier<FavoriteActionState> {
       );
 
       // Sincroniza el listado personal para mantener coherencia con tarjeta y detalle
-      ref.read(favoritesProvider.notifier).syncFavoriteRemoved(materialId);
+      await ref
+          .read(favoritesProvider.notifier)
+          .syncFavoriteRemoved(materialId);
 
       return true;
     } catch (error) {

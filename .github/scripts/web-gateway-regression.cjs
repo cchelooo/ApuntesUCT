@@ -405,7 +405,7 @@ async function main() {
     assert.equal(body.tokenType, "Bearer");
     assert.deepEqual(body.user, registered.user);
     assert.equal(Object.hasOwn(claims, "mock"), false);
-    // S3-08 conectará la sesión Web. Mientras tanto, el runner aporta el JWT real
+    // S3-08 conectará el transporte del JWT. Mientras tanto, el runner aporta el JWT real
     // únicamente al POST protegido: no simula respuestas ni cambia el backend.
     await page.route(gateway + "/materials", async (route) => {
       const request = route.request();
@@ -418,7 +418,7 @@ async function main() {
       });
     });
     report.fixture.authorizationTransport =
-      "JWT del login real añadido por Playwright solo a POST /materials; sesión Web S3-08 pendiente.";
+      "JWT del login real añadido por Playwright solo a POST /materials; transporte Web S3-08 pendiente.";
     await page
       .getByText("Inicio de sesión exitoso.", { exact: true })
       .waitFor();
@@ -457,7 +457,12 @@ async function main() {
   fs.writeFileSync(path.join(out, "fixture.pdf"), pdf);
   let materialId;
   await flow("subida", async () => {
-    await page.goto(`${web}/materials/upload`);
+    // S3-07 mantiene la sesión en memoria: navegar mediante React Router.
+    // page.goto recargaría la aplicación y volvería al login correctamente.
+    await page
+      .getByRole("link", { name: "Subir material", exact: true })
+      .click();
+    await page.waitForURL(`${web}/materials/upload`);
     await page.getByLabel("Título", { exact: true }).fill(title);
     await page
       .getByLabel(/Descripción/)
@@ -495,7 +500,10 @@ async function main() {
     assert.equal(persisted.uploaderId, registered.user.id);
     assert.equal(body.data.status, "PENDING_REVIEW");
     await page
-      .getByText("¡Material subido exitosamente!", { exact: true })
+      .getByText(
+        "Material enviado a revisión (estado: PENDING_REVIEW). Aún no está publicado.",
+        { exact: true }
+      )
       .waitFor();
     const version = await material.materialVersion.findFirstOrThrow({
       where: { materialId },
@@ -520,7 +528,11 @@ async function main() {
     "Actualización directa solo en la base desechable; moderación fuera de alcance.";
   await flow("listado", async () => {
     const res = apiResponse("/materials?");
-    await page.goto(`${web}/library`);
+    await page
+      .getByRole("navigation")
+      .getByRole("link", { name: "Biblioteca", exact: true })
+      .click();
+    await page.waitForURL(`${web}/library`);
     const r = await res;
     assert.equal(r.status(), 200);
     assert.ok((await r.json()).items.some((x) => x.id === materialId));
@@ -558,6 +570,29 @@ async function main() {
       bytes: saved.length,
       sha256: createHash("sha256").update(saved).digest("hex"),
     };
+  });
+  await flow("sesion-recarga", async () => {
+    await page
+      .getByRole("navigation")
+      .getByRole("link", { name: "Biblioteca", exact: true })
+      .click();
+    await page.waitForURL(`${web}/library`);
+    await page
+      .getByRole("button", { name: "Cerrar sesión", exact: true })
+      .waitFor();
+    await page.getByText(title, { exact: true }).first().waitFor();
+    await page.reload();
+    await page.waitForURL(`${web}/login`);
+    await page
+      .getByRole("heading", { name: "Ingresar", exact: true })
+      .waitFor();
+    assert.equal(
+      await page
+        .getByRole("button", { name: "Cerrar sesión", exact: true })
+        .count(),
+      0,
+    );
+    return { sessionPersisted: false, privateRouteRedirectsToLogin: true };
   });
   await flow("busqueda", async () => {
     await page.goto(`${web}/search`);

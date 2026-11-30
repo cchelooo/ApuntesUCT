@@ -117,6 +117,12 @@ export class ModerationWorker implements OnModuleInit, OnModuleDestroy {
               },
             });
         });
+        this.logger.error({
+          event: 'moderation.delivery.failed',
+          operationId: op.id,
+          action: op.action,
+          code: failure.code ?? null,
+        });
       } else {
         await this.prisma.moderationOutbox.updateMany({
           where: { operationId: op.id, leaseToken, completedAt: null },
@@ -131,6 +137,7 @@ export class ModerationWorker implements OnModuleInit, OnModuleDestroy {
         this.logger.warn({
           event: 'moderation.delivery.retry',
           operationId: op.id,
+          action: op.action,
           statusCode: status || null,
         });
       }

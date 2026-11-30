@@ -386,6 +386,14 @@ export function setupApiDocs(
         'http://localhost:3005/api/docs',
       ),
     },
+    {
+      name: 'Quality Service',
+      description: 'Moderación, reportes, calificaciones y favoritos.',
+      url: configService.get<string>(
+        'QUALITY_DOCS_URL',
+        'http://localhost:3004/api/docs',
+      ),
+    },
   ];
 
   app

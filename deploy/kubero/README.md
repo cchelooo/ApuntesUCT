@@ -13,12 +13,14 @@ el código a otro repositorio llamado `ApuntesUCT-Kubero`.
 | `auth` | `apuntesuct-kubero-auth-service` | 3001 | `/api/v1/health` |
 | `catalog` | `apuntesuct-kubero-catalog-service` | 3002 | `/health` |
 | `material` | `apuntesuct-kubero-material-service` | 3003 | `/api/v1/health` |
+| `quality` | `apuntesuct-kubero-quality-service` | 3004 | `/health` |
 | `search` | `apuntesuct-kubero-search-service` | 3005 | `/api/v1/health` |
 | `minio` | `apuntesuct-kubero-minio` | 9000 | `/minio/health/live` |
 
-Quality aún no tiene un paquete ejecutable y no se crea una imagen ficticia.
+Quality se empaqueta con PostgreSQL independiente y migraciones. La integración
+funcional en Kubero sigue pendiente: ver [seguimiento #467](../../docs/deploy/467-auth-quality.md).
 Search consulta Catalog y Material por HTTP; actualmente no necesita su propia DB.
-Auth, Catalog y Material tienen bases independientes. MinIO almacena archivos privados.
+Auth, Catalog, Material y Quality tienen bases independientes. MinIO almacena archivos privados.
 
 La infraestructura no completa las funciones pendientes de la aplicación:
 
@@ -47,6 +49,8 @@ key_dir=$(mktemp -d "$HOME/apuntes-kubero-jwt.XXXXXX")
 openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$key_dir/private.pem"
 # Compose conserva permisos del archivo; Auth corre como UID 1000.
 chmod 0444 "$key_dir/private.pem"
+openssl pkey -in "$key_dir/private.pem" -pubout -out "$key_dir/public.pem"
+export JWT_PUBLIC_KEY_FILE="$key_dir/public.pem"
 export JWT_PRIVATE_KEY_FILE="$key_dir/private.pem"
 docker compose --env-file deploy/kubero/.env -f deploy/kubero/compose.yaml up --build --wait --wait-timeout 180
 node deploy/kubero/smoke.mjs
@@ -62,7 +66,7 @@ ver un `/tmp` diferente y rechazar el montaje aunque el archivo exista.
 Usar una contraseña PostgreSQL alfanumérica en Compose; en una URI las contraseñas
 con caracteres reservados deben codificarse como URL.
 
-El Compose crea tres PostgreSQL, MinIO con bucket privado `materials`, cinco
+El Compose crea cuatro PostgreSQL, MinIO con bucket privado `materials`, seis
 servicios Nest y Web. Solo publica los puertos de Web/Gateway en loopback.
 Sus volúmenes pertenecen al proyecto aislado `apuntesuct-kubero`.
 
@@ -93,7 +97,7 @@ Agregar `--volumes` elimina las bases y archivos de este entorno aislado.
 
 `.github/workflows/kubero-images.yml` construye y arranca el stack en Linux AMD64
 y ejecuta la misma prueba. En el PR y en la rama inicial `chore/kubero-deployment`
-solo valida. Después del merge a `main`, publica las siete imágenes probadas en
+solo valida. Después del merge a `main`, publica las ocho imágenes probadas en
 GHCR con etiquetas `latest` y `sha-<SHA completo>`. También puede ejecutarse
 manualmente; solo publica si se ejecuta sobre `main`.
 
@@ -159,7 +163,7 @@ Quay. Se distribuyen la licencia AGPL y el código fuente exacto en
 `/usr/share/licenses/minio/`. El repositorio upstream está archivado: fijar esta
 versión permite reproducir la demo, no implica mantenimiento futuro de MinIO.
 
-Auth/Catalog/Material ejecutan `prisma migrate deploy` antes de iniciar. No se usa
+Auth/Catalog/Material/Quality ejecutan `prisma migrate deploy` antes de iniciar. No se usa
 `migrate dev`, `db push` ni reset. Si falla una migración, el servicio no arranca:
 revisar los logs y la conexión, sin borrar la base. Mantener una réplica por
 servicio para el primer despliegue. `MIGRATE_ON_START=false` permite separar las
@@ -170,7 +174,7 @@ migraciones cuando exista un proceso de release propio.
 1. Confirmar que el profesor incorporó al usuario al equipo correcto. Crear un
    pipeline, por ejemplo `apuntesuct`, con fase `production` y ese equipo.
 2. Verificar que el workflow de `main` terminó correctamente. En GitHub → perfil
-   → Packages → cada imagen → Package settings, hacer públicos los siete paquetes.
+   → Packages → cada imagen → Package settings, hacer públicos los ocho paquetes.
    Un repositorio público no vuelve públicos automáticamente sus paquetes.
 3. Crear primero las apps internas `auth`, `catalog` y `material`, con addon
    PostgreSQL 17 en cada una: DB `auth_db`, `catalog_db`, `material_db`. Establecer
@@ -306,7 +310,7 @@ Para cargar el catálogo de ejemplo, ejecutar una sola vez en la consola de
 Catalog `node dist/prisma/seed.js`. Revisar primero el seed del repositorio:
 escribe datos de demostración y no se ejecuta automáticamente en producción.
 
-Para actualizar, seleccionar en las siete apps una etiqueta `sha-...` publicada
+Para actualizar, seleccionar en las ocho apps una etiqueta `sha-...` publicada
 por una misma ejecución exitosa y redesplegar servicios antes de Web. Para volver
 a una versión anterior, seleccionar su etiqueta; una imagen anterior no revierte
 migraciones de base de datos. Con `latest`, usar descarga Always si está disponible
@@ -324,3 +328,9 @@ Referencias: [Primeros pasos](https://benjaminespinozafk.github.io/kubero-uct-do
 [Volúmenes](https://benjaminespinozafk.github.io/kubero-uct-docs/extras/volumenes.html),
 [código oficial MinIO](https://github.com/minio/minio/tree/9e49d5e7a648f00e26f2246f4dc28e6b07f8c84a),
 [migraciones Prisma](https://www.prisma.io/docs/orm/prisma-client/deployment/deploy-database-changes-with-prisma-migrate).
+
+## Migraciones, persistencia y respaldo (#468)
+
+Ver el [procedimiento de respaldo, restauración y respuesta ante fallos](../../docs/deploy/468-migraciones-respaldo.md).
+El ejercicio aislado `node deploy/kubero/recovery/verify.mjs` valida las cuatro
+bases y MinIO, y también se ejecuta en CI antes de publicar imágenes.

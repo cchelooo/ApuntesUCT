@@ -1,0 +1,236 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Reputación pública — extensión de Quality y Material",
+    "version": "1.0.0",
+    "description": "Contrato implementado por esta tarea. Complementa quality.openapi.json sin cambiar rutas anteriores. Ver quality-reputation.md."
+  },
+  "paths": {
+    "/api/v1/quality/users/{authorId}/reputation": {
+      "get": {
+        "operationId": "getAuthorReputation",
+        "summary": "Calcular reputación pública del autor",
+        "security": [],
+        "parameters": [
+          {
+            "name": "authorId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Reputación calculada, sin caché.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReputationDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "UUID/query/cuerpo inválido.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDto"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Respuesta de Material inválida.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDto"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Dependencia caída, timeout o cambios continuos.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/materials/authors/{authorId}/quality-indicators": {
+      "get": {
+        "operationId": "getAuthorQualityIndicators",
+        "summary": "Proyección pública vigente de Material",
+        "security": [],
+        "parameters": [
+          {
+            "name": "authorId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Una lectura consistente de Material; sólo PUBLISHED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "authorId",
+                    "materials"
+                  ],
+                  "properties": {
+                    "authorId": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "materials": {
+                      "type": "array",
+                      "maxItems": 10000,
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "verified",
+                          "revision"
+                        ],
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "verified": {
+                            "type": "boolean"
+                          },
+                          "revision": {
+                            "type": "integer",
+                            "minimum": 1
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "UUID/query inválido."
+          },
+          "503": {
+            "description": "Límite operativo excedido o dependencia indisponible."
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ReputationDto": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "authorId",
+          "formulaVersion",
+          "score",
+          "publishedMaterialCount",
+          "ratedMaterialCount",
+          "verifiedRatedMaterialCount",
+          "ratingCount",
+          "averageRating",
+          "calculatedAt"
+        ],
+        "properties": {
+          "authorId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "formulaVersion": {
+            "type": "string",
+            "enum": [
+              "ratings-verification-v1"
+            ]
+          },
+          "score": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "publishedMaterialCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "ratedMaterialCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "verifiedRatedMaterialCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "ratingCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "averageRating": {
+            "type": "number",
+            "nullable": true,
+            "minimum": 1,
+            "maximum": 5
+          },
+          "calculatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "ErrorDto": {
+        "type": "object",
+        "required": [
+          "statusCode",
+          "code",
+          "message",
+          "requestId"
+        ],
+        "properties": {
+          "statusCode": {
+            "type": "integer"
+          },
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

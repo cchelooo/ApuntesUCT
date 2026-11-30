@@ -9,6 +9,7 @@ import {
   downloadMaterial,
   fetchMaterial,
   isMaterialNotFound,
+  MaterialRequestError,
 } from '../../infrastructure/material/materialApi';
 
 export const materialQueryKeys = {
@@ -29,8 +30,16 @@ export function useMaterialQuery(materialId: string) {
     queryKey: materialQueryKeys.detail(materialId),
     queryFn: ({ signal }) => fetchMaterial(materialId, signal),
     enabled: Boolean(materialId),
-    retry: (failureCount, error) =>
-      !isMaterialNotFound(error) && failureCount < 1,
+    retry: (failureCount, error) => {
+      if (isMaterialNotFound(error)) return false;
+      if (
+        error instanceof MaterialRequestError &&
+        (error.status === 401 || error.status === 403)
+      ) {
+        return false;
+      }
+      return failureCount < 1;
+    },
     retryDelay: MATERIAL_DETAIL_RETRY_DELAY_MS,
   });
 }
@@ -41,6 +50,7 @@ export function useCreateMaterialMutation(accessToken?: string) {
   return useMutation({
     mutationFn: (material: CreateMaterialRequest) =>
       createMaterial(material, { accessToken }),
+    retry: false,
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: materialQueryKeys.all });
     },
@@ -50,13 +60,18 @@ export function useCreateMaterialMutation(accessToken?: string) {
 export function useDownloadMaterialMutation() {
   return useMutation({
     mutationFn: (materialId: string) => downloadMaterial(materialId),
+    retry: false,
   });
 }
 
-export function useCreateMaterialVersionMutation(materialId: string) {
+export function useCreateMaterialVersionMutation(
+  materialId: string,
+  accessToken?: string
+) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (file: File) => createMaterialVersion(materialId, file),
+    mutationFn: (file: File) =>
+      createMaterialVersion(materialId, file, { accessToken }),
     retry: false,
     onSuccess: async () => {
       await client.invalidateQueries({ queryKey: materialQueryKeys.all });

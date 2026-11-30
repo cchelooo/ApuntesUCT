@@ -396,8 +396,10 @@ class _FakeVersionRepository implements MaterialRepository {
       MaterialVersion(id: 'ver-3', materialId: materialId, versionNumber: 3);
 
   @override
-  Future<MaterialDetail> getDetail(String materialId) =>
-      throw UnimplementedError();
+  Future<MaterialDetail> getDetail(
+    String materialId, {
+    CancelToken? cancelToken,
+  }) => throw UnimplementedError();
 
   @override
   Future<MaterialPage> list({int page = 1, int pageSize = 10}) =>
@@ -410,4 +412,13 @@ class _FakeVersionRepository implements MaterialRepository {
   @override
   Future<MaterialDownload> download(String materialId, {String? versionId}) =>
       throw UnimplementedError();
+
+  @override
+  Future<MaterialDownload> preview(
+    String materialId, {
+    String? versionId,
+    bool admin = false,
+    CancelToken? cancelToken,
+    ProgressCallback? onReceiveProgress,
+  }) => throw UnimplementedError();
 }

@@ -1,6 +1,10 @@
+import { canModerate } from '../../domain/moderation/moderation';
+import { useSession } from '../../application/auth/session';
+import { Alert } from '../components/Alert';
 import { Link, Outlet } from 'react-router-dom';
 
 export function MainLayout() {
+  const { session, logout, notice } = useSession();
   return (
     <div className="flex min-h-screen flex-col bg-catalog-bg">
       <header className="flex flex-wrap items-center justify-between border-b-4 border-uct-yellow bg-catalog-paper px-4 py-3 sm:px-6">
@@ -36,15 +40,26 @@ export function MainLayout() {
             Biblioteca
           </Link>
           <Link
-            to="/profile"
+            to={session ? '/profile' : '/login'}
             className="p-1.5 sm:p-2 text-xs sm:text-sm font-medium text-catalog-ink/80 hover:text-catalog-ink focus:outline-hidden focus:ring-2 focus:ring-catalog-primary rounded-xs truncate"
           >
-            Perfil
+            {session ? 'Perfil' : 'Ingresar'}
           </Link>
+          {canModerate(session?.user.role) && (
+            <Link to="/moderation">Moderación</Link>
+          )}
+          {session ? (
+            <button type="button" onClick={logout}>
+              Cerrar sesión
+            </button>
+          ) : (
+            <Link to="/register">Crear cuenta</Link>
+          )}
         </nav>
       </header>
 
       <main className="flex-1 w-full">
+        {notice && <Alert variant="info" message={notice} />}
         <Outlet />
       </main>
 
@@ -79,10 +94,10 @@ export function MainLayout() {
               Búsqueda
             </Link>
             <Link
-              to="/login"
+              to={session ? '/profile' : '/login'}
               className="hover:text-catalog-ink hover:underline"
             >
-              Ingresar
+              {session ? 'Perfil' : 'Ingresar'}
             </Link>
           </div>
         </div>

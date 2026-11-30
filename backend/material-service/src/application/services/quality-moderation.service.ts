@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '.prisma/material-client';
 import { PrismaService } from '../../infrastructure/prisma/prisma.service';
-import { Decision } from '../../infrastructure/moderation/decision';
+import { Decision, transitionFor } from '../../infrastructure/moderation/decision';
 import { ServiceContext, digest, fault } from '../../infrastructure/moderation/service-assertion';
 const select = {
   id: true,
@@ -115,16 +115,19 @@ export class QualityModerationService {
           response = failed(403, 'SELF_REVIEW_FORBIDDEN', 'No se permite autorrevisión.');
         else if (material.revision !== body.expectedRevision)
           response = failed(409, 'STALE_REVISION', 'El material cambió.');
-        else if (material.status !== 'PENDING_REVIEW')
-          response = failed(409, 'INVALID_TRANSITION', 'El material no está pendiente.');
+        else if (!transitionFor(body.action, material))
+          response = failed(409, 'INVALID_TRANSITION', 'La acción no es válida para el estado actual.');
         else if (material.revision === 2147483647)
           response = failed(409, 'REVISION_EXHAUSTED', 'No se puede incrementar la revisión.');
         else {
+          // Material conserva la autoridad: estado, verified y revision cambian
+          // en una sola transacción, tras la comprobación atómica de la orden.
+          const effect = transitionFor(body.action, material)!;
           const updated = await tx.material.update({
             where: { id: materialId },
             data: {
-              status: body.action === 'APPROVE' ? 'PUBLISHED' : 'REJECTED',
-              verified: false,
+              status: effect.status,
+              verified: effect.verified,
               revision: { increment: 1 },
             },
           });

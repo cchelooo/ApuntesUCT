@@ -240,3 +240,7 @@ Comprobar autenticación y permiso de ruta antes de cargar datos privados. Una p
 Este documento y ambos OpenAPI deben revisarse juntos. Los cambios posteriores requieren actualizar todos los contratos afectados, los ejemplos y la matriz de pruebas. No afirmar que la tarea está acordada hasta completar el registro en [quality-contracts-acceptance.md](../testing/quality-contracts-acceptance.md).
 
 El formato del contrato se apoya en [OpenAPI 3.0.3](https://spec.openapis.org/oas/v3.0.3.html). Los significados HTTP siguen [RFC 9110](https://www.rfc-editor.org/rfc/rfc9110.html); en especial 202 expresa aceptación sin finalización. La separación entre token, firma y autorización por endpoint sigue [OWASP REST Security](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html). Las políticas de producto (roles, autorrevisión, versiones y transiciones) son decisiones propuestas del equipo, no requisitos impuestos por esas referencias.
+
+## Extensión implementada: reputación
+
+El alcance original de S3-04 excluía el cálculo de reputación. La tarea posterior lo incorpora sin cambiar las operaciones anteriores: [contrato y fórmula](quality-reputation.md), [OpenAPI](quality-reputation.openapi.json).

@@ -9,21 +9,38 @@ import '../../domain/models/favorite_item.dart';
 import '../providers/favorites_provider.dart';
 import '../widgets/favorite_card.dart';
 
-/// Pantalla de Favoritos personales de ApuntesUCT (Issue #396 - S3-M09).
+/// Pantalla de Favoritos personales de ApuntesUCT (Issues #396, #418, #419 - S3-M09 / S3-M32).
 ///
-/// Implementa los estados de la interfaz visual en fase de preparación:
-/// - Carga (`LoadingState`)
-/// - Lista con datos (`FavoriteCard` con navegación por `materialId`)
-/// - Lista vacía (`EmptyState`)
-/// - Error con reintento (`ErrorState` con callback `retry`)
-///
-/// Cumple con el Criterio 4 incluyendo aviso explícito de preparación visual
-/// previo a la integración con API real en la Semana 3.
-class FavoritesScreen extends ConsumerWidget {
+/// - Consulta los materiales guardados reales del usuario activo desde Quality Service (`GET /quality/favorites/me`).
+/// - Soporta paginación (`loadNextPage`), pull-to-refresh (`refresh`) y eliminación directa sin duplicados ni entradas obsoletas.
+/// - Mantiene estados de carga (`LoadingState`), lista vacía (`EmptyState`), error y reintento (`ErrorState`).
+/// - Conserva la navegación por `materialId` y advierte cuando un material dejó de estar disponible (`available == false`).
+class FavoritesScreen extends ConsumerStatefulWidget {
   const FavoritesScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<FavoritesScreen> createState() => _FavoritesScreenState();
+}
+
+class _FavoritesScreenState extends ConsumerState<FavoritesScreen> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final current = ref.read(favoritesProvider);
+      final notifier = ref.read(favoritesProvider.notifier);
+      if (!current.isPreparationMode &&
+          current.activeUserId != null &&
+          (current.status == FavoritesStatus.initial ||
+              !notifier.hasLoadedFromRepository)) {
+        notifier.loadFavorites();
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final state = ref.watch(favoritesProvider);
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
@@ -36,80 +53,85 @@ class FavoritesScreen extends ConsumerWidget {
         elevation: 0,
         scrolledUnderElevation: 0,
         actions: [
-          // Selector de escenarios para pruebas y QA (Criterio 1 y 4)
-          PopupMenuButton<FavoritesDemoScenario>(
-            icon: const Icon(Icons.tune_rounded),
-            tooltip: 'Cambiar escenario de prueba (S3-M09)',
-            onSelected: (scenario) {
-              ref.read(favoritesProvider.notifier).setScenario(scenario);
-            },
-            itemBuilder: (context) => [
-              const PopupMenuItem(
-                value: FavoritesDemoScenario.withData,
-                child: Row(
-                  children: [
-                    Icon(Icons.check_circle_outline, size: 20),
-                    SizedBox(width: 8),
-                    Text('Lista con datos'),
-                  ],
+          if (state.isPreparationMode)
+            PopupMenuButton<FavoritesDemoScenario>(
+              icon: const Icon(Icons.tune_rounded),
+              tooltip: 'Cambiar escenario de prueba (S3-M09)',
+              onSelected: (scenario) {
+                ref.read(favoritesProvider.notifier).setScenario(scenario);
+              },
+              itemBuilder: (context) => [
+                const PopupMenuItem(
+                  value: FavoritesDemoScenario.withData,
+                  child: Row(
+                    children: [
+                      Icon(Icons.check_circle_outline, size: 20),
+                      SizedBox(width: 8),
+                      Text('Lista con datos'),
+                    ],
+                  ),
                 ),
-              ),
-              const PopupMenuItem(
-                value: FavoritesDemoScenario.empty,
-                child: Row(
-                  children: [
-                    Icon(Icons.inbox_outlined, size: 20),
-                    SizedBox(width: 8),
-                    Text('Lista vacía'),
-                  ],
+                const PopupMenuItem(
+                  value: FavoritesDemoScenario.empty,
+                  child: Row(
+                    children: [
+                      Icon(Icons.inbox_outlined, size: 20),
+                      SizedBox(width: 8),
+                      Text('Lista vacía'),
+                    ],
+                  ),
                 ),
-              ),
-              const PopupMenuItem(
-                value: FavoritesDemoScenario.error,
-                child: Row(
-                  children: [
-                    Icon(Icons.error_outline, size: 20),
-                    SizedBox(width: 8),
-                    Text('Error con reintento'),
-                  ],
+                const PopupMenuItem(
+                  value: FavoritesDemoScenario.error,
+                  child: Row(
+                    children: [
+                      Icon(Icons.error_outline, size: 20),
+                      SizedBox(width: 8),
+                      Text('Error con reintento'),
+                    ],
+                  ),
                 ),
-              ),
-              const PopupMenuItem(
-                value: FavoritesDemoScenario.loading,
-                child: Row(
-                  children: [
-                    Icon(Icons.hourglass_empty_rounded, size: 20),
-                    SizedBox(width: 8),
-                    Text('Estado de carga'),
-                  ],
+                const PopupMenuItem(
+                  value: FavoritesDemoScenario.loading,
+                  child: Row(
+                    children: [
+                      Icon(Icons.hourglass_empty_rounded, size: 20),
+                      SizedBox(width: 8),
+                      Text('Estado de carga'),
+                    ],
+                  ),
                 ),
-              ),
-            ],
-          ),
+              ],
+            ),
         ],
       ),
       body: Column(
         children: [
-          // Banner informativo de preparación visual (Criterio 4)
-          _PreparationNoticeBanner(
-            noticeText: FavoritesFixtures.preparationNotice,
+          if (state.isPreparationMode)
+            _PreparationNoticeBanner(
+              noticeText: FavoritesFixtures.preparationNotice,
+            ),
+          Expanded(
+            child: _buildBody(context, state),
           ),
-          Expanded(child: _buildBody(context, ref, state)),
         ],
       ),
     );
   }
 
-  Widget _buildBody(BuildContext context, WidgetRef ref, FavoritesState state) {
+  Widget _buildBody(BuildContext context, FavoritesState state) {
     switch (state.status) {
       case FavoritesStatus.initial:
       case FavoritesStatus.loading:
-        return const LoadingState(message: 'Cargando favoritos guardados...');
+        return const LoadingState(
+          message: 'Cargando favoritos guardados...',
+        );
 
       case FavoritesStatus.error:
         return ErrorState(
           title: 'No pudimos cargar tus favoritos',
-          message: state.errorMessage ?? 'Ocurrió un error inesperado al consultar tus materiales guardados.',
+          message: state.errorMessage ??
+              'Ocurrió un error inesperado al consultar tus materiales guardados.',
           icon: Icons.bookmark_remove_rounded,
           onRetry: () => ref.read(favoritesProvider.notifier).retry(),
         );
@@ -122,7 +144,8 @@ class FavoritesScreen extends ConsumerWidget {
               children: [
                 const EmptyState(
                   title: 'Sin favoritos guardados',
-                  subtitle: 'Los materiales que marques como favoritos aparecerán aquí para que accedas a ellos rápidamente.',
+                  subtitle:
+                      'Los materiales que marques como favoritos aparecerán aquí para que accedas a ellos rápidamente.',
                   icon: Icons.bookmark_border_rounded,
                 ),
                 const SizedBox(height: 16),
@@ -144,22 +167,111 @@ class FavoritesScreen extends ConsumerWidget {
         if (state.items.isEmpty) {
           return const EmptyState(
             title: 'Sin favoritos guardados',
-            subtitle: 'Los materiales que marques como favoritos aparecerán aquí para que accedas a ellos rápidamente.',
+            subtitle:
+                'Los materiales que marques como favoritos aparecerán aquí para que accedas a ellos rápidamente.',
             icon: Icons.bookmark_border_rounded,
           );
         }
+
+        final showFooter = state.hasNextPage || state.isLoadingMore;
 
         return RefreshIndicator(
           onRefresh: () => ref.read(favoritesProvider.notifier).refresh(),
           child: ListView.builder(
             padding: const EdgeInsets.only(top: 8, bottom: 24),
-            itemCount: state.items.length,
+            itemCount: state.items.length + (showFooter ? 1 : 0),
             itemBuilder: (context, index) {
+              if (index >= state.items.length) {
+                if (state.isLoadingMore) {
+                  return const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 16),
+                    child: Center(
+                      child: SizedBox(
+                        width: 24,
+                        height: 24,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                    ),
+                  );
+                }
+                return Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 12,
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (state.errorMessage != null) ...[
+                        Container(
+                          key: const ValueKey('favorites-load-more-error'),
+                          margin: const EdgeInsets.only(bottom: 8),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 8,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Theme.of(context).colorScheme.errorContainer,
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.error_outline_rounded,
+                                size: 18,
+                                color: Theme.of(
+                                  context,
+                                ).colorScheme.onErrorContainer,
+                              ),
+                              const SizedBox(width: 8),
+                              Flexible(
+                                child: Text(
+                                  state.errorMessage!,
+                                  style: Theme.of(context).textTheme.bodySmall
+                                      ?.copyWith(
+                                        color: Theme.of(
+                                          context,
+                                        ).colorScheme.onErrorContainer,
+                                      ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                      Center(
+                        child: OutlinedButton.icon(
+                          key: const ValueKey('favorites-load-more-button'),
+                          onPressed: () => ref
+                              .read(favoritesProvider.notifier)
+                              .loadNextPage(),
+                          icon: const Icon(Icons.expand_more_rounded),
+                          label: const Text('Cargar más favoritos'),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              }
+
               final item = state.items[index];
               return FavoriteCard(
                 key: ValueKey(item.id),
                 item: item,
+                onRemove: () => ref
+                    .read(favoritesProvider.notifier)
+                    .removeFavorite(item.materialId),
                 onTap: () {
+                  if (!item.available) {
+                    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                      const SnackBar(
+                        content: Text(
+                          'Este material dejó de estar disponible en el catálogo.',
+                        ),
+                      ),
+                    );
+                  }
                   try {
                     GoRouter.of(context).push('/materials/${item.materialId}');
                   } catch (_) {}
@@ -172,7 +284,7 @@ class FavoritesScreen extends ConsumerWidget {
   }
 }
 
-/// Banner visual explícito que identifica la vista en preparación (Criterio 4).
+/// Banner visual explícito que identifica la vista en preparación (Criterio 4 de S3-M09).
 class _PreparationNoticeBanner extends StatelessWidget {
   final String noticeText;
 

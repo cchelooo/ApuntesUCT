@@ -2,7 +2,7 @@ import { Injectable, HttpException } from '@nestjs/common';
 import { Prisma, ModerationOperation } from '.prisma/quality-client';
 import { PrismaService } from '../infrastructure/prisma/prisma.service';
 import { MaterialClient } from '../infrastructure/moderation/material-client';
-import { Decision } from '../infrastructure/moderation/decision';
+import { Decision, transitionFor } from '../infrastructure/moderation/decision';
 import { Actor, digest, fault } from '../infrastructure/moderation/service-assertion';
 export function operationDto(o: ModerationOperation) {
   return {
@@ -62,8 +62,8 @@ export class ModerationService {
         throw fault(403, 'SELF_REVIEW_FORBIDDEN', 'No se permite autorrevisión.');
       if (snapshot.revision !== body.expectedRevision)
         throw fault(409, 'STALE_REVISION', 'El material cambió.');
-      if (snapshot.status !== 'PENDING_REVIEW')
-        throw fault(409, 'INVALID_TRANSITION', 'El material no está pendiente.');
+      if (!transitionFor(body.action, snapshot))
+        throw fault(409, 'INVALID_TRANSITION', 'La acción no es válida para el estado actual.');
     } catch (e) {
       const concurrent = await this.prisma.moderationOperation.findUnique({ where });
       if (concurrent) return replay(concurrent);
@@ -92,17 +92,28 @@ export class ModerationService {
             snapshot: snapshot,
           },
         });
-        await tx.review.create({
-          data: {
-            materialId,
-            materialVersionId: snapshot.currentVersionId,
-            userId: actor.id,
-            purpose: 'MODERATION',
-            decision: body.action === 'APPROVE' ? 'ACCEPT' : 'REJECT',
-            comment: body.reason ?? null,
-            operationId: operation.id,
-          },
-        });
+        // S3-04: APPROVE/REJECT/VERIFY generan evidencia Review; el resto
+        // queda registrado únicamente como operación de moderación.
+        const evidence =
+          body.action === 'APPROVE'
+            ? { purpose: 'MODERATION' as const, decision: 'ACCEPT' as const }
+            : body.action === 'REJECT'
+              ? { purpose: 'MODERATION' as const, decision: 'REJECT' as const }
+              : body.action === 'VERIFY'
+                ? { purpose: 'VERIFICATION' as const, decision: 'ACCEPT' as const }
+                : null;
+        if (evidence)
+          await tx.review.create({
+            data: {
+              materialId,
+              materialVersionId: snapshot.currentVersionId,
+              userId: actor.id,
+              purpose: evidence.purpose,
+              decision: evidence.decision,
+              comment: body.reason ?? null,
+              operationId: operation.id,
+            },
+          });
         await tx.moderationOutbox.create({ data: { operationId: operation.id } });
         return operation;
       });

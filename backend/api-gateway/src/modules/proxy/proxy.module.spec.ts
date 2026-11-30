@@ -92,6 +92,11 @@ describe('ProxyModule', () => {
         'http://search.interno:9005',
         'http://127.0.0.1:3005',
       ],
+      [
+        'QUALITY_SERVICE_URL',
+        'http://quality.interno:9004',
+        'http://127.0.0.1:3004',
+      ],
     ])('%s reemplaza el puerto reservado', (urlKey, override, reserved) => {
       const { options } = configure({ [urlKey]: override });
       const targets = options.map((option) => String(option.target));
@@ -110,6 +115,7 @@ describe('ProxyModule', () => {
     it.each([
       ['Material', 'MATERIAL_SERVICE_URL', 'http://127.0.0.1:3003'],
       ['Search', 'SEARCH_SERVICE_URL', 'http://127.0.0.1:3005'],
+      ['Quality', 'QUALITY_SERVICE_URL', 'http://127.0.0.1:3004'],
     ])('%s fija timeout de 5 s, y changeOrigin', (_label, urlKey, expected) => {
       const { options } = configure();
       const option = options.find((item) => item.target === expected);
@@ -122,8 +128,10 @@ describe('ProxyModule', () => {
     it.each([
       ['Material Service', false],
       ['Search Service', false],
+      ['Quality Service', false],
       ['Material Service', true],
       ['Search Service', true],
+      ['Quality Service', true],
     ])(
       'maneja el fallo de %s con headersSent=%s',
       async (serviceName, headersSent) => {
@@ -161,6 +169,7 @@ describe('ProxyModule', () => {
     it.each([
       ['Material', 'materials'],
       ['Search', 'search'],
+      ['Quality', 'quality'],
     ])('%s captura %s y sus subrutas con todos los métodos', (_label, path) => {
       const { routes } = configure();
       const paths = routes.filter((route) => route.path.startsWith(path));
@@ -173,7 +182,7 @@ describe('ProxyModule', () => {
       );
     });
 
-    it('sigue capturando auth y catalog además de materials y search', () => {
+    it('sigue capturando auth, catalog, materials, search y quality', () => {
       const { routes } = configure();
       const paths = routes.map((route) => route.path);
 
@@ -187,6 +196,8 @@ describe('ProxyModule', () => {
           'materials/*path',
           'search',
           'search/*path',
+          'quality',
+          'quality/*path',
         ]),
       );
     });

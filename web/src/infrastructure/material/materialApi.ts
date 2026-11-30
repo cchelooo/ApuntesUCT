@@ -1,4 +1,5 @@
 import type {
+  CreatedMaterial,
   CreateMaterialRequest,
   CreateMaterialResponse,
   MaterialDetailResponse,
@@ -145,6 +146,21 @@ export interface UploadMaterialInput {
   file?: File | Blob;
 }
 
+function isValidCreateMaterialResponse(
+  value: unknown
+): value is CreateMaterialResponse {
+  if (typeof value !== 'object' || value === null) return false;
+  const candidate = value as Partial<CreateMaterialResponse>;
+  const data = candidate.data as Partial<CreatedMaterial> | undefined;
+  return (
+    typeof data === 'object' &&
+    data !== null &&
+    typeof data.id === 'string' &&
+    data.id.trim().length > 0 &&
+    data.status === 'PENDING_REVIEW'
+  );
+}
+
 export async function uploadMaterial(
   input: UploadMaterialInput | FormData,
   options: MaterialRequestOptions = {}
@@ -199,7 +215,24 @@ export async function uploadMaterial(
     });
   }
 
-  return (await response.json()) as CreateMaterialResponse;
+  let parsed: unknown;
+  try {
+    parsed = await response.json();
+  } catch {
+    throw new MaterialRequestError(
+      'La respuesta del servidor al subir el material no es válida.',
+      {}
+    );
+  }
+
+  if (!isValidCreateMaterialResponse(parsed)) {
+    throw new MaterialRequestError(
+      'La respuesta del servidor no incluye el identificador o estado del material.',
+      {}
+    );
+  }
+
+  return parsed;
 }
 
 export function buildMaterialDownloadUrl(
@@ -269,7 +302,8 @@ export async function downloadMaterial(materialId: string): Promise<Response> {
 
 export async function createMaterialVersion(
   materialId: string,
-  file: File
+  file: File,
+  options: MaterialRequestOptions = {}
 ): Promise<MaterialCurrentVersion> {
   const body = new FormData();
   body.append('file', file);
@@ -280,9 +314,16 @@ export async function createMaterialVersion(
       {
         method: 'POST',
         body,
+        signal: options.signal,
+        headers: options.accessToken
+          ? { Authorization: `Bearer ${options.accessToken}` }
+          : undefined,
       }
     );
-  } catch {
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') {
+      throw error;
+    }
     throw new MaterialRequestError('Fallo de red al subir la versión', {
       isNetworkError: true,
     });

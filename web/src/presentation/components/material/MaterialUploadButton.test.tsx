@@ -62,7 +62,9 @@ describe('MaterialUploadButton - Feedback y prevención de dobles envíos (#243)
     await waitFor(() => {
       expect(button).not.toBeDisabled();
       expect(
-        screen.getByText('¡Material subido exitosamente!')
+        screen.getByText(
+          'Material enviado a revisión (estado: PENDING_REVIEW). Aún no está publicado.'
+        )
       ).toBeInTheDocument();
     });
   });
@@ -123,6 +125,23 @@ describe('MaterialUploadButton - Feedback y prevención de dobles envíos (#243)
     });
   });
 
+  it('muestra alerta de permisos insuficientes ante HTTP 403', async () => {
+    const uploadFn = vi.fn().mockRejectedValueOnce({ status: 403 });
+
+    render(<MaterialUploadButton uploadFn={uploadFn} />);
+
+    const file = new File(['content'], 'archivo.pdf', {
+      type: 'application/pdf',
+    });
+    await userEvent.upload(screen.getByTestId('file-upload-input'), file);
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'No tienes permisos para realizar esta acción.'
+      );
+    });
+  });
+
   it('establece el atributo aria-busy en el botón mientras la subida está en progreso', async () => {
     let resolveUpload: (val: unknown) => void;
     const uploadPromise = new Promise((resolve) => {
@@ -178,7 +197,9 @@ describe('MaterialUploadButton - Feedback y prevención de dobles envíos (#243)
 
     await waitFor(() => {
       expect(
-        screen.getByText('¡Material subido exitosamente!')
+        screen.getByText(
+          'Material enviado a revisión (estado: PENDING_REVIEW). Aún no está publicado.'
+        )
       ).toBeInTheDocument();
     });
     expect(uploadFn).toHaveBeenCalledTimes(2);
@@ -208,7 +229,9 @@ describe('MaterialUploadButton - Feedback y prevención de dobles envíos (#243)
     // La confirmación de subida exitosa debe conservarse
     await waitFor(() => {
       expect(
-        screen.getByText('¡Material subido exitosamente!')
+        screen.getByText(
+          'Material enviado a revisión (estado: PENDING_REVIEW). Aún no está publicado.'
+        )
       ).toBeInTheDocument();
       expect(screen.getByRole('status')).toBeInTheDocument();
     });
@@ -246,7 +269,9 @@ describe('MaterialUploadButton - Feedback y prevención de dobles envíos (#243)
     await userEvent.upload(input, file);
     await waitFor(() => {
       expect(
-        screen.getByText('¡Material subido exitosamente!')
+        screen.getByText(
+          'Material enviado a revisión (estado: PENDING_REVIEW). Aún no está publicado.'
+        )
       ).toBeInTheDocument();
       expect(screen.getByRole('status')).toBeInTheDocument();
     });
@@ -277,7 +302,9 @@ describe('MaterialUploadButton - Feedback y prevención de dobles envíos (#243)
 
     await waitFor(() => {
       expect(
-        screen.getByText('¡Material subido exitosamente!')
+        screen.getByText(
+          'Material enviado a revisión (estado: PENDING_REVIEW). Aún no está publicado.'
+        )
       ).toBeInTheDocument();
       expect(screen.getByRole('status')).toBeInTheDocument();
       expect(onSuccess).toHaveBeenCalledTimes(1);

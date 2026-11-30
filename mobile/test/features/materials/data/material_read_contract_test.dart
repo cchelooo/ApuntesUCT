@@ -101,16 +101,43 @@ void main() {
       expect(result.fileName, 'Guía.pdf');
       expect(result.mimeType, 'application/pdf');
     });
+
+    test('previsualización PDF autorizada y selección de versión $selection (#403)', () async {
+      final bytes = [37, 80, 68, 70, 45, 49, 46, 55, 10]; // %PDF-1.7\n
+      final adapter = MaterialHttpAdapter(
+        null,
+        status: 200,
+        bytes: bytes,
+        headers: {
+          'content-type': ['application/pdf'],
+          'content-disposition': [
+            "inline; filename=Guia.pdf; filename*=UTF-8''Gu%C3%ADa.pdf",
+          ],
+        },
+      );
+      final result = await repository(adapter)
+          .preview(materialId, versionId: selection);
+      expect(adapter.requests.single.method, 'GET');
+      expect(
+        adapter.requests.single.uri.toString(),
+        'https://gateway.example.test/api/v1/materials/$materialId/preview${selection == null ? '' : '?versionId=$selection'}',
+      );
+      expect(result.bytes, bytes);
+      expect(result.fileName, 'Guía.pdf');
+      expect(result.mimeType, 'application/pdf');
+    });
   }
 
-  for (final operation in ['detail', 'download', 'version']) {
+  for (final operation in ['detail', 'download', 'preview', 'version']) {
     for (final status in [401, 403, 404, 413, 415, 502]) {
       test('$operation conserva HTTP $status y mensaje sin fallback', () async {
         final body = {'statusCode': status, 'message': 'Error público $status'};
         final adapter = MaterialHttpAdapter(
           body,
           status: status,
-          bytes: operation == 'download' ? utf8.encode(jsonEncode(body)) : null,
+          bytes: (operation == 'download' || operation == 'preview')
+              ? utf8.encode(jsonEncode(body))
+              : null,
           headers: {
             Headers.contentTypeHeader: [Headers.jsonContentType],
           },
@@ -119,6 +146,7 @@ void main() {
         final Future<Object> response = switch (operation) {
           'detail' => repo.getDetail(materialId),
           'download' => repo.download(materialId),
+          'preview' => repo.preview(materialId),
           _ => repo.createVersion(materialId, file),
         };
         await expectLater(
@@ -143,6 +171,7 @@ void main() {
         final Future<Object> response = switch (operation) {
           'detail' => repo.getDetail(materialId),
           'download' => repo.download(materialId),
+          'preview' => repo.preview(materialId),
           _ => repo.createVersion(materialId, file),
         };
         await expectLater(
