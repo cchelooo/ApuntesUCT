@@ -2,8 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:apuntesuct_mobile/core/theme/app_theme.dart';
+import 'package:apuntesuct_mobile/features/auth/presentation/forgot_password_screen.dart';
 import 'package:apuntesuct_mobile/features/auth/presentation/login_screen.dart';
 import 'package:apuntesuct_mobile/features/auth/presentation/register_screen.dart';
+import 'package:apuntesuct_mobile/features/auth/presentation/reset_password_screen.dart';
 import 'package:apuntesuct_mobile/features/catalog/presentation/screens/catalog_screen.dart';
 import 'package:apuntesuct_mobile/features/materials/presentation/screens/material_detail_route.dart';
 import 'package:apuntesuct_mobile/features/materials/presentation/screens/material_discovery_screen.dart';
@@ -11,10 +13,11 @@ import 'package:apuntesuct_mobile/features/materials/presentation/screens/materi
 import 'package:apuntesuct_mobile/features/profile/presentation/profile_screen.dart';
 import 'package:apuntesuct_mobile/providers/theme_mode_provider.dart';
 import 'package:apuntesuct_mobile/features/home/presentation/home_screen.dart';
+import 'package:apuntesuct_mobile/features/quality/presentation/screens/moderation_queue_screen.dart';
+import 'package:apuntesuct_mobile/features/quality/presentation/screens/moderation_review_route.dart';
 import 'package:apuntesuct_mobile/features/quality/quality.dart';
 import 'package:apuntesuct_mobile/features/auth/data/mock_auth_repository.dart'
     show authStateProvider;
-
 final GoRouter appRouter = GoRouter(
   initialLocation: const String.fromEnvironment(
     'INITIAL_ROUTE',
@@ -26,16 +29,17 @@ final GoRouter appRouter = GoRouter(
     if (path == '/session') {
       if (auth.isLoading) return null;
       final requested = state.uri.queryParameters['next'];
-      final target =
-          const {
-            '/',
-            '/profile',
-            '/favorites',
-            '/library',
-            '/materials/upload',
-          }.contains(requested)
-          ? requested!
-          : '/';
+      final isAllowedNext =
+          requested != null &&
+          (const {
+                '/',
+                '/profile',
+                '/favorites',
+                '/library',
+                '/materials/upload',
+              }.contains(requested) ||
+              requested.startsWith('/moderation'));
+      final target = isAllowedNext ? requested : '/';
       return auth.asData?.value == null ? '/login' : target;
     }
     final private =
@@ -65,12 +69,28 @@ final GoRouter appRouter = GoRouter(
     GoRoute(
       path: '/login',
       name: 'login',
-      builder: (context, state) => const LoginScreen(),
+      builder: (context, state) => LoginScreen(
+        initialSuccessMessage: state.uri.queryParameters['notice'],
+      ),
     ),
     GoRoute(
       path: '/register',
       name: 'register',
       builder: (context, state) => const RegisterScreen(),
+    ),
+    GoRoute(
+      path: '/forgot-password',
+      name: 'forgot-password',
+      builder: (context, state) => ForgotPasswordScreen(
+        initialNotice: state.uri.queryParameters['notice'],
+      ),
+    ),
+    GoRoute(
+      path: '/reset-password',
+      name: 'reset-password',
+      builder: (context, state) => ResetPasswordScreen(
+        initialToken: state.uri.queryParameters['token'],
+      ),
     ),
     GoRoute(
       path: '/profile',
@@ -109,13 +129,27 @@ final GoRouter appRouter = GoRouter(
           builder: (context, state) => const MaterialUploadScreen(),
         ),
         GoRoute(
-          // Declarada después de 'upload' para que /materials/upload no
-          // sea capturado como :id.
           path: ':id',
           name: 'material-detail',
           builder: (context, state) {
             final id = state.pathParameters['id'] ?? '';
             return MaterialDetailRoute(materialId: id);
+          },
+        ),
+      ],
+    ),
+    // Cola privada de moderación y destino de revisión (issue #409)
+    GoRoute(
+      path: '/moderation',
+      name: 'moderation-queue',
+      builder: (context, state) => const ModerationQueueScreen(),
+      routes: [
+        GoRoute(
+          path: 'materials/:id',
+          name: 'moderation-material-review',
+          builder: (context, state) {
+            final id = state.pathParameters['id'] ?? '';
+            return ModerationReviewRoute(materialId: id);
           },
         ),
       ],

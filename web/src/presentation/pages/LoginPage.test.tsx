@@ -4,6 +4,7 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { SessionProvider } from '../../application/auth/SessionProvider';
 import { LoginPage } from './LoginPage';
 
 const GATEWAY = 'https://gateway.test/api/v1';
@@ -18,9 +19,11 @@ describe('LoginPage', () => {
   function renderAndSubmit() {
     render(
       <QueryClientProvider client={new QueryClient()}>
-        <MemoryRouter>
-          <LoginPage />
-        </MemoryRouter>
+        <SessionProvider>
+          <MemoryRouter>
+            <LoginPage />
+          </MemoryRouter>
+        </SessionProvider>
       </QueryClientProvider>
     );
     fireEvent.change(screen.getByLabelText('Correo electrónico'), {
@@ -33,6 +36,7 @@ describe('LoginPage', () => {
   }
 
   it.each([
+    [401, 'El correo o la contraseña no son correctos.'],
     [
       400,
       'Los datos ingresados no son válidos. Revisa tu correo y contraseña.',
@@ -67,6 +71,34 @@ describe('LoginPage', () => {
     expect(screen.getByRole('button', { name: 'Ingresar' })).toBeEnabled();
   });
 
+  it('oculta errores de configuración al usuario', async () => {
+    vi.stubEnv('VITE_API_URL', '');
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    renderAndSubmit();
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'No fue posible iniciar sesión. Inténtalo nuevamente.'
+    );
+    expect(screen.getByRole('alert')).not.toHaveTextContent('VITE_API_URL');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('oculta errores técnicos cuando el servidor devuelve JSON inválido', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValue(
+          new Response('<html>Error técnico</html>', { status: 200 })
+        )
+    );
+    renderAndSubmit();
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'No fue posible iniciar sesión. Inténtalo nuevamente.'
+    );
+    expect(screen.getByRole('alert')).not.toHaveTextContent('JSON');
+  });
+
   it('impide el doble envío mientras espera y muestra el éxito', async () => {
     let resolveResponse!: (response: Response) => void;
     const fetchMock = vi.fn().mockImplementation(
@@ -89,8 +121,24 @@ describe('LoginPage', () => {
       email: 'qa@alu.uct.cl',
       password: 'demo',
     });
-    resolveResponse(new Response('{}', { status: 200 }));
-    expect(await screen.findByRole('status')).toHaveTextContent(
+    resolveResponse(
+      new Response(
+        JSON.stringify({
+          accessToken: 'test-token',
+          tokenType: 'Bearer',
+          expiresIn: 3600,
+          user: {
+            id: 'test-user',
+            name: 'Persona',
+            email: 'qa@alu.uct.cl',
+            role: 'STUDENT',
+            active: true,
+          },
+        }),
+        { status: 200 }
+      )
+    );
+    expect((await screen.findAllByRole('status'))[0]).toHaveTextContent(
       'Inicio de sesión exitoso.'
     );
   });
@@ -100,9 +148,11 @@ describe('LoginPage', () => {
 
     render(
       <QueryClientProvider client={queryClient}>
-        <MemoryRouter>
-          <LoginPage />
-        </MemoryRouter>
+        <SessionProvider>
+          <MemoryRouter>
+            <LoginPage />
+          </MemoryRouter>
+        </SessionProvider>
       </QueryClientProvider>
     );
 

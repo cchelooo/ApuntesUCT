@@ -50,6 +50,49 @@ class MaterialSearchController extends Notifier<MaterialSearchState> {
     );
   }
 
+  /// Actualiza el ordenamiento conservando texto y filtros existentes, reiniciando paginación a 1 (#420).
+  Future<void> setSortOption(SearchSortOption option) async {
+    if (!option.isPublished) {
+      throw ArgumentError(
+        'La opción "${option.label}" (${option.sortBy}) no está publicada por Search Service.',
+      );
+    }
+    await search(
+      state.query.copyWith(
+        sortBy: option.sortBy,
+        order: option.order,
+      ),
+    );
+  }
+
+  /// Actualiza `sortBy` y `order` conservando los filtros académicos, texto, año y tipo (#420).
+  Future<void> setSort({String? sortBy, String? order}) async {
+    final cleanSort = sortBy?.trim();
+    final cleanOrder = order?.trim();
+    if (cleanSort != null &&
+        cleanSort.isNotEmpty &&
+        !SearchSortOption.isPublishedSortBy(cleanSort)) {
+      throw ArgumentError(
+        'El criterio sortBy "$cleanSort" no está publicado por Search Service.',
+      );
+    }
+    if (cleanOrder != null &&
+        cleanOrder.isNotEmpty &&
+        !SearchSortOption.isPublishedOrder(cleanOrder)) {
+      throw ArgumentError(
+        'La dirección order "$cleanOrder" no está publicada por Search Service.',
+      );
+    }
+    await search(
+      state.query.copyWith(
+        sortBy: cleanSort,
+        clearSortBy: cleanSort == null || cleanSort.isEmpty,
+        order: cleanOrder,
+        clearOrder: cleanOrder == null || cleanOrder.isEmpty,
+      ),
+    );
+  }
+
   Future<void> loadMore() async {
     final current = state.result?.asData?.value;
     if (current == null || !current.hasNextPage || state.isLoadingMore) return;

@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import '../../../materials/presentation/screens/material_detail_screen.dart';
 import '../../../materials/presentation/widgets/material_summary_card.dart';
 import '../../domain/models/favorite_item.dart';
+import 'material_favorite_button.dart';
 
 /// Tarjeta para un material guardado en favoritos.
 ///
@@ -55,6 +56,16 @@ class FavoriteCard extends StatelessWidget {
           material: item.toMaterialSummary(),
           onTap: () => _handleTap(context),
         ),
+        if (!item.available)
+          Positioned(
+            top: 10,
+            right: 24,
+            child: MaterialFavoriteButton(
+              materialId: item.materialId,
+              materialSummary: item.toMaterialSummary(),
+              compact: true,
+            ),
+          ),
         if (!item.available)
           Positioned(
             bottom: 12,

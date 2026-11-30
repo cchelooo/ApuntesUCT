@@ -1,324 +1,219 @@
-# Checklist de Integración API — Mobile (INT4)
+# Checklist y Matriz Final de Integración API y Evidencias — Mobile (`INT4`)
 
-**Sprint 1 · Actualización de Integración con Auth y Catálogo** — Registro y seguimiento de endpoints, contratos de datos, validaciones y estado de integración requeridos por la aplicación Mobile (INT4) para conectarse a los microservicios backend a través del API Gateway NestJS.
+**Sprint 3 — Consolidación de Matriz de Integración y Evidencias Mobile (Semana 4, `S3-M45`)** — Registro trazable de requisitos, casos de prueba, resultados, evidencias reproducibles, versiones (commits y APK) y limitaciones de la aplicación Mobile (`INT4`) frente al API Gateway y los microservicios de Backend (`INT2`).
 
-> **Estado**: Actualizado con el estado real del backend (INT2) a partir de los PRs #76, #91, #92, #97 y los requerimientos de pantallas maquetadas en Mobile (Login, Register, Catálogo, Perfil).
-
----
-
-## 1. Configuración de Red y Conectividad (API Gateway)
-
-La aplicación Mobile no consume los microservicios directamente, sino a través del **API Gateway** (puerto `3000`), el cual centraliza el enrutamiento mediante proxy HTTP inverso:
-
-| Entorno / Plataforma | URL Base Gateway | Parámetro / Configuración |
-|---|---|---|
-| **Android Emulador** | `http://10.0.2.2:3000/api/v1` | Resuelto automáticamente por `ApiConfig.gatewayBaseUrl` |
-| **Web / Desktop / Local** | `http://localhost:3000/api/v1` | Valor por defecto en desarrollo local |
-| **Variable de entorno** | Configurable vía `--dart-define=API_GATEWAY_URL=...` | Prioridad máxima en `mobile/lib/core/config/api_config.dart` |
-
-- **Prefijo global**: `/api/v1`
-- **Headers obligatorios**:
-  - `Content-Type: application/json`
-  - `Authorization: Bearer <accessToken>` (en rutas protegidas)
-- **Documentación Swagger activa**:
-  - Gateway: `http://localhost:3000/api/docs`
-  - Auth Service: `http://localhost:3001/api/docs` (JSON spec en `/api/docs-json`)
-  - Catalog Service: `http://localhost:3002/api/docs` (JSON spec en `/api/docs-json`)
-  - Material Service: `http://localhost:3003/api/docs` (JSON spec en `/api/docs-json`)
-  - Search Service: `http://localhost:3005/api/docs` (JSON spec en `/api/docs-json`)
+> **Estado**: Consolidado para el cierre de Sprint 3 (Semana 4) y coordinado con la aceptación final de `INT2` ([`S3-36` / #480](https://github.com/cchelooo/ApuntesUCT/issues/480) y [`S3-47` / #491](https://github.com/cchelooo/ApuntesUCT/issues/491)).
+> **Referencia de Tarea**: [Issue #432 — Consolidar la matriz de integración y las evidencias Mobile (`S3-M45`)](https://github.com/cchelooo/ApuntesUCT/issues/432).
+> **Separación de Alcance**: Las secciones 1 a 7 documentan exclusivamente el alcance, horas y evidencias de **Sprint 3** sin reutilizar ni duplicar las evidencias o métricas del Sprint 2 (conservadas únicamente como referencia histórica en la Sección 8).
 
 ---
 
-## 2. Endpoints Requeridos: Auth Service (`/api/v1/auth`)
+## 1. Artefactos, Versiones y Configuración de Red (Sprint 3)
 
-Microservicio responsable de autenticación, emisión de tokens y gestión de usuarios. Enrutado por el Gateway mediante proxy hacia el puerto `3001` (#91).
+### 1.1. Compilación Android (APK de Pruebas HTTPS — `S3-M27` / #414)
 
-### 2.1. `POST /auth/login` — Autenticación de Usuario
-- **Estado Backend**:  **Implementado como Mock JWT** (#92).
-- **Estado Mobile**:  Listo para consumir con `ApiClient` y `UserModel`.
-- **Propósito**: Permitir al estudiante/docente iniciar sesión en la app móvil.
-- **Request Body (`LoginDto`)**:
-  ```json
-  {
-    "email": "estudiante@alu.uct.cl",
-    "password": "miPasswordSegura123"
-  }
-  ```
-- **Validaciones clave**:
-  - `email`: Debe ser un correo con formato válido.
-  - `password`: No puede estar vacía ni compuesta únicamente por espacios en blanco (400 Bad Request, #92).
-- **Respuesta esperada (`200 OK`)**:
-  ```json
-  {
-    "accessToken": "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0....",
-    "tokenType": "Bearer",
-    "expiresIn": 3600,
-    "user": {
-      "id": "00000000-0000-4000-8000-000000000092",
-      "name": "Estudiante de prueba",
-      "email": "estudiante@alu.uct.cl",
-      "role": "STUDENT",
-      "active": true
-    }
-  }
-  ```
-- **Notas de integración**:
-  - El token mock actual no tiene firma (`alg: none`) y contiene el claim `mock: true`. Sirve para persistir sesión localmente y probar la navegación en Flutter.
-  - *Pendiente Backend*: Sustituir mock por autenticación real con hash bcrypt en PostgreSQL y JWT firmado.
+| Atributo | Valor Registrado |
+| --- | --- |
+| **Versión de la aplicación** | `1.0.0+1` (Android `versionCode=1`) |
+| **Fecha de generación y verificación** | `2026-11-28` |
+| **Commit base del APK (`S3-M27`)** | `2855439e35c786cb63d4744b5dc9c90683cf0df2` ([PR #539](https://github.com/cchelooo/ApuntesUCT/pull/539)) |
+| **SHA-256 del APK (`app-debug.apk`)** | `57f54b39a856d7cbbf6060e507039954c6a87ea6f35da957e9453ec75e0d4d80` |
+| **Gateway HTTPS configurado** | `https://apuntesuct-api.inf.uct.cl/api/v1` (`--dart-define=AUTH_DEMO_MODE=false`) |
+| **Dispositivo / Emulador verificado** | Android Emulator `Medium_Phone` (`cl.uct.apuntesuct_mobile/.MainActivity`) |
+| **Alcance incluido en el APK `2855439`** | `S3-M01`..`S3-M04` (#388–#391) y `S3-M07`..`S3-M15` (#394–#402), compilado y verificado en `S3-M27` (#414). |
+| **Commits posteriores al APK `2855439` (probados en su SHA respectivo)** | `76d98be` / `7b59883` / `a59cf98` / `9a4bf0c` ([PR #538](https://github.com/cchelooo/ApuntesUCT/pull/538) — `#412`, `#413`), `9ea19bf` / `ecc86af` ([PR #541](https://github.com/cchelooo/ApuntesUCT/pull/541) — `#392`, `#393`), `95f768e` ([PR #526](https://github.com/cchelooo/ApuntesUCT/pull/526)), `fee82bc` ([PR #522](https://github.com/cchelooo/ApuntesUCT/pull/522)), `3286e84` ([PR #523](https://github.com/cchelooo/ApuntesUCT/pull/523)), `597997e` ([PR #524](https://github.com/cchelooo/ApuntesUCT/pull/524)), `ca4c99c` / `f8c7b2b` (#409, #410), `d16c033` / `282b742` ([PR #544](https://github.com/cchelooo/ApuntesUCT/pull/544)), `96af184` ([PR #542](https://github.com/cchelooo/ApuntesUCT/pull/542)), `1fbe11f` ([PR #545](https://github.com/cchelooo/ApuntesUCT/pull/545)), `e5e034b` ([PR #547](https://github.com/cchelooo/ApuntesUCT/pull/547)). Pendientes de incorporarse en la regeneración del APK final (`S3-M38` / #425). |
 
----
+### 1.2. Topología de Red y Enrutamiento en Sprint 3
 
-### 2.2. `POST /auth/register` — Registro de Nuevos Usuarios
-- **Estado Backend**: ⏳ **Pendiente** (devuelve `404 Not Found` en el Gateway).
-- **Estado Mobile**:  Formulario y validaciones maquetadas en `RegisterScreen`.
-- **Propósito**: Crear cuentas de nuevos estudiantes en la plataforma.
-- **Request Body requerido por Mobile (`RegisterDto`)**:
-  ```json
-  {
-    "name": "Nelson Quiñinao",
-    "email": "nquininao2023@alu.uct.cl",
-    "password": "PasswordSegura123!"
-  }
-  ```
-- **Validaciones clave (RF-01, RN-U01)**:
-  - Dominio de correo restringido estrictamente a `@uct.cl` o `@alu.uct.cl`.
-  - Normalización en backend (trim y conversión a minúsculas antes de persistir).
-  - Rol asignado automáticamente como `STUDENT`.
-  - Contraseña con requisitos de seguridad mínimos.
-- **Respuesta esperada (`201 Created`)**:
-  ```json
-  {
-    "user": {
-      "id": "b3c8f1e0-7d42-4b2a-89a1-2d7c1a9e8f43",
-      "name": "Nelson Quiñinao",
-      "email": "nquininao2023@alu.uct.cl",
-      "role": "STUDENT",
-      "active": true,
-      "createdAt": "2026-09-20T18:00:00.000Z"
-    },
-    "accessToken": "eyJhbGci...",
-    "tokenType": "Bearer",
-    "expiresIn": 3600
-  }
-  ```
-  *(Opcionalmente devolver sesión directa para no obligar a un segundo paso de login).*
+La aplicación Mobile consume todos los dominios (`Auth`, `Catalog`, `Material`, `Search` y `Quality`) exclusivamente a través del **API Gateway** (`/api/v1`), propagando el JWT firmado mediante `SessionController` y `SessionInterceptor` (`Authorization: Bearer <accessToken>`) y adjuntando `Idempotency-Key` (UUID v4) en las operaciones mutadoras de reportes y decisiones de moderación:
 
----
-
-### 2.3. `GET /auth/me` (o `/auth/profile`) — Datos de Perfil del Usuario
-- **Estado Backend**: ⏳ **Pendiente**.
-- **Estado Mobile**:  Pantalla de Perfil maquetada (#57) esperando endpoint para sincronizar datos en vivo.
-- **Propósito**: Obtener la información del usuario autenticado a partir de su Bearer token para mostrar en la cabecera del perfil, estadísticas y ajustes.
-- **Headers**: `Authorization: Bearer <accessToken>`.
-- **Respuesta esperada (`200 OK`)**:
-  ```json
-  {
-    "id": "b3c8f1e0-7d42-4b2a-89a1-2d7c1a9e8f43",
-    "name": "Nelson Quiñinao",
-    "email": "nquininao2023@alu.uct.cl",
-    "role": "STUDENT",
-    "active": true,
-    "createdAt": "2026-09-10T14:30:00.000Z"
-  }
-  ```
-
----
-
-### 2.4. `POST /auth/logout` — Cierre de Sesión
-- **Estado Backend**: ⏳ **Pendiente**.
-- **Estado Mobile**:  Limpia estado local (Riverpod / Secure Storage); requiere confirmación en backend para invalidar refresh token.
-- **Headers**: `Authorization: Bearer <accessToken>`.
-- **Respuesta esperada (`200 OK` / `204 No Content`)**.
-
----
-
-### 2.5. `POST /auth/refresh` — Renovación de Token de Acceso
-- **Estado Backend**: ⏳ **Pendiente** (el modelo Prisma ya contempla `RefreshToken`).
-- **Estado Mobile**:  Interceptor preparado para renovación transparente ante error `401 Unauthorized`.
-- **Request Body**:
-  ```json
-  {
-    "refreshToken": "string"
-  }
-  ```
-- **Respuesta esperada (`200 OK`)**:
-  ```json
-  {
-    "accessToken": "nuevo_jwt_aqui",
-    "tokenType": "Bearer",
-    "expiresIn": 3600
-  }
-  ```
-
----
-
-## 3. Endpoints Requeridos: Catalog Service (`/api/v1/catalog`)
-
-Microservicio encargado de la estructura académica: Universidades, Carreras, Asignaturas, Profesores y Ofertas Académicas. Expuesto en puerto `3002` (#76, #97).
-
-### 3.1. `GET /catalog/filter` — Búsqueda y Filtrado Jerárquico
-- **Estado Backend**:  **Implementado** (#71, #74, #97).
-- **Estado Mobile**:  Listo para consumir en `CatalogScreen` y barra de búsqueda.
-- **Propósito**: Obtener asignaturas filtradas por jerarquía académica con sus relaciones pre-cargadas.
-- **Query Parameters (`FilterCatalogDto`)**:
-  - `universityId` (UUID, opcional)
-  - `careerId` (UUID, opcional — requiere `universityId`)
-  - `subjectId` (UUID, opcional — requiere `careerId`)
-  - `professorId` (UUID, opcional — requiere `subjectId`)
-- **Comportamiento**:
-  - Sin parámetros: Devuelve todas las asignaturas.
-  - Con filtros válidos: Devuelve asignaturas coincidentes con sus relaciones (`career`, `university`, `professors`).
-  - Combinación no existente: Retorna arreglo vacío `[]`.
-  - Salto de secuencia obligatoria: Retorna `400 Bad Request`.
-- **Respuesta esperada (`200 OK`)**:
-  ```json
-  [
-    {
-      "id": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
-      "name": "Ingeniería de Software",
-      "code": "INF-310",
-      "career": {
-        "id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
-        "name": "Ingeniería Civil en Informática",
-        "university": {
-          "id": "f0e1d2c3-b4a5-6789-0123-456789abcdef",
-          "name": "Universidad Católica de Temuco",
-          "acronym": "UCT"
-        }
-      },
-      "professors": [
-        {
-          "id": "11223344-5566-7788-99aa-bbccddeeff00",
-          "name": "Profesor Ejemplo",
-          "email": "profesor@uct.cl"
-        }
-      ]
-    }
-  ]
-  ```
-
----
-
-### 3.2. Endpoints REST Individuales para Selectores en Mobile
-
-Para poblar dinámicamente los dropdowns en los filtros de búsqueda y el formulario de subida de material sin transferir árboles jerárquicos pesados, el Catalog Service expone los siguientes endpoints independientes (#221). Devuelven únicamente entidades **activas** ordenadas por nombre:
-
-| Método | Endpoint | Query / Params | Respuesta esperada | Modelo Mobile |
-|---|---|---|---|---|
-| **GET** | `/catalog/universities` | — | `UniversityModel[]` | `UniversityModel` |
-| **GET** | `/catalog/careers` | `?universityId=<uuid>` | `CareerModel[]` filtrado por universidad | `CareerModel` |
-| **GET** | `/catalog/subjects` | `?careerId=<uuid>` | `SubjectModel[]` filtrado por carrera | `SubjectModel` |
-| **GET** | `/catalog/professors` | `?subjectId=<uuid>` | `ProfessorModel[]` asociados a la asignatura | `ProfessorModel` |
-
-> 💡 El filtro por el padre (`universityId`, `careerId`, `subjectId`) es **opcional**: sin él, el listado devuelve todas las entidades activas de ese nivel.
-
----
-
-## 4. Matriz de Estado de Endpoints (Mobile vs. Backend)
-
-| Servicio | Método | Ruta del Endpoint | Estado Backend (INT2) | Estado Mobile (INT4) | Prioridad |
-|---|---|---|---|---|---|
-| **Auth** | POST | `/api/v1/auth/login` |  Implementado (Mock JWT #92) |  Integrado con `ApiClient` | **P0 (Crítica)** |
-| **Auth** | POST | `/api/v1/auth/register` | ⏳ Pendiente (404 en Gateway) |  Maquetado con validaciones | **P0 (Crítica)** |
-| **Auth** | GET | `/api/v1/auth/me` | ⏳ Pendiente |  Pantalla de Perfil lista (#57) | **P1 (Alta)** |
-| **Auth** | POST | `/api/v1/auth/logout` | ⏳ Pendiente |  Limpieza local implementada | **P2 (Media)** |
-| **Auth** | POST | `/api/v1/auth/refresh` | ⏳ Pendiente |  Interceptor preparado | **P2 (Media)** |
-| **Catalog**| GET | `/api/v1/catalog/filter` |  Implementado (#71, #97) |  Consumo en Catálogo | **P0 (Crítica)** |
-| **Catalog**| GET | `/api/v1/catalog/universities` |  Implementado (#221) |  Modelo Dart definido | **P1 (Alta)** |
-| **Catalog**| GET | `/api/v1/catalog/careers` |  Implementado (#221) |  Modelo Dart definido | **P1 (Alta)** |
-| **Catalog**| GET | `/api/v1/catalog/subjects` |  Implementado (#221) |  Modelo Dart definido | **P1 (Alta)** |
-| **Catalog**| GET | `/api/v1/catalog/professors`|  Implementado (#221) |  Modelo Dart definido | **P1 (Alta)** |
-
----
-
-## 5. Formato Estándar de Errores
-
-El Gateway y los microservicios NestJS responden con el formato RFC / NestJS estándar, el cual es interceptado por `ErrorInterceptor` en Flutter:
-
-```json
-{
-  "statusCode": 400,
-  "message": "El correo debe pertenecer al dominio institucional @uct.cl o @alu.uct.cl",
-  "error": "Bad Request"
-}
 ```
-
-En caso de indisponibilidad de microservicios (por ejemplo si Auth Service está caído), el Gateway devuelve:
-```json
-{
-  "statusCode": 502,
-  "message": "Auth Service no disponible"
-}
+App Mobile (Android / Flutter — SessionController + Dio ApiClient)
+                             │
+                             ▼
+         API Gateway (:3000 / https://apuntesuct-api.inf.uct.cl/api/v1)
+   ┌───────────┬───────────┬───────────┬───────────┬───────────┐
+   ▼           ▼           ▼           ▼           ▼
+ Auth       Catalog    Material     Search      Quality
+ :3001       :3002       :3003       :3005       :3004
+                         │
+                         ▼
+                       MinIO
+                       :9000
 ```
 
 ---
 
-## 6. Endpoints en Rutas por Gateway
+## 2. Leyenda de Clasificación de Resultados (Criterio 3)
 
-Estas rutas **ya están enrutadas por el Gateway** (#222) y sus servicios están
-integrados en `main` (#311 y #305), así que Mobile puede llamar a `:3000`. La
-diferencia con la sección 5 es qué responden hoy con el servicio levantado.
+Para distinguir con precisión el estado de cada requisito y caso de prueba de Sprint 3:
 
-### Search Service — `/api/v1/search` (enrutado e implementado)
-- `GET /search?q=&page=&pageSize=` — Búsqueda compuesta (#250): Material aporta
-  los candidatos y Catalog resuelve el contexto académico. Devuelve
-  `{ "query": ..., "page": 1, "pageSize": 20, "total": ..., "results": [...], "context": [...] }`.
-  `q` se refleja en `query`; `page` y `pageSize` se reenvían a Material (máx. 100).
-- Errores controlados: `400` por parámetros o paginación inválidos (incluido el
-  rechazo de Material), `502` si una dependencia devuelve un payload inválido y
-  `503` si Catalog o Material no están disponibles. Si Search está caído, el
-  Gateway responde `502` con `Search Service no disponible`.
-- Web/Mobile consumen `/api/v1/search` en `:3000`; no necesitan conocer el puerto
-  `3005` ni consultar el Swagger de Search directamente.
-- El healthcheck del servicio está en `http://localhost:3005/api/v1/health` y su
-  Swagger en `http://localhost:3005/api/docs` (también documentado en
-  `/api/docs/gateway`).
-
-### Material Service — `/api/v1/materials` (enrutado, subida, listado y descarga implementados)
-- `GET /materials` — Listado paginado ya implementado (#318): devuelve
-  `{ "items": [], "page": 1, "pageSize": 20, "total": 0 }` con la base vacía.
-  Acepta `page` y `pageSize`; no hace búsqueda textual.
-- `GET /materials/:id/download` — Descarga ya implementada (#236): resuelve la
-  **última versión** publicada y la transmite como `StreamableFile` con
-  `Content-Type` del archivo y
-  `Content-Disposition: attachment; filename="<ASCII>"; filename*=UTF-8''<nombre original>`.
-  Acepta `versionId` (query, UUID opcional) para pedir una versión concreta.
-  - `id` inválido (no UUID) → `400`.
-  - Material inexistente/no publicado o versión inexistente → `404`.
-  - Almacenamiento no disponible → `503`.
-  - La clave interna de MinIO nunca viaja al cliente.
-- `POST /materials` — Subida multipart ya implementada (#233) y validada a través del
-  Gateway junto a la descarga binaria (#237): máx. 15MB, PDF/Word/PPT, o `externalLink`
-  para tipo `LINK`. El proxy conserva el cuerpo `multipart/form-data` y los binarios sin
-  alterarlos.
-- El healthcheck del servicio está en `http://localhost:3003/api/v1/health` y su
-  Swagger en `http://localhost:3003/api/docs`.
-- El `502` del Gateway (`Material Service no disponible`) solo aparece cuando el
-  servicio está caído.
-- Contrato pendiente cuando se implemente:
-  - `GET /materials/:id` — Detalle del material y versiones.
-  - `GET /materials/:id/preview` — URL / Stream para visor embebido.
-
-### Quality Service — `/api/v1/quality` (no enrutado)
-El gateway **no** enruta `/api/v1/quality` y el servicio sigue siendo un
-placeholder sin implementación.
-- `POST /quality/ratings` — Calificación y reseña (1 a 5 estrellas).
-- `POST /quality/favorites` / `DELETE /quality/favorites/:id` — Guardar/quitar de favoritos.
-- `POST /quality/reports` — Reportar material con motivo obligatorio.
+- 🟢 **Aprobado ( Transporte Controlado / Contrato Real)**: Implementado en Mobile conforme al contrato OpenAPI/DTO de Sprint 3, con análisis estático limpio (`0 issues`) y suites automatizadas aprobadas sobre transporte HTTP controlado del Gateway.
+- 🔴 **Fallido / Bloqueado en Entorno Desplegado (`INT2`)**: El contrato o el despliegue público presenta un fallo o bloqueo activo verificado (por ejemplo, HTTP `404 Cannot GET` en el Gateway HTTPS desplegado o parámetro rechazado por `SearchQueryDto`).
+- ⚪ **No Ejecutado en Android Integrado (Pendiente de Despliegue / Coordinación)**: Flujo listo y aprobado en transporte controlado en Mobile, cuya ejecución E2E desde el APK Android contra el servidor compartido espera la publicación de rutas en Kubero (`#467`) o la sesión conjunta con `INT2` (`#480`).
+- 🟡 **En Desarrollo Mobile (`INT4`)**: Tarea asignada a otro integrante del equipo Mobile con implementación o PR en curso al momento de consolidar esta matriz.
 
 ---
 
-## 7. Registro y Evidencia de la Tarea (#58)
+## 3. Matriz Consolidada de Funcionalidades Mobile — Sprint 3 (Criterios 1, 2 y 3)
 
-- **Issue**: [#58 Actualizar checklist de endpoints requeridos](https://github.com/cchelooo/ApuntesUCT/issues/58)
-- **Responsable**: Nelson Quiñinao Isla (Equipo INT4 - Mobile)
-- **Evidencia**:
-  - Documentación técnica actualizada en este archivo (`docs/checklist-integracion-api-mobile.md`).
-  - Rama de trabajo: `feature/issue-58-actualizar-checklist-endpoints`.
-  - Pull Request asociado con referencia de cierre (`Closes #58`).
-- **Seguimiento de Horas (GitHub Projects)**:
-  - Tarea: *Actualizar checklist de endpoints requeridos*
-  - Horas asignadas: 2h
-  - Horas usadas: 2h
-  - Horas restantes: 0h
-  - Estado: *Done / Completada*
+| ID Plan / Issue | Dominio / Requisito | Caso de Prueba / Endpoint Gateway | Resultado | Evidencia Reproducible (Tests / Informes) | Versión Probada (Commit SHA / PR / APK) | Limitación / Estado en Entorno Desplegado (`INT2`) |
+| --- | --- | --- | :---: | --- | --- | --- |
+| **`S3-M01` (#388)**<br>**`S3-M02` (#389)**<br>**`S3-M03` (#390)**<br>**`S3-M04` (#391)** | **Sesión, Login Real y Guardado Seguro** | Inicio de sesión (`POST /api/v1/auth/login`), persistencia segura del JWT, propagación `Bearer`, limpieza en logout y revocación ante `401`. | 🟢 **Aprobado** | `mobile/test/core/session/`<br>`mobile/test/features/auth/presentation/login_dio_test.dart`<br>`mobile/lib/core/session/session_controller.dart` | SHA `2855439`<br>(Incluido en APK `1.0.0+1`) | `GET /api/v1/auth/health` operativo (`200 OK`) en host HTTPS público. |
+| **`S3-M05` (#392)**<br>**`S3-M06` (#393)** | **Registro Institucional y Recuperación de Contraseña** | Formulario de registro (`POST /api/v1/auth/register`) y flujo de recuperación con token temporal (`POST /api/v1/auth/forgot-password`, `POST /api/v1/auth/reset-password`). | 🟢 **Aprobado** | `mobile/test/features/auth/data/dio_auth_repository_test.dart`<br>`mobile/test/features/auth/presentation/register_and_recovery_dio_test.dart`<br>`mobile/lib/features/auth/presentation/register_screen.dart`<br>`mobile/lib/features/auth/presentation/forgot_password_screen.dart`<br>`mobile/lib/features/auth/presentation/reset_password_screen.dart` | Probado en SHA `9ea19bf` / `ecc86af` ([PR #541](https://github.com/cchelooo/ApuntesUCT/pull/541)) — *posterior al APK `2855439`* | Integrado con endpoints reales de Auth (`#440` y `#442`) vía Gateway; validado en transporte controlado sin crear sesión implícita en `/auth/register`. |
+| **`S3-M13` (#400)**<br>**`S3-M14` (#401)**<br>**`S3-M15` (#402)** | **Subida Autenticada, Versiones y Permisos de Sesión** | Subida `POST /api/v1/materials` y `POST /api/v1/materials/:id/versions` con JWT real, bloqueo de acciones sin sesión/rol (`401`/`403`) y visibilidad de *"Subir nueva versión"* sólo para el autor activo (`uploaderId`). | 🟢 **Aprobado** | `mobile/test/features/materials/presentation/material_upload_screen_test.dart`<br>`mobile/test/features/materials/presentation/material_version_upload_sheet_test.dart`<br>`mobile/test/features/materials/presentation/material_publication_test.dart` | SHA `2855439`<br>(Incluido en APK `1.0.0+1`) | Validado en transporte controlado; recorrido Android de sesión/subida en ejecución en `S3-M40` (#427). |
+| **`S3-M12` (#399)** | **Estados de Publicación y Verificación Independientes** | Separación estricta entre `status` (`PENDING_REVIEW`, `PUBLISHED`, `REJECTED`, `RETIRED`/`WITHDRAWN`) y `verified` (`bool`) en tarjetas y detalle (`MaterialPublicationBadges`). | 🟢 **Aprobado** | `mobile/test/features/materials/presentation/material_publication_test.dart`<br>`mobile/lib/features/materials/presentation/widgets/material_publication_badges.dart` | SHA `52617a8`<br>(Incluido en APK `1.0.0+1` `2855439`) | Compatible con `RETIRED` del contrato Quality y `WITHDRAWN` legado de Material (`COMP-01` / `COMP-02`). |
+| **`S3-M16` (#403)**<br>**`S3-M17` (#404)**<br>**`S3-M18` (#405)** | **Previsualización PDF, Enlaces y Errores de Archivo** | Previsualización de PDF en detalle, manejo de `401`/`403` al expirar acceso al archivo y apertura segura de enlaces (`LINK`). | 🟡 **En Desarrollo Mobile** | `mobile/test/features/materials/presentation/material_download_test.dart`<br>`mobile/test/features/materials/data/material_file_handler_test.dart` | SHA `2855439`<br>(Base APK `1.0.0+1`) | Backend implementó `#454` y `#455`; tareas Mobile `#403`–`#405` y `#428`–`#429` en curso. |
+| **`S3-M07` (#394)**<br>**`S3-M08` (#395)** | **Modelos y Repositorio Quality vía Gateway** | Parseo estricto de DTOs (`Favorite`, `Rating`, `RatingSummary`, `Report`, `ModerationMaterial`, `ModerationOperation`, `QualityApiException`) y cliente `DioQualityRepository` con `Idempotency-Key`. | 🟢 **Aprobado** | `mobile/test/features/quality/domain/quality_models_test.dart` (**19/19 Pass**)<br>`mobile/test/features/quality/data/dio_quality_repository_test.dart` (**15/15 Pass**) | SHAs `3a324e3` ([PR #508](https://github.com/cchelooo/ApuntesUCT/pull/508)), `173b3a0` ([PR #509](https://github.com/cchelooo/ApuntesUCT/pull/509))<br>(Incluidos en APK `1.0.0+1` `2855439`) | Conserva `average: null` cuando `count == 0` (`RAT-05`) y estados `PENDING_APPLICATION`, `APPLIED`, `FAILED`. |
+| **`S3-M25` (#412)**<br>**`S3-M26` (#413)** | **Operaciones Quality, Autorización y Fallos en Gateway** | Propagación de errores `401`, `403`, `404`, `409`, `502` y `503` desde Gateway hacia Quality sin fallback simulado y recuperación tras fallo. | 🟢 **Aprobado** | `mobile/test/integration/gateway_quality_operations_test.dart` | Probado en SHAs `76d98be`, `7b59883`, `a59cf98` / `9a4bf0c` ([PR #538](https://github.com/cchelooo/ApuntesUCT/pull/538)) — *posterior al APK `2855439`* | Validado en transporte HTTP controlado del Gateway (**61/61 Pass** en el bloque Quality). |
+| **`S3-M10` (#397)**<br>**`S3-M28` (#415)**<br>**`S3-M29` (#416)**<br>**`S3-M30` (#417)** | **Calificaciones (1–5 Estrellas), Promedio y Reputación** | Componente `MaterialRatingControl` (`S3-M10` aprobado) y conexión con `PUT`/`DELETE`/`GET /api/v1/quality/materials/:id/ratings/...`. | 🟡 **Parcial (`S3-M10` Aprobado / `#415`–`#417` en curso)**<br>🔴 **404 en Gateway HTTPS** | `mobile/test/features/materials/presentation/material_rating_control_test.dart`<br>`mobile/lib/features/quality/data/dio_quality_repository.dart` | SHA `2855439`<br>(Incluido en APK `1.0.0+1`) | En el host HTTPS público (`28-11-2026`), la ruta pública de resumen de calificaciones devuelve `404 Cannot GET` (pendiente despliegue `#467`). |
+| **`S3-M11` (#398)**<br>**`S3-M19` (#406)**<br>**`S3-M20` (#407)**<br>**`S3-M21` (#408)** | **Envío de Reportes, Confirmación, Idempotencia y Recuperación** | Formulario `MaterialReportForm`, envío `POST /api/v1/quality/materials/:id/reports` con `Idempotency-Key` persistida en reintentos, manejo de `400`, `401`, `403`, `409 REPORT_ALREADY_OPEN`, `409 IDEMPOTENCY_CONFLICT` y replay `200 OK`. | 🟢 **Aprobado** | `mobile/test/features/quality/presentation/material_report_form_test.dart`<br>`mobile/test/features/quality/presentation/material_report_provider_test.dart`<br>`mobile/test/features/quality/presentation/material_report_feedback_test.dart`<br>`mobile/test/features/quality/presentation/material_report_qa_recovery_test.dart` | `#398` en APK `2855439`;<br>`#406`–`#408` probados en SHAs `fee82bc` ([PR #522](https://github.com/cchelooo/ApuntesUCT/pull/522)), `3286e84` ([PR #523](https://github.com/cchelooo/ApuntesUCT/pull/523)), `597997e` ([PR #524](https://github.com/cchelooo/ApuntesUCT/pull/524)) — *posteriores al APK `2855439`* | Aislamiento completo entre sesiones; conserva borrador ante errores de red o `401` y limpia al cambiar de cuenta. |
+| **`S3-M09` (#396)**<br>**`S3-M31` (#418)**<br>**`S3-M32` (#419)** | **Favoritos Personales (Acciones y Listado Paginado)** | `PUT` y `DELETE /api/v1/quality/materials/:id/favorite` (`FavoriteActionNotifier`), listado `GET /api/v1/quality/favorites/me` (`FavoritesNotifier`, `FavoritesScreen`), enriquecimiento en segundo plano con detalle público `GET /materials/:id` (marcando `available: false` ante `404` y reintentando al refrescar si Quality mantiene `available: true`), conservación de estado mientras la lista esté incompleta y protección en todas las páginas ante `PUT` en vuelo. | 🟢 **Aprobado (Transporte Controlado)**<br>🔴 **404 en Gateway HTTPS**<br>⚪ **Recorrido Android Pendiente** | `mobile/test/features/quality/presentation/favorites_screen_test.dart` (**8/8 Pass**)<br>`mobile/test/features/quality/presentation/favorite_actions_test.dart` (**9/9 Pass**)<br>`mobile/test/features/quality/presentation/favorites_personal_list_test.dart` (**11/11 Pass**) | `#396` (`b3bd5b5`) en APK `2855439`;<br>`#418` probado en SHA `95f768e` ([PR #526](https://github.com/cchelooo/ApuntesUCT/pull/526)) y `#419` en SHA `96af184` ([PR #542](https://github.com/cchelooo/ApuntesUCT/pull/542)) — *posteriores al APK `2855439`* | **Validado con transporte controlado (`28/28 Pass`)**. El Gateway HTTPS desplegado aún devuelve `404 Cannot GET` en `GET /api/v1/quality/favorites/me`; recorrido Android integrado pendiente de `#467` y `#480`. |
+| **`S3-M33` (#420)** | **Búsqueda con Filtros y Órdenes de Calidad Disponibles** | Adaptación de `GET /api/v1/search` a las 6 opciones de orden publicadas (`createdAt`, `title`, `year` × `asc`, `desc`) combinadas con texto (`q`) y 6 filtros jerárquicos; bloqueo explícito de órdenes no publicados (`rating`, `verified`, `reputation`). | 🟢 **Aprobado**<br>🔴 **Orden por Valoración/Verificación/Reputación Bloqueado por API (`S3-28`)** | `mobile/test/features/materials/presentation/search_quality_sort_options_test.dart` (**4/4 Pass**)<br>`mobile/test/features/materials/data/search_request_contract_test.dart`<br>`mobile/test/features/materials/data/search_response_contract_test.dart` | Probado en SHA `d16c033` / `282b742` ([PR #544](https://github.com/cchelooo/ApuntesUCT/pull/544)) — *posterior al APK `2855439`* | [`S3-28` / #472](https://github.com/cchelooo/ApuntesUCT/issues/472) sigue abierto en Backend: `SearchQueryDto` rechaza con `400` cualquier `sortBy` distinto de `createdAt`, `title`, `year`. Mobile no simula ranking local. |
+| **`S3-M22` (#409)**<br>**`S3-M23` (#410)**<br>**`S3-M24`..`S3-M36`**<br>**`S3-M46`..`S3-M47`** | **Cola de Moderación, Detalle Privado y Decisiones Administrativas** | Cola `GET /api/v1/quality/moderation/materials` (`ModerationQueueScreen`), snapshot privado `GET /api/v1/quality/moderation/materials/:id` y descarga autorizada por versión `GET /api/v1/quality/moderation/materials/:id/versions/:versionId/download` (`ModerationReviewScreen`) restringidos a `MODERATOR`/`ADMIN`. | 🟢 **Aprobado (`#409`, `#410`)**<br>🟡 **Decisiones y Recorrido en Curso (`#411`, `#421`–`#423`, `#433`–`#434`)** | `mobile/test/features/quality/data/dio_quality_moderation_repository_test.dart`<br>`mobile/test/features/quality/data/dio_quality_moderation_detail_test.dart`<br>`mobile/test/features/quality/presentation/moderation_navigation_and_queue_test.dart` | Probado en SHAs `d38f834`, `afe194a`, `ca4c99c`, `f8c7b2b` — *posteriores al APK `2855439`* | Cliente de decisiones (`submitModerationDecision`, `getModerationOperation`) implementado en `DioQualityRepository` (#395); pantallas de decisión y QA Android en `#411`, `#421`–`#423`, `#433`–`#434`. |
+| **`S3-M43` (#430)** | **Regresión de Búsqueda, Filtros y Favoritos** | Ejecución integrada de texto + 6 filtros + orden, paginación con cambio de filtro en vuelo, flujo `Discovery -> Detail -> Add Favorite -> Favorites List -> Remove Favorite` (incluyendo variante con ruta normal `MaterialDetailRoute` y carga automática de `FavoritesScreen`) y validación de errores `502`. | 🟢 **Aprobado (Transporte Controlado)**<br>⚪ **Recorrido Android de Favoritos Pendiente** | `mobile/test/features/quality/presentation/search_filters_favorites_regression_test.dart` (**5/5 Pass**)<br>[Informe `regresion-busqueda-filtros-favoritos-s3-m43.md`](./reports/regresion-busqueda-filtros-favoritos-s3-m43.md) | Probado en SHA `1fbe11f` ([PR #545](https://github.com/cchelooo/ApuntesUCT/pull/545)) — *posterior al APK `2855439`* | Corrigió visibilidad de `MaterialFavoriteButton` en resultados de `GET /api/v1/search` y guarda `ref.mounted` en `DiscoveryMaterialsNotifier`. |
+| **`S3-M44` (#431)** | **Pérdida de Conexión y Recuperación de Operaciones** | Simulación de `connectionError`, `connectionTimeout` y `receiveTimeout` (con cambio aplicado y sin aplicar en el servidor) en búsqueda, favoritos (incluidas paginación `"Cargar más favoritos"` y página 2) y reportes (incluido reporte abierto previo), verificando reintento idempotente sin confirmaciones falsas ni duplicados. | 🟢 **Aprobado** | `mobile/test/features/quality/presentation/connection_loss_recovery_test.dart` (**6/6 Pass**)<br>[Informe `perdida-conexion-recuperacion-operaciones-s3-m44.md`](./reports/perdida-conexion-recuperacion-operaciones-s3-m44.md) | Probado en SHA `e5e034b` ([PR #547](https://github.com/cchelooo/ApuntesUCT/pull/547)) — *posterior al APK `2855439`* | Ningún fallo de red se sustituye por fixtures ni confirma operaciones inciertas. |
+
+---
+
+## 4. Matriz de Endpoints del API Gateway Consumidos por Mobile en Sprint 3
+
+| Servicio | Método | Ruta Pública (Gateway `/api/v1`) | Estado en Código Mobile (Transporte Controlado) | Estado en Gateway HTTPS Desplegado (`28-11-2026`) | Evidencia Reproducible en Mobile | Observación / Dependencia `INT2` |
+| --- | :---: | --- | :---: | :---: | --- | --- |
+| **Gateway** | `GET` | `/health` | 🟢 **Operativo** | 🟢 **`200 OK`** | `mobile/README.md` (`#414`) | Verificado desde host público HTTPS. |
+| **Auth** | `GET` | `/api/v1/auth/health` | 🟢 **Operativo** | 🟢 **`200 OK`** | `mobile/README.md` (`#414`) | Verificado desde host público HTTPS. |
+| **Auth** | `POST` | `/api/v1/auth/login` | 🟢 **Aprobado** | 🟢 **Operativo** | `login_dio_test.dart`, `session_controller_test.dart` | Emisión de JWT real (`#441`) y gestión de sesión con `SessionController`. |
+| **Auth** | `POST` | `/api/v1/auth/register`<br>`/api/v1/auth/forgot-password`<br>`/api/v1/auth/reset-password` | 🟢 **Aprobado** | 🟢 **Operativo** | `dio_auth_repository_test.dart`, `register_and_recovery_dio_test.dart` | Registro institucional (`#392`, `#440`) y recuperación de contraseña con token temporal (`#393`, `#442`), fusionados en [PR #541](https://github.com/cchelooo/ApuntesUCT/pull/541) (`9ea19bf` / `ecc86af`). |
+| **Catalog** | `GET` | `/api/v1/catalog` | 🟢 **Aprobado** | 🟢 **Operativo** | `catalog_gateway_provider_test.dart` | Árbol jerárquico general. |
+| **Catalog** | `GET` | `/api/v1/catalog/universities`<br>`/careers`, `/subjects`, `/professors` | 🟢 **Aprobado** | 🟢 **Operativo** | `dio_catalog_selector_test.dart`, `academic_filter_sheet_test.dart` | Selectores jerárquicos en cascada. |
+| **Material** | `GET` | `/api/v1/materials` | 🟢 **Aprobado** | 🟢 **Operativo** | `dio_material_listing_repository_test.dart` | Listado paginado de materiales `PUBLISHED`. |
+| **Material** | `POST` | `/api/v1/materials` | 🟢 **Aprobado** | 🟢 **Operativo** | `dio_material_upload_test.dart`, `material_upload_screen_test.dart` | Subida autenticada (`PENDING_REVIEW`). |
+| **Material** | `GET` | `/api/v1/materials/:id` | 🟢 **Aprobado** | 🟢 **Operativo** | `material_detail_dio_test.dart`, `material_publication_test.dart` | Detalle con estado de publicación y `verified` independientes. |
+| **Material** | `GET` | `/api/v1/materials/:id/download` | 🟢 **Aprobado** | 🟢 **Operativo** | `material_download_test.dart` | Descarga binaria pública de materiales publicados. |
+| **Material** | `POST` | `/api/v1/materials/:id/versions` | 🟢 **Aprobado** | 🟢 **Operativo** | `material_version_upload_provider_test.dart` | Subida autenticada de nueva versión por el autor activo. |
+| **Search** | `GET` | `/api/v1/search` | 🟢 **Aprobado** | 🟢 **Operativo** | `search_quality_sort_options_test.dart`, `search_filters_favorites_regression_test.dart` | Soporta `q`, 6 filtros jerárquicos y `sortBy` (`createdAt`, `title`, `year`) + `order` (`asc`, `desc`). Bloqueado `sortBy` por `rating`/`verified`/`reputation` (`S3-28` / #472). |
+| **Quality (Favoritos)** | `GET` | `/api/v1/quality/favorites/me` | 🟢 **Aprobado (`11/11 Pass`)** | 🔴 **`404 Cannot GET`** | `favorites_personal_list_test.dart`, `connection_loss_recovery_test.dart` | Implementado en `backend/quality-service` (`#469`), pendiente de actualización del despliegue Kubero (`#467`). |
+| **Quality (Favoritos)** | `PUT` | `/api/v1/quality/materials/:id/favorite` | 🟢 **Aprobado (`9/9 Pass`)** | 🔴 **Pendiente Despliegue (`#467`)** | `favorite_actions_test.dart`, `search_filters_favorites_regression_test.dart` | Idempotente; validado con transporte controlado. |
+| **Quality (Favoritos)** | `DELETE` | `/api/v1/quality/materials/:id/favorite` | 🟢 **Aprobado (`9/9 Pass`)** | 🔴 **Pendiente Despliegue (`#467`)** | `favorite_actions_test.dart`, `favorites_personal_list_test.dart` | Idempotente; recarga página 1 tras confirmar baja. |
+| **Quality (Reportes)** | `POST` | `/api/v1/quality/materials/:id/reports` | 🟢 **Aprobado** | 🔴 **Pendiente Despliegue (`#467`)** | `material_report_provider_test.dart`, `material_report_qa_recovery_test.dart`, `connection_loss_recovery_test.dart` | Envía `Idempotency-Key` UUID v4 y la conserva durante reintentos. |
+| **Quality (Reportes)** | `GET` | `/api/v1/quality/reports/me`<br>`/api/v1/quality/reports/:reportId` | 🟢 **Aprobado (Repositorio)** | 🔴 **Pendiente Despliegue (`#467`)** | `dio_quality_repository_test.dart`, `test/integration/gateway_quality_operations_test.dart` | Consumido por `DioQualityRepository`. |
+| **Quality (Calificaciones)** | `GET` | `/api/v1/quality/materials/:id/ratings/summary`<br>`/ratings/me` | 🟢 **Aprobado (Repositorio)** | 🔴 **`404 Cannot GET`** | `dio_quality_repository_test.dart`, `test/integration/gateway_quality_operations_test.dart` | En el host HTTPS público (`28-11-2026`) devuelve `404 Cannot GET`; conexión UI en `#415`–`#417`. |
+| **Quality (Calificaciones)** | `PUT` / `DELETE` | `/api/v1/quality/materials/:id/ratings/me` | 🟢 **Aprobado (Repositorio)** | 🔴 **Pendiente Despliegue (`#467`)** | `dio_quality_repository_test.dart`, `test/integration/gateway_quality_operations_test.dart` | Conexión UI en `#415`–`#417`. |
+| **Quality (Moderación)** | `GET` | `/api/v1/quality/moderation/materials` | 🟢 **Aprobado** | 🔴 **Pendiente Despliegue (`#467`)** | `dio_quality_moderation_repository_test.dart`, `moderation_navigation_and_queue_test.dart` | Cola paginada para `MODERATOR` / `ADMIN` (`#409`). |
+| **Quality (Moderación)** | `GET` | `/api/v1/quality/moderation/materials/:id` | 🟢 **Aprobado** | 🔴 **Pendiente Despliegue (`#467`)** | `dio_quality_moderation_detail_test.dart`, `moderation_navigation_and_queue_test.dart` | Snapshot privado con `revision` y metadatos sin exponer `storageKey` (`#410`). |
+| **Quality (Moderación)** | `GET` | `/api/v1/quality/moderation/materials/:id/versions/:versionId/download` | 🟢 **Aprobado** | 🔴 **Pendiente Despliegue (`#467`)** | `dio_quality_moderation_detail_test.dart`, `moderation_navigation_and_queue_test.dart` | Descarga privada autorizada por versión (`#410`, commit `ca4c99c`). |
+| **Quality (Moderación)** | `POST` / `GET`<br>`PATCH` | `/api/v1/quality/moderation/materials/:id/decisions`<br>`/moderation/operations/:operationId`<br>`/moderation/reports/:reportId` | 🟢 **Aprobado (Repositorio)** | 🔴 **Pendiente Despliegue (`#467`)** | `dio_quality_repository_test.dart`, `test/integration/gateway_quality_operations_test.dart` | Repositorio con `Idempotency-Key` y recibos `202 Accepted` listo (#395); conexión UI en `#411`, `#421`–`#422`. |
+
+---
+
+## 5. Resumen de Casos Aprobados, Bloqueados y Pendientes en Sprint 3 (Criterio 3)
+
+### 5.1. Casos Aprobados en Mobile (Verificados con Evidencia Automatizada y Análisis Estático)
+1. **Modelos y Repositorio Quality (`S3-M07` #394, `S3-M08` #395, `S3-M25` #412, `S3-M26` #413)**:
+   - Validación estricta de DTOs, preservación de `average: null` cuando `count == 0`, soporte de `RETIRED`, propagación de `Idempotency-Key` UUID v4 y manejo de errores `400`, `401`, `403`, `404`, `409`, `502` y `503`.
+2. **Reportes de Materiales (`S3-M11` #398, `S3-M19` #406, `S3-M20` #407, `S3-M21` #408)**:
+   - Envío de reportes por Gateway con sesión activa, conservación de borrador ante fallos de red o `401`, limpieza de borrador al cambiar de cuenta, confirmación con recibo del servidor, manejo de `409 REPORT_ALREADY_OPEN`, `409 IDEMPOTENCY_CONFLICT` y replay `200 OK`.
+3. **Favoritos Personales (`S3-M09` #396, `S3-M31` #418, `S3-M32` #419)**:
+   - Acciones `PUT` y `DELETE /quality/materials/:id/favorite` sincronizadas entre tarjeta, detalle y listado; consulta paginada `GET /quality/favorites/me`; listado del servidor como fuente de verdad al refrescar; recarga automática de la primera página tras confirmar una baja; protección en todas las páginas (`loadFavorites` y `loadNextPage`) frente a un `PUT` confirmado en vuelo; y visualización de materiales con `available: false`.
+4. **Búsqueda y Ordenamiento (`S3-M33` #420) y Regresión (`S3-M43` #430)**:
+   - Integración de las 6 opciones de ordenamiento publicadas en `SearchQueryDto` (`createdAt`, `title`, `year` × `asc`, `desc`) con búsqueda por texto (`q`) y 6 filtros jerárquicos, visibilidad de `MaterialFavoriteButton` en resultados de `GET /api/v1/search` y descarte de respuestas obsoletas al cambiar filtros u orden durante la paginación.
+5. **Resiliencia de Red y Recuperación (`S3-M44` #431)**:
+   - Manejo comprensible de `connectionError`, `connectionTimeout` y `receiveTimeout` en búsqueda, favoritos y reportes sin cerrar la app, sin sustituir fallos por datos de prueba, sin confirmar operaciones inciertas y repitiendo `PUT`/`DELETE` idempotentes o `POST` con la misma `Idempotency-Key` sin duplicados ni confirmaciones falsas.
+6. **Cola y Detalle Privado de Moderación (`S3-M22` #409, `S3-M23` #410)**:
+   - Consulta de cola de materiales pendientes, snapshot privado con `revision`, descarga autorizada por versión y control de acceso por rol (`MODERATOR` / `ADMIN`).
+7. **Sesión, Login Real, Registro Institucional y Recuperación de Contraseña (`S3-M01`..`S3-M06` #388–#393)**:
+   - Inicio de sesión (`POST /auth/login`), almacenamiento seguro del JWT, propagación `Bearer`, revocación ante `401`, registro institucional (`POST /auth/register` sin crear sesión implícita) y flujo de recuperación de contraseña con token temporal (`POST /auth/forgot-password`, `POST /auth/reset-password`, fusionado en [PR #541](https://github.com/cchelooo/ApuntesUCT/pull/541) — SHA `9ea19bf` / `ecc86af`).
+
+### 5.2. Casos Fallidos o Bloqueados por API / Despliegue (`INT2`)
+1. **Ordenamiento y filtrado por señales de Quality en Search (`S3-28` / [#472](https://github.com/cchelooo/ApuntesUCT/issues/472)) — 🔴 Bloqueado por API**:
+   - `backend/search-service/src/application/dtos/search-query.dto.ts` declara explícitamente `"No se admite valoración"` y rechaza con HTTP `400` cualquier `sortBy` distinto de `createdAt`, `title` o `year`. Mobile bloquea y oculta las opciones no publicadas (`rating`, `verified`, `reputation`) sin simular un ranking local.
+2. **Rutas de Quality en el Gateway HTTPS Desplegado (`S3-25` / [#467](https://github.com/cchelooo/ApuntesUCT/issues/467)) — 🔴 `404 Cannot GET` en Entorno Público**:
+   - En la verificación del APK `1.0.0+1` (`2855439`) contra `https://apuntesuct-api.inf.uct.cl/api/v1` el `28-11-2026`, `GET /api/v1/quality/favorites/me` y la ruta pública de resumen de calificaciones devolvieron `404 Cannot GET`. Aunque los módulos de favoritos (`#469`), calificaciones (`#470`), reputación (`#471`), reportes (`#457`), moderación (`#456`, `#460`) y proxy de Gateway (`#458`) ya fueron fusionados en `main`, su publicación en la instancia Kubero depende del cierre de `#467` y `#473`.
+
+### 5.3. Casos No Ejecutados en Android Integrado (Pendientes de Coordinación `INT2` / `INT4`)
+1. **Recorrido Android integrado de estudiante (favoritos, calificaciones y reportes) y moderador contra Kubero (`S3-36` / [#480](https://github.com/cchelooo/ApuntesUCT/issues/480), `S3-M43` / #430, `S3-M46` / #433)**:
+   - Validado en Mobile mediante transporte HTTP controlado; la ejecución manual sobre el APK `1.0.0+1` contra el entorno HTTPS compartido queda sujeta a la publicación de Quality en Kubero (`#467`) y a la entrega de cuentas `STUDENT` y `MODERATOR` acordadas en `#480`.
+
+---
+
+## 6. Coordinación con la Aceptación Final de `INT2` (Criterio 4)
+
+Esta matriz se articula directamente con los entregables de aceptación conjunta sin duplicar horas ni evidencias del Sprint 2:
+
+| Entregable de Coordinación | Issue / Identificador | Rol de esta Matriz (`S3-M45` / #432) |
+| --- | --- | --- |
+| **Coordinar pruebas Android con `INT4` y contrato público final** | [`S3-36` / #480](https://github.com/cchelooo/ApuntesUCT/issues/480) | Provee el registro exacto del APK `1.0.0+1` (`2855439`, SHA-256 `57f54b39...`), los endpoints verificados en `https://apuntesuct-api.inf.uct.cl/api/v1`, los `404` detectados en rutas de Quality pendientes de despliegue y las suites de transporte controlado que acreditan el cumplimiento contractual del cliente Mobile. |
+| **Consolidar matriz de aceptación final y evidencias de Backend, Web y Mobile** | [`S3-47` / #491](https://github.com/cchelooo/ApuntesUCT/issues/491) | Entrega las tablas de las Secciones 3, 4 y 5 con trazabilidad completa `Requisito -> Caso -> Resultado -> Evidencia -> Commit/APK -> Limitación`, listas para incorporarse al capítulo Mobile de la matriz final del proyecto. |
+| **Revisión y aceptación de contratos Quality (`S3-04`)** | [`S3-04` / #444](https://github.com/cchelooo/ApuntesUCT/issues/444) ([`quality-contracts-acceptance.md`](./testing/quality-contracts-acceptance.md)) | Confirma en Mobile los puntos de verificación de la sección 4.1 de `quality-contracts-acceptance.md`: `RatingSummary` conserva `average = null` cuando `count = 0`; `average` entre `1` y `5`; compatibilidad `WITHDRAWN` delimitada a Material legado; uso de `RETIRED` en Quality; estados `PENDING_APPLICATION`, `APPLIED` y `FAILED`; y tratamiento de `202 Accepted` como operación pendiente de confirmación. |
+
+---
+
+## 7. Comandos de Reproducción de las Evidencias Automatizadas de Sprint 3
+
+Desde `mobile/`:
+
+```powershell
+# 1. Análisis estático completo de código y pruebas (0 issues)
+dart analyze lib test
+
+# 2. Suites de sesión, login, registro institucional y recuperación de contraseña (S3-M01..S3-M06)
+flutter test `
+  test/core/session/ `
+  test/features/auth/data/dio_auth_repository_test.dart `
+  test/features/auth/presentation/login_dio_test.dart `
+  test/features/auth/presentation/register_and_recovery_dio_test.dart
+
+# 3. Suites de modelos, repositorio, operaciones Gateway y moderación de Quality
+flutter test `
+  test/features/quality/domain/quality_models_test.dart `
+  test/features/quality/data/dio_quality_repository_test.dart `
+  test/integration/gateway_quality_operations_test.dart `
+  test/features/quality/data/dio_quality_moderation_repository_test.dart `
+  test/features/quality/data/dio_quality_moderation_detail_test.dart `
+  test/features/quality/presentation/moderation_navigation_and_queue_test.dart
+
+# 4. Suites de reportes, favoritos, ordenamiento Search, regresión (S3-M43) y resiliencia de red (S3-M44)
+flutter test `
+  test/features/quality/presentation/material_report_form_test.dart `
+  test/features/quality/presentation/material_report_provider_test.dart `
+  test/features/quality/presentation/material_report_feedback_test.dart `
+  test/features/quality/presentation/material_report_qa_recovery_test.dart `
+  test/features/quality/presentation/favorites_screen_test.dart `
+  test/features/quality/presentation/favorite_actions_test.dart `
+  test/features/quality/presentation/favorites_personal_list_test.dart `
+  test/features/materials/presentation/search_quality_sort_options_test.dart `
+  test/features/quality/presentation/search_filters_favorites_regression_test.dart `
+  test/features/quality/presentation/connection_loss_recovery_test.dart
+```
+
+---
+
+## 8. Histórico de Cierre Sprint 2 (Referencia — Issue #301)
+
+> **Nota de Trazabilidad**: La siguiente tabla se conserva intacta únicamente como registro histórico del estado al cierre del **Sprint 2 ([Issue #301](https://github.com/cchelooo/ApuntesUCT/issues/301))**. Sus resultados y horas pertenecen exclusivamente al Sprint 2 y no se contabilizan como evidencia de Sprint 3.
+
+| Servicio | Método | Ruta Pública (Gateway) | Estado al Cierre de Sprint 2 | Evidencia de Sprint 2 |
+| --- | :---: | --- | :---: | --- |
+| **Auth** | `POST` | `/api/v1/auth/login` | 🟢 **Integrado (Mock JWT S2)** | `login_dio_test.dart`, `dio_auth_repository.dart` |
+| **Catalog** | `GET` | `/api/v1/catalog` | 🟢 **Integrado** | `catalog_screen_test.dart`, `catalog_repository_test.dart`, `catalog_gateway_provider_test.dart` |
+| **Catalog** | `GET` | `/api/v1/catalog/universities`, `/careers`, `/subjects`, `/professors` | 🟡 **Probado con Mock (S2)** | `academic_filter_sheet_test.dart`, `academic_hierarchy_provider_test.dart` |
+| **Material** | `GET` | `/api/v1/materials` | 🟢 **Integrado** | `materials_discovery_provider.dart`, `gateway_discovery_ui_test.dart` |
+| **Material** | `POST` | `/api/v1/materials` | 🟢 **Integrado** | `material_upload_screen_test.dart`, `material_upload_live_test.dart` |
+| **Material** | `GET` | `/api/v1/materials/:id` | 🟢 **Integrado** | `material_detail_dio_test.dart`, `material_detail_refresh_test.dart` |
+| **Material** | `GET` | `/api/v1/materials/:id/download` | 🟢 **Integrado** | `material_download_test.dart`, `material_file_handler_test.dart` |
+| **Material** | `POST` | `/api/v1/materials/:id/versions` | 🟢 **Integrado** | `material_version_history_test.dart`, `material_version_upload_sheet_test.dart` |
+| **Search** | `GET` | `/api/v1/search` | 🟢 **Integrado** | `dio_search_repository_test.dart`, `material_discovery_search_page_test.dart`, `material_search_provider_test.dart` |
+| **Quality** | `*` | `/api/v1/quality/*` | 🔴 **Bloqueado en Sprint 2** | Abordado e implementado en Sprint 3 (ver Secciones 3 a 7). |
+
+---
+
+## 9. Registro de Control y Entrega (`S3-M45` — #432)
+
+- **Issue**: [#432 — Consolidar la matriz de integración y las evidencias Mobile](https://github.com/cchelooo/ApuntesUCT/issues/432)
+- **Identificador del plan**: `S3-M45` (Sprint 3, Semana 4 — Equipo `INT4` Mobile)
+- **Responsable**: Nelson Quiñinao Isla (`Anker04`)
+- **Informes técnicos de Sprint 3 vinculados**:
+  - [Reporte de Regresión: Búsqueda, Filtros y Favoritos Personales (`S3-M43` — #430)](./reports/regresion-busqueda-filtros-favoritos-s3-m43.md)
+  - [Reporte de Pruebas: Pérdida de Conexión y Recuperación de las Operaciones (`S3-M44` — #431)](./reports/perdida-conexion-recuperacion-operaciones-s3-m44.md)
+- **Rama de trabajo**: `docs/issue-432-consolidar-matriz-integracion-evidencias-mobile`
+- **Pull Request asociado**: Incluye referencia de cierre (`closes #432`).
