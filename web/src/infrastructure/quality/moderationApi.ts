@@ -80,3 +80,52 @@ export async function submitModerationDecision(
     failure: body.failure ?? null,
   };
 }
+
+export interface ModerationMaterial {
+  id: string;
+  title: string;
+  revision: number;
+  status: string;
+}
+
+export async function fetchModerationQueue(
+  accessToken: string,
+  page: number,
+  signal?: AbortSignal
+): Promise<{ items: ModerationMaterial[]; total: number }> {
+  const response = await fetch(
+    `${getApiBaseUrl()}/quality/moderation/materials?${new URLSearchParams({ page: String(page), pageSize: '20', status: 'PENDING_REVIEW' })}`,
+    {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      signal,
+    }
+  );
+  if (!response.ok)
+    throw new ModerationRequestError(
+      response.status,
+      response.status === 403
+        ? 'No tienes permisos administrativos para consultar la moderación.'
+        : 'No fue posible cargar los materiales pendientes.'
+    );
+  const body = await response.json();
+  if (
+    !body ||
+    !Array.isArray(body.items) ||
+    !Number.isInteger(body.total) ||
+    body.total < 0 ||
+    body.items.some(
+      (item: ModerationMaterial) =>
+        !item ||
+        typeof item.id !== 'string' ||
+        typeof item.title !== 'string' ||
+        !Number.isInteger(item.revision) ||
+        item.revision < 1
+    )
+  ) {
+    throw new ModerationRequestError(
+      502,
+      'La cola de moderación no tiene el formato esperado.'
+    );
+  }
+  return body;
+}

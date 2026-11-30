@@ -469,3 +469,123 @@ describe('versionado de materiales', () => {
     }
   );
 });
+
+describe('reportes y PDF desde el detalle real', () => {
+  beforeEach(() => {
+    fetchMock.mockReset();
+    vi.stubGlobal('fetch', fetchMock);
+    vi.stubEnv('VITE_API_URL', GATEWAY);
+    URL.createObjectURL = vi.fn(() => 'blob:preview');
+    URL.revokeObjectURL = vi.fn();
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    URL.createObjectURL = originalCreateObjectURL;
+    URL.revokeObjectURL = originalRevokeObjectURL;
+  });
+
+  it.each([201, 200, 409, 403])(
+    'reporte HTTP %s conserva el material consultado y no envía retiros',
+    async (status) => {
+      fetchMock.mockImplementation((input: RequestInfo | URL) => {
+        const path = new URL(String(input)).pathname;
+        if (path.endsWith('/reports'))
+          return Promise.resolve(
+            json(
+              { id: '77777777-7777-4777-8777-777777777777', status: 'OPEN' },
+              status
+            )
+          );
+        if (path.endsWith(MATERIAL_ID))
+          return Promise.resolve(json(contract()));
+        return Promise.resolve(json([]));
+      });
+      renderRoute(`/material/${MATERIAL_ID}`, authorSession);
+      await screen.findByRole('heading', { name: 'Certamen 1' });
+      await userEvent.click(
+        screen.getByRole('button', { name: 'Reportar problema' })
+      );
+      await userEvent.selectOptions(
+        screen.getByLabelText('Motivo del reporte'),
+        'broken-link'
+      );
+      await userEvent.click(
+        screen.getByRole('button', { name: 'Enviar reporte' })
+      );
+      if (status < 300)
+        expect(await screen.findByRole('status')).toHaveTextContent(
+          'El reporte fue enviado correctamente.'
+        );
+      else {
+        expect(await screen.findByRole('alert')).toHaveTextContent(
+          'No se pudo enviar el reporte'
+        );
+        expect(
+          screen.queryByText('El reporte fue enviado correctamente.')
+        ).not.toBeInTheDocument();
+      }
+      const writes = fetchMock.mock.calls.filter(
+        ([, init]) => init?.method && init.method !== 'GET'
+      );
+      expect(writes).toHaveLength(1);
+      const [url, init] = writes[0];
+      expect(url).toBe(`${GATEWAY}/quality/materials/${MATERIAL_ID}/reports`);
+      expect(init.method).toBe('POST');
+      expect(init.headers.Authorization).toBe('Bearer jwt-author-token');
+      expect(init.headers['Idempotency-Key']).toMatch(
+        /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i
+      );
+      expect(JSON.parse(init.body)).toEqual({ reason: 'BROKEN_RESOURCE' });
+      expect(
+        screen.getByRole('heading', { name: 'Certamen 1' })
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole('button', { name: 'Descargar material' })
+      ).toBeEnabled();
+    }
+  );
+
+  it.each([200, 401, 403, 404, 500])(
+    'previsualiza mediante HTTP %s y ofrece descarga cuando falla',
+    async (status) => {
+      fetchMock.mockImplementation((input: RequestInfo | URL) => {
+        const path = new URL(String(input)).pathname;
+        if (path.endsWith('/preview'))
+          return Promise.resolve(
+            new Response(status === 200 ? '%PDF-1.7' : '', {
+              status,
+              headers: { 'Content-Type': 'application/pdf' },
+            })
+          );
+        if (path.endsWith(MATERIAL_ID))
+          return Promise.resolve(json(contract()));
+        return Promise.resolve(json([]));
+      });
+      renderRoute(`/material/${MATERIAL_ID}`);
+      await userEvent.click(
+        await screen.findByRole('button', { name: 'Previsualizar PDF' })
+      );
+      if (status === 200)
+        expect(
+          await screen.findByTitle('Previsualización del material')
+        ).toHaveAttribute('src', 'blob:preview');
+      else {
+        await screen.findByRole('alert');
+        expect(
+          screen.queryByTitle('Previsualización del material')
+        ).not.toBeInTheDocument();
+        expect(
+          screen.getByRole('link', { name: 'Descargar PDF' })
+        ).toHaveAttribute(
+          'href',
+          `${GATEWAY}/materials/${MATERIAL_ID}/download`
+        );
+      }
+      expect(callsTo(/preview$/)).toEqual([
+        `${GATEWAY}/materials/${MATERIAL_ID}/preview?versionId=22222222-2222-4222-8222-222222222222`,
+      ]);
+    }
+  );
+});

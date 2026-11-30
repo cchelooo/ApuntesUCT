@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { PdfPreview } from './PdfPreview';
 
@@ -176,5 +176,77 @@ describe('PdfPreview', () => {
         'blob:pdf-preview'
       );
     });
+  });
+  it('limpia el error al cambiar de URL y vuelve a mostrar carga', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce({
+      ok: false,
+      status: 403,
+    } as Response);
+    const { rerender } = render(
+      <PdfPreview previewUrl="/first" downloadUrl="/download" />
+    );
+    await screen.findByRole('alert');
+    let finish!: (response: Response) => void;
+    vi.mocked(fetch).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        })
+    );
+    rerender(<PdfPreview previewUrl="/second" downloadUrl="/download" />);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Cargando');
+    finish(
+      new Response('%PDF-1.7', {
+        headers: { 'Content-Type': 'application/pdf' },
+      })
+    );
+    await screen.findByTitle('Previsualización del material');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    rerender(<PdfPreview previewUrl={null} downloadUrl="/download" />);
+    expect(
+      screen.queryByTitle('Previsualización del material')
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('link', { name: 'Descargar PDF' })
+    ).toBeInTheDocument();
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:pdf-preview');
+  });
+
+  it('no crea objetos ni actualiza el visor si termina una carga anterior', async () => {
+    let finish!: (response: Response) => void;
+    vi.mocked(fetch).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        })
+    );
+    const { rerender } = render(<PdfPreview previewUrl="/old" />);
+    rerender(<PdfPreview previewUrl={null} downloadUrl="/download" />);
+    await act(async () => {
+      finish(
+        new Response('%PDF-1.7', {
+          headers: { 'Content-Type': 'application/pdf' },
+        })
+      );
+    });
+    expect(URL.createObjectURL).not.toHaveBeenCalled();
+    expect(
+      screen.queryByTitle('Previsualización del material')
+    ).not.toBeInTheDocument();
+  });
+
+  it('rechaza respuestas exitosas que no contienen PDF', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(
+      new Response('<html>login</html>', {
+        headers: { 'Content-Type': 'text/html' },
+      })
+    );
+    render(<PdfPreview previewUrl="/preview" downloadUrl="/download" />);
+    await screen.findByRole('alert');
+    expect(URL.createObjectURL).not.toHaveBeenCalled();
+    expect(
+      screen.getByRole('link', { name: 'Descargar PDF' })
+    ).toBeInTheDocument();
   });
 });

@@ -6,29 +6,48 @@
 
 **Base integrada:** `origin/main` (`5e3fa02`)
 
-## Verificaciones
+## Alcance de la corrección
 
-- `npm run test:run`: 43 archivos y 327 pruebas aprobadas.
-- Pruebas dirigidas de moderación, PDF y reportes: 4 archivos y 35 pruebas
-  aprobadas.
-- `npx tsc -b`: aprobado.
-- `npm run lint`: aprobado.
-- `npm run build`: aprobado.
-- Prettier en los cuatro archivos de pruebas modificados: aprobado.
+Se modificó código de producción para conectar los escenarios a la aplicación:
+
+- `/moderation`, dentro de las rutas con sesión, consulta la cola de pendientes
+  de Quality Service con paginación. El menú ofrece el acceso a MODERATOR/ADMIN.
+  Un STUDENT tampoco puede consultar ni operar entrando directamente a la página.
+- La cola usa la revisión recibida del backend y el adaptador HTTP de decisiones.
+  Un 202 se presenta como pendiente; solo APPLIED confirma aprobación o rechazo.
+  El botón «Actualizar pendientes» vuelve a consultar la cola.
+- Las decisiones generan UUID por solicitud y conservan la clave al reintentar
+  el mismo contenido. Los fixtures contractuales usan UUID válidos.
+- El detalle permite solicitar la previsualización de su versión PDF actual y
+  reportar mediante Quality Service, con traducción de los cinco motivos de UI
+  al contrato S3-16. El motivo OTHER requiere detalles.
+- El visor reinicia sus estados al cambiar o quitar la URL, cancela las cargas
+  anteriores, libera los objetos y rechaza respuestas de tipo distinto de PDF.
+
+## Reproducción
+
+Desde `web`, con las dependencias de `package-lock.json` instaladas:
+
+```sh
+npm run test:run
+npm run build
+npm run lint
+```
 
 ## Escenarios cubiertos
 
-| Flujo                                                                                             | Evidencia                                                                                                                                                                                  | Resultado                                                                                        |
-| ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------ |
-| Moderación: aprobación pendiente y aplicada; rechazo aplicado y error 500                         | [ModerationPanel.test.tsx](../../web/src/presentation/components/moderation/ModerationPanel.test.tsx)                                                                                      | No confirma éxito ante fallo; carga deshabilita acciones y se limpia al finalizar.               |
-| Roles y errores de moderación                                                                     | [ModerationPanel.test.tsx](../../web/src/presentation/components/moderation/ModerationPanel.test.tsx), [moderationApi.test.ts](../../web/src/infrastructure/quality/moderationApi.test.ts) | STUDENT no puede ejecutar acciones; 403 se presenta como error, no como éxito.                   |
-| PDF: carga correcta, 401/403/404/500, fallo de red y lectura de Blob                              | [PdfPreview.test.tsx](../../web/src/presentation/components/material/PdfPreview.test.tsx)                                                                                                  | La alternativa de descarga aparece cuando no se puede previsualizar.                             |
-| Contrato S3-16: motivos permitidos, creación 201, replay 200, duplicado 409 y validación de OTHER | [reportApi.test.ts](../../web/src/infrastructure/quality/reportApi.test.ts)                                                                                                                | Se comprueba el contrato con respuestas deterministas.                                           |
-| Reportar no retira el material de Web                                                             | [MaterialReport.test.tsx](../../web/src/presentation/components/quality/MaterialReport.test.tsx), [reportApi.test.ts](../../web/src/infrastructure/quality/reportApi.test.ts)              | El material permanece visible y la petición de creación es un único POST al recurso de reportes. |
+| Flujo | Evidencia | Comprobación |
+| --- | --- | --- |
+| Cola administrativa y decisiones | [ModerationPage.test.tsx](../../web/src/presentation/pages/ModerationPage.test.tsx) | Carga, STUDENT sin peticiones, errores de cola 403/500, aprobación y rechazo mediante HTTP, 202 pendiente, replay aplicado y errores sin éxito. |
+| Idempotencia de moderación | [ModerationPage.test.tsx](../../web/src/presentation/pages/ModerationPage.test.tsx) | UUID válido, revisión del backend y misma clave al reintentar. |
+| Contrato de decisiones | [moderationApi.test.ts](../../web/src/infrastructure/quality/moderationApi.test.ts) | URL, autorización, serialización, roles y 403. |
+| PDF desde el detalle | [MaterialDetailRoute.test.tsx](../../web/src/presentation/pages/MaterialDetailRoute.test.tsx) | Petición de la versión actual, éxito, 401/403/404/500 y enlace de descarga alternativo. |
+| Ciclo de vida del visor | [PdfPreview.test.tsx](../../web/src/presentation/components/material/PdfPreview.test.tsx) | Error seguido de éxito, URL eliminada, respuesta tardía, MIME inválido, fallo de red/Blob y liberación de recursos. |
+| Contrato S3-16 | [reportApi.test.ts](../../web/src/infrastructure/quality/reportApi.test.ts) | Cinco motivos, mapeo desde UI, 201, replay 200, duplicado 409, OTHER y claves conservadas tras fallo de red. |
+| Reportar no retira desde Web | [MaterialDetailRoute.test.tsx](../../web/src/presentation/pages/MaterialDetailRoute.test.tsx) | Se usa el detalle cargado por HTTP y el adaptador real: el material y su descarga permanecen disponibles; la única escritura es POST al recurso de reportes. Incluye 201/200/409/403. |
 
-Todos los escenarios usan adaptadores o respuestas HTTP controladas; no se
-contactaron Quality Service, Material Service ni API Gateway reales. La
-verificación demuestra el comportamiento de Web ante los contratos simulados,
-no una integración extremo a extremo con servicios desplegados.
-
-No se modificó código de producción ni rutas públicas.
+Todos los escenarios usan respuestas HTTP controladas; no requieren servicios
+ni datos externos. Las pruebas de páginas utilizan los adaptadores HTTP reales
+de Web, simulando únicamente el transporte. No se contactaron Quality Service,
+Material Service ni API Gateway desplegados: esta evidencia no sustituye una
+validación extremo a extremo del backend ni un renderizado PDF en navegador real.

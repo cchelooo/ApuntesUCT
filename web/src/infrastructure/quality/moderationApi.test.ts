@@ -21,7 +21,7 @@ describe('Moderation API contract', () => {
       status: 202,
       json: () =>
         Promise.resolve({
-          id: 'operation-1',
+          id: '00000002-1111-4111-8111-111111111111',
           state: 'PENDING_APPLICATION',
           result: null,
           failure: null,
@@ -29,25 +29,25 @@ describe('Moderation API contract', () => {
     } as unknown as Response);
 
     const receipt = await submitModerationDecision({
-      materialId: 'material-1',
+      materialId: '00000001-1111-4111-8111-111111111111',
       action: 'APPROVE',
       expectedRevision: 4,
       accessToken: 'session-token',
       role: 'MODERATOR',
-      idempotencyKey: 'decision-key',
+      idempotencyKey: '00000008-1111-4111-8111-111111111111',
     });
 
     expect(receipt.state).toBe('PENDING_APPLICATION');
     expect(receipt.httpStatus).toBe(202);
     const [url, init] = vi.mocked(window.fetch).mock.calls[0];
     expect(url).toBe(
-      'https://gateway.test/api/v1/quality/moderation/materials/material-1/decisions'
+      'https://gateway.test/api/v1/quality/moderation/materials/00000001-1111-4111-8111-111111111111/decisions'
     );
     expect(init?.method).toBe('POST');
     expect(init?.headers).toEqual(
       expect.objectContaining({
         Authorization: 'Bearer session-token',
-        'Idempotency-Key': 'decision-key',
+        'Idempotency-Key': '00000008-1111-4111-8111-111111111111',
       })
     );
   });
@@ -55,12 +55,12 @@ describe('Moderation API contract', () => {
   it('bloquea antes de fetch para roles no administrativos', async () => {
     await expect(
       submitModerationDecision({
-        materialId: 'material-1',
+        materialId: '00000001-1111-4111-8111-111111111111',
         action: 'APPROVE',
         expectedRevision: 4,
         accessToken: 'session-token',
         role: 'STUDENT',
-        idempotencyKey: 'decision-key',
+        idempotencyKey: '00000008-1111-4111-8111-111111111111',
       })
     ).rejects.toBeInstanceOf(ModerationRequestError);
     expect(window.fetch).not.toHaveBeenCalled();
@@ -74,12 +74,12 @@ describe('Moderation API contract', () => {
 
     await expect(
       submitModerationDecision({
-        materialId: 'material-1',
+        materialId: '00000001-1111-4111-8111-111111111111',
         action: 'APPROVE',
         expectedRevision: 4,
         accessToken: 'session-token',
         role: 'MODERATOR',
-        idempotencyKey: 'decision-key',
+        idempotencyKey: '00000008-1111-4111-8111-111111111111',
       })
     ).rejects.toMatchObject({
       status: 403,
@@ -87,13 +87,13 @@ describe('Moderation API contract', () => {
     });
   });
 
-  it('exige reason para rechazo', async () => {
+  it('serializa reason para rechazo', async () => {
     vi.mocked(window.fetch).mockResolvedValueOnce({
       ok: true,
       status: 200,
       json: () =>
         Promise.resolve({
-          id: 'operation-2',
+          id: '00000003-1111-4111-8111-111111111111',
           state: 'APPLIED',
           result: { status: 'REJECTED' },
           failure: null,
@@ -101,13 +101,13 @@ describe('Moderation API contract', () => {
     } as unknown as Response);
 
     await submitModerationDecision({
-      materialId: 'material-1',
+      materialId: '00000001-1111-4111-8111-111111111111',
       action: 'REJECT',
       reason: 'Contenido inapropiado',
       expectedRevision: 5,
       accessToken: 'session-token',
       role: 'ADMIN',
-      idempotencyKey: 'decision-key-2',
+      idempotencyKey: '00000007-1111-4111-8111-111111111111',
     });
 
     expect(vi.mocked(window.fetch).mock.calls[0][1]?.body).toBe(

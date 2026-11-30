@@ -1,3 +1,7 @@
+import type {
+  ReportOperation,
+  ReportReason,
+} from '../../domain/quality/qualityInteractions';
 import { getApiBaseUrl } from '../apiBaseUrl';
 
 export type ReportReasonContract =
@@ -82,5 +86,32 @@ export async function createMaterialReport(
     httpStatus: response.status,
     reportId: body.id,
     status: typeof body.status === 'string' ? body.status : 'OPEN',
+  };
+}
+
+const contractReasons: Record<ReportReason, ReportReasonContract> = {
+  'incorrect-content': 'INCORRECT_INFORMATION',
+  'broken-link': 'BROKEN_RESOURCE',
+  spam: 'INAPPROPRIATE_CONTENT',
+  copyright: 'COPYRIGHT',
+  other: 'OTHER',
+};
+
+// Preserve the key for retries of an unchanged request, including network failures.
+export function createReportAdapter() {
+  let previous: { fingerprint: string; key: string } | undefined;
+  return {
+    async submitReport(operation: ReportOperation) {
+      const fingerprint = JSON.stringify(operation);
+      if (previous?.fingerprint !== fingerprint) {
+        previous = { fingerprint, key: crypto.randomUUID() };
+      }
+      await createMaterialReport({
+        ...operation,
+        reason: contractReasons[operation.reason],
+        idempotencyKey: previous.key,
+      });
+      return { source: 'api' as const };
+    },
   };
 }

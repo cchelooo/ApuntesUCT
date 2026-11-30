@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import type {
   AdministrativeRole,
   ModerationAdapter,
@@ -23,8 +23,10 @@ export function ModerationPanel({
   role,
   expectedRevision,
   adapter,
-  idempotencyKey = 'moderation-test-operation',
+  idempotencyKey,
 }: ModerationPanelProps) {
+  const reasonId = useId();
+  const operation = useRef<{ fingerprint: string; key: string } | null>(null);
   const [reason, setReason] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -44,6 +46,19 @@ export function ModerationPanel({
       return;
     }
 
+    const fingerprint = JSON.stringify([
+      materialId,
+      expectedRevision,
+      action,
+      action === 'REJECT' ? reason.trim() : undefined,
+      accessToken,
+    ]);
+    if (operation.current?.fingerprint !== fingerprint) {
+      operation.current = {
+        fingerprint,
+        key: idempotencyKey ?? crypto.randomUUID(),
+      };
+    }
     setIsSubmitting(true);
     try {
       const receipt = await adapter.submitDecision({
@@ -53,7 +68,7 @@ export function ModerationPanel({
         expectedRevision,
         accessToken,
         role,
-        idempotencyKey,
+        idempotencyKey: operation.current.key,
       });
 
       if (receipt.state === 'FAILED') {
@@ -98,11 +113,11 @@ export function ModerationPanel({
       {error && <Alert variant="error" message={error} />}
       {success && <Alert variant="success" message={success} />}
 
-      <label className="mt-4 block text-sm" htmlFor="moderation-reason">
+      <label className="mt-4 block text-sm" htmlFor={reasonId}>
         Motivo del rechazo
       </label>
       <textarea
-        id="moderation-reason"
+        id={reasonId}
         value={reason}
         onChange={(event) => setReason(event.target.value)}
         disabled={!authorized || isSubmitting}

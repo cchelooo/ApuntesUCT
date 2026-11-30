@@ -146,37 +146,6 @@ describe('MaterialReport', () => {
     );
   });
 
-  it('mantiene visible el material después de crear un reporte', async () => {
-    const user = userEvent.setup();
-    const submitReport = vi.fn(async () => ({ source: 'api' as const }));
-
-    render(
-      <article>
-        <h2>Guía de cálculo publicada</h2>
-        <MaterialReport
-          materialId="material-1"
-          accessToken="session-token"
-          adapter={createAdapter(submitReport)}
-        />
-      </article>
-    );
-
-    await user.click(screen.getByRole('button', { name: 'Reportar problema' }));
-    await user.selectOptions(
-      screen.getByRole('combobox', { name: 'Motivo del reporte' }),
-      'broken-link'
-    );
-    await user.click(screen.getByRole('button', { name: 'Enviar reporte' }));
-
-    expect(await screen.findByRole('status')).toHaveTextContent(
-      'El reporte fue enviado correctamente.'
-    );
-    expect(
-      screen.getByRole('heading', { name: 'Guía de cálculo publicada' })
-    ).toBeInTheDocument();
-    expect(submitReport).toHaveBeenCalledTimes(1);
-  });
-
   it('mantiene el formulario abierto y no confirma si el envío falla', async () => {
     const user = userEvent.setup();
     const submitReport = vi.fn().mockRejectedValue(new Error('fallo de red'));

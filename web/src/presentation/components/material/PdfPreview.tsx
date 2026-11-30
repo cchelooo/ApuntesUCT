@@ -8,7 +8,11 @@ interface PdfPreviewProps {
   title?: string;
 }
 
-export function PdfPreview({
+export function PdfPreview(props: PdfPreviewProps) {
+  return <PdfPreviewResource key={props.previewUrl ?? 'none'} {...props} />;
+}
+
+function PdfPreviewResource({
   previewUrl,
   downloadUrl,
   title = 'Previsualización del material',
@@ -22,12 +26,16 @@ export function PdfPreview({
 
     if (!previewUrl) return;
 
-    void fetch(previewUrl)
+    const controller = new AbortController();
+    void fetch(previewUrl, { signal: controller.signal })
       .then(async (response) => {
         if (!response.ok) {
           throw new Error(`HTTP ${response.status}`);
         }
         const blob = await response.blob();
+        if (!active) return;
+        if (blob.type !== 'application/pdf')
+          throw new Error('Formato PDF inválido');
         createdUrl = URL.createObjectURL(blob);
         if (active) setObjectUrl(createdUrl);
       })
@@ -44,6 +52,7 @@ export function PdfPreview({
 
     return () => {
       active = false;
+      controller.abort();
       if (createdUrl) URL.revokeObjectURL(createdUrl);
     };
   }, [previewUrl]);
