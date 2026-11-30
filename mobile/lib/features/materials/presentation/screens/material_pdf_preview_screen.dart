@@ -717,3 +717,83 @@ class _PdfVectorSheetPainter extends CustomPainter {
         oldDelegate.accentColor != accentColor;
   }
 }
+  /// Painter para primitivas vectoriales PDF reales (rectángulos, líneas, fills).
+  /// Recibe un [PdfRenderedPage] y pinta sobre un lienzo del tamaño de la página.
+  class PdfVectorContentPainter extends CustomPainter {
+    const PdfVectorContentPainter({
+      required this.page,
+    });
+
+    final PdfRenderedPage page;
+
+    @override
+    void paint(Canvas canvas, Size size) {
+      final fillPaint = Paint()
+        ..color = Colors.black
+        ..style = PaintingStyle.fill;
+
+      final strokePaint = Paint()
+        ..color = Colors.black
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.0;
+
+      for (final primitive in page.vectorPrimitives) {
+        switch (primitive.kind) {
+          case PdfVectorOpKind.fillRect:
+            canvas.drawRect(
+              Rect.fromLTRB(
+                primitive.x,
+                primitive.y,
+                primitive.x + primitive.width,
+                primitive.y + primitive.height,
+              ),
+              fillPaint,
+            );
+            break;
+          case PdfVectorOpKind.strokeRect:
+            canvas.drawRect(
+              Rect.fromLTRB(
+                primitive.x,
+                primitive.y,
+                primitive.x + primitive.width,
+                primitive.y + primitive.height,
+              ),
+              strokePaint,
+            );
+            break;
+          case PdfVectorOpKind.fillAndStrokeRect:
+            canvas.drawRect(
+              Rect.fromLTRB(
+                primitive.x,
+                primitive.y,
+                primitive.x + primitive.width,
+                primitive.y + primitive.height,
+              ),
+              fillPaint,
+            );
+            canvas.drawRect(
+              Rect.fromLTRB(
+                primitive.x,
+                primitive.y,
+                primitive.x + primitive.width,
+                primitive.y + primitive.height,
+              ),
+              strokePaint,
+            );
+            break;
+          case PdfVectorOpKind.line:
+            canvas.drawLine(
+              Offset(primitive.x, primitive.y),
+              Offset(primitive.x2, primitive.y2),
+              strokePaint,
+            );
+            break;
+        }
+      }
+    }
+
+    @override
+    bool shouldRepaint(covariant PdfVectorContentPainter oldDelegate) {
+      return oldDelegate.page != page;
+    }
+  }
