@@ -162,6 +162,44 @@ describe('ModerationPanel', () => {
       result: null,
       failure: null,
     });
+    expect(await screen.findByText('Material aprobado.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Aprobar' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Rechazar' })).toBeEnabled();
+  });
+
+  it('no confirma el rechazo si el servicio responde con error', async () => {
+    const user = userEvent.setup();
+    const adapter: ModerationAdapter = {
+      submitDecision: vi.fn(async () => {
+        throw Object.assign(new Error('Servicio de moderación no disponible'), {
+          status: 500,
+        });
+      }),
+    };
+
+    render(
+      <ModerationPanel
+        materialId="material-1"
+        accessToken="session-token"
+        role="ADMIN"
+        expectedRevision={4}
+        adapter={adapter}
+      />
+    );
+
+    await user.type(
+      screen.getByRole('textbox', { name: 'Motivo del rechazo' }),
+      'Contenido incorrecto'
+    );
+    await user.click(screen.getByRole('button', { name: 'Rechazar' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Servicio de moderación no disponible'
+    );
+    expect(screen.queryByText('Material rechazado.')).not.toBeInTheDocument();
+    expect(adapter.submitDecision).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'REJECT' })
+    );
   });
 
   it('nunca anuncia éxito ante HTTP 403', async () => {

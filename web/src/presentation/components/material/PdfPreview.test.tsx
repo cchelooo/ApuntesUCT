@@ -55,6 +55,46 @@ describe('PdfPreview', () => {
     );
   });
 
+  it.each([
+    {
+      status: 401,
+      message:
+        'La previsualización no está disponible por permisos o acceso al archivo.',
+    },
+    {
+      status: 404,
+      message:
+        'La previsualización no está disponible por permisos o acceso al archivo.',
+    },
+    {
+      status: 500,
+      message: 'No fue posible cargar la previsualización del PDF.',
+    },
+  ])(
+    'mantiene la descarga alternativa ante HTTP $status',
+    async ({ status, message }) => {
+      vi.mocked(window.fetch).mockResolvedValueOnce({
+        ok: false,
+        status,
+      } as Response);
+
+      render(
+        <PdfPreview
+          previewUrl="/api/v1/materials/material-1/preview"
+          downloadUrl="/api/v1/materials/material-1/download"
+        />
+      );
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(message);
+      expect(
+        screen.getByRole('link', { name: 'Descargar PDF' })
+      ).toHaveAttribute('href', '/api/v1/materials/material-1/download');
+      expect(
+        screen.queryByTitle('Previsualización del material')
+      ).not.toBeInTheDocument();
+    }
+  );
+
   it('ofrece descarga alternativa ante un fallo de carga', async () => {
     vi.mocked(window.fetch).mockRejectedValueOnce(
       new TypeError('Failed to fetch')
@@ -75,6 +115,30 @@ describe('PdfPreview', () => {
     expect(
       screen.getByRole('link', { name: 'Descargar PDF' })
     ).toBeInTheDocument();
+  });
+
+  it('ofrece descarga cuando falla la lectura del PDF aunque la respuesta sea HTTP exitosa', async () => {
+    vi.mocked(window.fetch).mockResolvedValueOnce({
+      ok: true,
+      blob: () => Promise.reject(new Error('PDF ilegible')),
+    } as unknown as Response);
+
+    render(
+      <PdfPreview
+        previewUrl="/api/v1/materials/material-1/preview"
+        downloadUrl="/api/v1/materials/material-1/download"
+      />
+    );
+
+    expect(
+      await screen.findByText(
+        'No fue posible cargar la previsualización del PDF.'
+      )
+    ).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Descargar PDF' })).toHaveAttribute(
+      'href',
+      '/api/v1/materials/material-1/download'
+    );
   });
 
   it('muestra la alternativa aun cuando no exista URL de previsualización', () => {

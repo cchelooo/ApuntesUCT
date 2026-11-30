@@ -12,6 +12,38 @@ describe('createMaterialReport S3-16 contract', () => {
     vi.restoreAllMocks();
   });
 
+  it.each([
+    'INAPPROPRIATE_CONTENT',
+    'COPYRIGHT',
+    'INCORRECT_INFORMATION',
+    'BROKEN_RESOURCE',
+    'OTHER',
+  ] as const)('serializa el motivo contractual %s', async (reason) => {
+    vi.mocked(window.fetch).mockResolvedValueOnce({
+      ok: true,
+      status: 201,
+      json: () =>
+        Promise.resolve({
+          id: 'report-contract',
+          status: 'OPEN',
+        }),
+    } as unknown as Response);
+
+    await createMaterialReport({
+      materialId: 'material-1',
+      reason,
+      ...(reason === 'OTHER' ? { details: 'Otro motivo' } : {}),
+      accessToken: 'session-token',
+      idempotencyKey: `report-${reason}`,
+    });
+
+    const [, init] = vi.mocked(window.fetch).mock.calls[0];
+    expect(JSON.parse(String(init?.body))).toEqual({
+      reason,
+      ...(reason === 'OTHER' ? { details: 'Otro motivo' } : {}),
+    });
+  });
+
   it('envía POST 201 y no ejecuta ninguna operación de retiro', async () => {
     vi.mocked(window.fetch).mockResolvedValueOnce({
       ok: true,
