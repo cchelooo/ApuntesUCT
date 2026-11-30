@@ -500,7 +500,10 @@ async function main() {
     assert.equal(persisted.uploaderId, registered.user.id);
     assert.equal(body.data.status, "PENDING_REVIEW");
     await page
-      .getByText("¡Material subido exitosamente!", { exact: true })
+      .getByText(
+        "Material enviado a revisión (estado: PENDING_REVIEW). Aún no está publicado.",
+        { exact: true }
+      )
       .waitFor();
     const version = await material.materialVersion.findFirstOrThrow({
       where: { materialId },

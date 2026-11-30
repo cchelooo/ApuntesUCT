@@ -93,9 +93,7 @@ String favoriteActionErrorMessage(Object error, {required bool adding}) {
     apiError = error;
   }
 
-  final actionText = adding
-      ? 'guardar en favoritos'
-      : 'quitar de favoritos';
+  final actionText = adding ? 'guardar en favoritos' : 'quitar de favoritos';
 
   if (apiError == null) {
     return 'No fue posible $actionText. Verifica tu conexión e intenta nuevamente.';
@@ -167,12 +165,30 @@ class FavoriteActionNotifier extends Notifier<FavoriteActionState> {
       if (next.status == FavoritesStatus.data ||
           next.status == FavoritesStatus.empty) {
         final confirmedInList = next.containsMaterial(materialId);
-        if (state.isFavorite != confirmedInList ||
+        final isListComplete =
+            !next.hasNextPage && next.items.length >= next.total;
+        final wasRemoved = ref
+            .read(favoritesProvider.notifier)
+            .wasRemovedInSession(materialId);
+
+        final bool nextIsFavorite;
+        if (confirmedInList) {
+          nextIsFavorite = true;
+        } else if (wasRemoved ||
+            isListComplete ||
+            state.activeUserId != next.activeUserId) {
+          nextIsFavorite = false;
+        } else {
+          // Mientras la lista siga incompleta, mantener el último estado confirmado
+          nextIsFavorite = state.isFavorite;
+        }
+
+        if (state.isFavorite != nextIsFavorite ||
             state.activeUserId != next.activeUserId) {
           state = state.copyWith(
-            isFavorite: confirmedInList,
+            isFavorite: nextIsFavorite,
             activeUserId: next.activeUserId,
-            clearFavorite: !confirmedInList,
+            clearFavorite: !nextIsFavorite,
           );
         }
       }
@@ -190,10 +206,7 @@ class FavoriteActionNotifier extends Notifier<FavoriteActionState> {
     final favoritesListState = ref.read(favoritesProvider);
 
     if (activeUserId == null) {
-      return const FavoriteActionState(
-        isFavorite: false,
-        activeUserId: null,
-      );
+      return const FavoriteActionState(isFavorite: false, activeUserId: null);
     }
 
     final isConfirmedInList =
@@ -209,8 +222,10 @@ class FavoriteActionNotifier extends Notifier<FavoriteActionState> {
   void _handleSessionChange() {
     final currentUserId = readActiveQualityUserId(ref);
     final currentRevision = ref.read(sessionRevisionProvider);
-    final currentToken =
-        ref.read(sessionControllerProvider).current?.accessToken;
+    final currentToken = ref
+        .read(sessionControllerProvider)
+        .current
+        ?.accessToken;
     final inFlightOpId = _inFlightOperationId;
 
     final sessionChangedDuringInFlight =
@@ -284,8 +299,10 @@ class FavoriteActionNotifier extends Notifier<FavoriteActionState> {
 
     final operationId = ++_activeOperationId;
     final revision = ref.read(sessionRevisionProvider);
-    final submittingToken =
-        ref.read(sessionControllerProvider).current?.accessToken;
+    final submittingToken = ref
+        .read(sessionControllerProvider)
+        .current
+        ?.accessToken;
     _inFlightOperationId = operationId;
     _submittingRevision = revision;
     _submittingUserId = userId;
@@ -377,7 +394,8 @@ class FavoriteActionNotifier extends Notifier<FavoriteActionState> {
         errorMessage: favoriteActionErrorMessage(error, adding: true),
         statusCode: apiErr?.statusCode,
         errorCode:
-            qualityErr?.errorCode ?? (isUnauthorized ? 'UNAUTHENTICATED' : null),
+            qualityErr?.errorCode ??
+            (isUnauthorized ? 'UNAUTHENTICATED' : null),
         lastFailedTargetState: true,
         lastSummary: summary ?? state.lastSummary,
         activeUserId: isUnauthorized ? null : currentUserId,
@@ -416,8 +434,10 @@ class FavoriteActionNotifier extends Notifier<FavoriteActionState> {
 
     final operationId = ++_activeOperationId;
     final revision = ref.read(sessionRevisionProvider);
-    final submittingToken =
-        ref.read(sessionControllerProvider).current?.accessToken;
+    final submittingToken = ref
+        .read(sessionControllerProvider)
+        .current
+        ?.accessToken;
     _inFlightOperationId = operationId;
     _submittingRevision = revision;
     _submittingUserId = userId;
@@ -436,10 +456,7 @@ class FavoriteActionNotifier extends Notifier<FavoriteActionState> {
 
     try {
       final repository = ref.read(qualityRepositoryProvider);
-      await repository.removeFavorite(
-        materialId,
-        cancelToken: cancelToken,
-      );
+      await repository.removeFavorite(materialId, cancelToken: cancelToken);
 
       if (!ref.mounted ||
           _activeOperationId != operationId ||
@@ -457,7 +474,9 @@ class FavoriteActionNotifier extends Notifier<FavoriteActionState> {
       );
 
       // Sincroniza el listado personal para mantener coherencia con tarjeta y detalle
-      ref.read(favoritesProvider.notifier).syncFavoriteRemoved(materialId);
+      await ref
+          .read(favoritesProvider.notifier)
+          .syncFavoriteRemoved(materialId);
 
       return true;
     } catch (error) {
@@ -504,7 +523,8 @@ class FavoriteActionNotifier extends Notifier<FavoriteActionState> {
         errorMessage: favoriteActionErrorMessage(error, adding: false),
         statusCode: apiErr?.statusCode,
         errorCode:
-            qualityErr?.errorCode ?? (isUnauthorized ? 'UNAUTHENTICATED' : null),
+            qualityErr?.errorCode ??
+            (isUnauthorized ? 'UNAUTHENTICATED' : null),
         lastFailedTargetState: false,
         lastSummary: state.lastSummary,
         activeUserId: isUnauthorized ? null : currentUserId,

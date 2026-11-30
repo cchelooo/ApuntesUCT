@@ -1,3 +1,4 @@
+import { ModerationPage } from '../presentation/pages/ModerationPage';
 import { createBrowserRouter } from 'react-router-dom';
 import { GuestOnly, RequireSession } from '../application/auth/SessionRoutes';
 import { MainLayout } from '../presentation/layouts/MainLayout';
@@ -30,6 +31,7 @@ export const router = createBrowserRouter([
         children: [
           { path: 'profile', element: <ProfilePage /> },
           { path: 'library', element: <LibraryPage /> },
+          { path: 'moderation', element: <ModerationPage /> },
           { path: 'materials/upload', element: <MaterialUploadPage /> },
         ],
       },

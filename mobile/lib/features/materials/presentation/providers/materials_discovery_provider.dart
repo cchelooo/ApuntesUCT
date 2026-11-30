@@ -398,7 +398,7 @@ class DiscoveryMaterialsNotifier extends Notifier<DiscoveryMaterialsState> {
     try {
       final results = await _fetchFromRepository(repo, page: 1);
 
-      if (requestId != _activeRequestId) return;
+      if (!ref.mounted || requestId != _activeRequestId) return;
 
       // Deduplicación preventiva en carga inicial conservando el orden exacto de Search
       final seenIds = <String>{};
@@ -414,7 +414,7 @@ class DiscoveryMaterialsNotifier extends Notifier<DiscoveryMaterialsState> {
         clearError: true,
       );
     } catch (error) {
-      if (requestId != _activeRequestId) return;
+      if (!ref.mounted || requestId != _activeRequestId) return;
       state = state.copyWith(
         isLoading: false,
         error: error,
@@ -706,7 +706,7 @@ class DiscoveryMaterialsNotifier extends Notifier<DiscoveryMaterialsState> {
     try {
       final nextItems = await _fetchFromRepository(repo, page: nextPage);
 
-      if (requestId != _activeRequestId) return;
+      if (!ref.mounted || requestId != _activeRequestId) return;
 
       // Fix de Codex: deduplicar elemento a elemento actualizando el conjunto
       // de IDs para no admitir repetidos dentro de la página nueva
@@ -725,7 +725,7 @@ class DiscoveryMaterialsNotifier extends Notifier<DiscoveryMaterialsState> {
         isLoadingMore: false,
       );
     } catch (error) {
-      if (requestId != _activeRequestId) return;
+      if (!ref.mounted || requestId != _activeRequestId) return;
       state = state.copyWith(
         isLoadingMore: false,
         errorMessage: apiErrorMessage(

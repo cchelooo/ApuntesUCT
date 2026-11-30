@@ -33,6 +33,21 @@ describe('materialErrorHandler', () => {
     );
   });
 
+  it('Debe mapear errores 401/403 según el contexto de la operación', () => {
+    expect(mapMaterialError({ status: 401 }, 'version')).toBe(
+      'Debes iniciar sesión para subir una nueva versión. Por favor, autentícate para continuar.'
+    );
+    expect(mapMaterialUploadError({ status: 403 })).toBe(
+      'No tienes permisos para realizar esta acción.'
+    );
+    expect(mapMaterialError({ status: 403 }, 'version')).toBe(
+      'Solo el autor del material puede subir una nueva versión.'
+    );
+    expect(mapMaterialError({ status: 403 }, 'upload')).toBe(
+      'No tienes permisos para realizar esta acción.'
+    );
+  });
+
   it('Debe mapear un error 413 informando claramente sobre el límite de 15 MB', () => {
     const error = { status: 413 };
     const mensaje = mapMaterialError(error);
