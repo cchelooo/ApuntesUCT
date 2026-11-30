@@ -54,6 +54,7 @@ class ModerationDecisionState {
   final String? errorMessage;
   final bool isStaleConflict;
   final String? pendingOperationId;
+  final ModerationAction? pendingAction;
   final String? pendingIdempotencyKey;
 
   const ModerationDecisionState({
@@ -63,6 +64,7 @@ class ModerationDecisionState {
     this.errorMessage,
     this.isStaleConflict = false,
     this.pendingOperationId,
+    this.pendingAction,
     this.pendingIdempotencyKey,
   });
 
@@ -84,14 +86,7 @@ class ModerationDecisionNotifier extends Notifier<ModerationDecisionState> {
     return const ModerationDecisionState();
   }
 
-  /// Envía o continúa la verificación de una decisión (`APPROVE` o `REJECT`).
-  ///
-  /// - Impide solicitudes simultáneas mientras [state.isSubmitting] es `true`.
-  /// - Exige motivo no vacío cuando [action] es [ModerationAction.reject].
-  /// - Si una operación previa quedó `PENDING_APPLICATION` con `operationId`,
-  ///   continúa consultando `getModerationOperation(operationId)` sin repetir `POST`.
-  /// - Si debe repetir el `POST` para la misma decisión, reutiliza la misma `Idempotency-Key`.
-  /// - Rechaza como inválida una respuesta `APPLIED` con `result == null` sin fabricar estado local.
+  /// Envía una decisión (`APPROVE` o `REJECT`) cuando no hay operación pendiente.
   Future<AppliedMaterial?> submitDecision({
     required String materialId,
     required ModerationAction action,
@@ -100,21 +95,16 @@ class ModerationDecisionNotifier extends Notifier<ModerationDecisionState> {
   }) async {
     if (state.isSubmitting) return null;
 
+    if (state.hasPendingOperation) {
+      return checkPendingOperationStatus(materialId);
+    }
+
     if (action != ModerationAction.approve &&
         action != ModerationAction.reject) {
       state = const ModerationDecisionState(
         errorMessage: 'Acción de moderación no soportada en revisión inicial.',
       );
       return null;
-    }
-
-    final activePending = _lastAttempt;
-    if (activePending != null &&
-        activePending.operationId != null &&
-        activePending.action == action &&
-        activePending.expectedRevision == expectedRevision &&
-        reason == null) {
-      reason = activePending.normalizedReason;
     }
 
     final trimmedReason = reason?.trim();
@@ -151,109 +141,171 @@ class ModerationDecisionNotifier extends Notifier<ModerationDecisionState> {
       activeAction: action,
       resolvedMaterial: state.resolvedMaterial,
       pendingOperationId: attempt.operationId,
+      pendingAction: attempt.operationId != null ? attempt.action : null,
       pendingIdempotencyKey: attempt.idempotencyKey,
     );
 
     final repo = ref.read(qualityRepositoryProvider);
 
     try {
-      ModerationOperation operation;
       var trackedAttempt = attempt;
+      var operation = await repo.submitModerationDecision(
+        materialId,
+        ModerationDecisionRequest(
+          action: action,
+          expectedRevision: expectedRevision,
+          reason: normalizedReason,
+        ),
+        idempotencyKey: trackedAttempt.idempotencyKey,
+      );
+      trackedAttempt = trackedAttempt.copyWith(operationId: operation.id);
+      _lastAttempt = trackedAttempt;
 
-      if (trackedAttempt.operationId != null) {
-        operation = await repo.getModerationOperation(
-          trackedAttempt.operationId!,
+      return await _resolveOrPollOperation(
+        materialId: materialId,
+        initialOperation: operation,
+        trackedAttempt: trackedAttempt,
+      );
+    } catch (error) {
+      return _handleExecutionError(error: error, materialId: materialId);
+    }
+  }
+
+  /// Consulta únicamente el estado del `operationId` pendiente sin enviar un nuevo POST.
+  Future<AppliedMaterial?> checkPendingOperationStatus(
+    String materialId,
+  ) async {
+    if (state.isSubmitting) return null;
+
+    final operationId = state.pendingOperationId ?? _lastAttempt?.operationId;
+    if (operationId == null || operationId.isEmpty) return null;
+
+    final trackedAttempt =
+        _lastAttempt ??
+        _DecisionAttemptContext(
+          action: state.pendingAction ?? ModerationAction.approve,
+          expectedRevision: 0,
+          normalizedReason: null,
+          idempotencyKey: state.pendingIdempotencyKey ?? _generateUuidV4(),
+          operationId: operationId,
         );
-      } else {
-        operation = await repo.submitModerationDecision(
-          materialId,
-          ModerationDecisionRequest(
-            action: action,
-            expectedRevision: expectedRevision,
-            reason: normalizedReason,
-          ),
-          idempotencyKey: trackedAttempt.idempotencyKey,
-        );
-        trackedAttempt = trackedAttempt.copyWith(operationId: operation.id);
-        _lastAttempt = trackedAttempt;
-      }
 
-      var attempts = 0;
-      while (operation.state == ModerationOperationState.pendingApplication &&
-          attempts < _maxPollAttempts) {
-        attempts++;
-        operation = await repo.getModerationOperation(operation.id);
-        trackedAttempt = trackedAttempt.copyWith(operationId: operation.id);
-        _lastAttempt = trackedAttempt;
-      }
+    state = ModerationDecisionState(
+      isSubmitting: true,
+      activeAction: trackedAttempt.action,
+      resolvedMaterial: state.resolvedMaterial,
+      pendingOperationId: operationId,
+      pendingAction: trackedAttempt.action,
+      pendingIdempotencyKey: trackedAttempt.idempotencyKey,
+    );
 
-      if (operation.state == ModerationOperationState.failed) {
-        final failure = operation.failure;
-        final isConflict =
-            failure?.statusCode == 409 ||
-            failure?.code.toUpperCase() == 'STALE_REVISION';
-        _lastAttempt = null;
-        if (isConflict) {
-          _refreshQueueAndDetail(materialId);
-        }
-        if (ref.mounted) {
-          state = ModerationDecisionState(
-            errorMessage: isConflict
-                ? 'Otro moderador ya resolvió este material. Se actualizó su estado.'
-                : (failure?.message ??
-                      'No se pudo aplicar la decisión de moderación.'),
-            isStaleConflict: isConflict,
-          );
-        }
-        return null;
-      }
+    final repo = ref.read(qualityRepositoryProvider);
 
-      if (operation.state != ModerationOperationState.applied) {
-        if (ref.mounted) {
-          state = ModerationDecisionState(
-            errorMessage:
-                'La operación sigue pendiente de aplicación (${operation.id}). Pulsa nuevamente para verificar su estado sin duplicar la solicitud.',
-            pendingOperationId: trackedAttempt.operationId,
-            pendingIdempotencyKey: trackedAttempt.idempotencyKey,
-          );
-        }
-        return null;
-      }
+    try {
+      final operation = await repo.getModerationOperation(operationId);
+      final updatedAttempt = trackedAttempt.copyWith(operationId: operation.id);
+      _lastAttempt = updatedAttempt;
 
-      final applied = operation.result;
-      if (applied == null) {
-        _lastAttempt = null;
-        if (ref.mounted) {
-          state = const ModerationDecisionState(
-            errorMessage: 'Respuesta inválida de Quality: la operación figura aplicada pero no incluye el estado resultante del material.',
-          );
-        }
-        return null;
-      }
+      return await _resolveOrPollOperation(
+        materialId: materialId,
+        initialOperation: operation,
+        trackedAttempt: updatedAttempt,
+      );
+    } catch (error) {
+      return _handleExecutionError(error: error, materialId: materialId);
+    }
+  }
 
+  Future<AppliedMaterial?> _resolveOrPollOperation({
+    required String materialId,
+    required ModerationOperation initialOperation,
+    required _DecisionAttemptContext trackedAttempt,
+  }) async {
+    final repo = ref.read(qualityRepositoryProvider);
+    var operation = initialOperation;
+    var currentAttempt = trackedAttempt;
+
+    var attempts = 0;
+    while (operation.state == ModerationOperationState.pendingApplication &&
+        attempts < _maxPollAttempts) {
+      attempts++;
+      operation = await repo.getModerationOperation(operation.id);
+      currentAttempt = currentAttempt.copyWith(operationId: operation.id);
+      _lastAttempt = currentAttempt;
+    }
+
+    if (operation.state == ModerationOperationState.failed) {
+      final failure = operation.failure;
+      final isConflict =
+          failure?.statusCode == 409 ||
+          failure?.code.toUpperCase() == 'STALE_REVISION';
       _lastAttempt = null;
       _refreshQueueAndDetail(materialId);
-
-      if (ref.mounted) {
-        state = ModerationDecisionState(resolvedMaterial: applied);
-      }
-      return applied;
-    } catch (error) {
-      final isStale = _isStaleRevisionError(error);
-      if (isStale) {
-        _lastAttempt = null;
-        _refreshQueueAndDetail(materialId);
-      }
       if (ref.mounted) {
         state = ModerationDecisionState(
-          errorMessage: _mapErrorMessage(error, isStale: isStale),
-          isStaleConflict: isStale,
-          pendingOperationId: isStale ? null : _lastAttempt?.operationId,
-          pendingIdempotencyKey: isStale ? null : _lastAttempt?.idempotencyKey,
+          errorMessage: isConflict
+              ? 'Otro moderador ya resolvió este material. Se actualizó su estado.'
+              : (failure?.message ??
+                    'La operación falló. Puedes revisar nuevamente y decidir.'),
+          isStaleConflict: isConflict,
         );
       }
       return null;
     }
+
+    if (operation.state != ModerationOperationState.applied) {
+      if (ref.mounted) {
+        state = ModerationDecisionState(
+          errorMessage:
+              'La operación sigue pendiente de aplicación (${operation.id}). Pulsa "Verificar estado" para consultar su progreso.',
+          pendingOperationId: currentAttempt.operationId,
+          pendingAction: currentAttempt.action,
+          pendingIdempotencyKey: currentAttempt.idempotencyKey,
+        );
+      }
+      return null;
+    }
+
+    final applied = operation.result;
+    if (applied == null) {
+      _lastAttempt = null;
+      if (ref.mounted) {
+        state = const ModerationDecisionState(
+          errorMessage: 'Respuesta inválida de Quality: la operación figura aplicada pero no incluye el estado resultante del material.',
+        );
+      }
+      return null;
+    }
+
+    _lastAttempt = null;
+    _refreshQueueAndDetail(materialId);
+
+    if (ref.mounted) {
+      state = ModerationDecisionState(resolvedMaterial: applied);
+    }
+    return applied;
+  }
+
+  AppliedMaterial? _handleExecutionError({
+    required Object error,
+    required String materialId,
+  }) {
+    final isStale = _isStaleRevisionError(error);
+    if (isStale) {
+      _lastAttempt = null;
+      _refreshQueueAndDetail(materialId);
+    }
+    if (ref.mounted) {
+      final keptOperationId = isStale ? null : _lastAttempt?.operationId;
+      state = ModerationDecisionState(
+        errorMessage: _mapErrorMessage(error, isStale: isStale),
+        isStaleConflict: isStale,
+        pendingOperationId: keptOperationId,
+        pendingAction: keptOperationId != null ? _lastAttempt?.action : null,
+        pendingIdempotencyKey: isStale ? null : _lastAttempt?.idempotencyKey,
+      );
+    }
+    return null;
   }
 
   void clearError() {
@@ -261,6 +313,7 @@ class ModerationDecisionNotifier extends Notifier<ModerationDecisionState> {
     state = ModerationDecisionState(
       resolvedMaterial: state.resolvedMaterial,
       pendingOperationId: state.pendingOperationId,
+      pendingAction: state.pendingAction,
       pendingIdempotencyKey: state.pendingIdempotencyKey,
     );
   }

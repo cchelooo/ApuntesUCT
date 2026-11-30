@@ -145,23 +145,9 @@ class _ModerationReviewScreenState
     final currentDecisionState = ref.read(
       moderationDecisionProvider(effectiveDetail.materialId),
     );
-    if (currentDecisionState.isSubmitting || !effectiveDetail.isPendingReview) {
-      return;
-    }
-
-    if (currentDecisionState.hasPendingOperation) {
-      final applied = await ref
-          .read(moderationDecisionProvider(effectiveDetail.materialId).notifier)
-          .submitDecision(
-            materialId: effectiveDetail.materialId,
-            action: action,
-            expectedRevision: effectiveDetail.revision,
-          );
-      if (!mounted || applied == null) return;
-      final label = applied.status == QualityMaterialStatus.published
-          ? 'Material aprobado y publicado.'
-          : 'Material rechazado correctamente.';
-      _showSnackBar(label);
+    if (currentDecisionState.isSubmitting ||
+        currentDecisionState.hasPendingOperation ||
+        !effectiveDetail.isPendingReview) {
       return;
     }
 
@@ -180,6 +166,28 @@ class _ModerationReviewScreenState
           expectedRevision: effectiveDetail.revision,
           reason: confirmation.reason,
         );
+
+    if (!mounted || applied == null) return;
+    final label = applied.status == QualityMaterialStatus.published
+        ? 'Material aprobado y publicado.'
+        : 'Material rechazado correctamente.';
+    _showSnackBar(label);
+  }
+
+  Future<void> _handleCheckPendingStatus(
+    ModerationMaterialDetail effectiveDetail,
+  ) async {
+    final currentDecisionState = ref.read(
+      moderationDecisionProvider(effectiveDetail.materialId),
+    );
+    if (currentDecisionState.isSubmitting ||
+        !currentDecisionState.hasPendingOperation) {
+      return;
+    }
+
+    final applied = await ref
+        .read(moderationDecisionProvider(effectiveDetail.materialId).notifier)
+        .checkPendingOperationStatus(effectiveDetail.materialId);
 
     if (!mounted || applied == null) return;
     final label = applied.status == QualityMaterialStatus.published
@@ -467,10 +475,16 @@ class _ModerationReviewScreenState
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final isSubmitting = decisionState.isSubmitting;
+    final hasPendingOperation = decisionState.hasPendingOperation;
     final isApproveLoading =
         isSubmitting && decisionState.activeAction == ModerationAction.approve;
     final isRejectLoading =
         isSubmitting && decisionState.activeAction == ModerationAction.reject;
+
+    final pendingActionLabel =
+        decisionState.pendingAction == ModerationAction.reject
+        ? 'rechazo'
+        : 'aprobación';
 
     return Card(
       margin: EdgeInsets.zero,
@@ -504,7 +518,9 @@ class _ModerationReviewScreenState
             ),
             const SizedBox(height: 6),
             Text(
-              detail.isPendingReview
+              hasPendingOperation
+                  ? 'Existe una decisión de $pendingActionLabel en curso (${decisionState.pendingOperationId}). Consulta su estado antes de tomar otra acción.'
+                  : detail.isPendingReview
                   ? 'Verifica el contenido antes de aprobar su publicación o rechazarlo con un motivo.'
                   : 'Este material ya cuenta con una resolución registrada.',
               style: theme.textTheme.bodySmall?.copyWith(
@@ -567,55 +583,76 @@ class _ModerationReviewScreenState
             ],
             if (detail.isPendingReview && !decisionState.isStaleConflict) ...[
               const SizedBox(height: 14),
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      key: const Key('moderation_reject_button'),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: colorScheme.error,
-                        side: BorderSide(color: colorScheme.error),
-                      ),
-                      onPressed: isSubmitting
-                          ? null
-                          : () => _handleDecision(
-                              ModerationAction.reject,
-                              detail,
-                            ),
-                      icon: isRejectLoading
-                          ? const SizedBox.square(
-                              dimension: 16,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(Icons.cancel_outlined),
-                      label: Text(
-                        isRejectLoading ? 'Rechazando...' : 'Rechazar',
+              if (hasPendingOperation)
+                FilledButton.icon(
+                  key: const Key('moderation_check_status_button'),
+                  onPressed: isSubmitting
+                      ? null
+                      : () => _handleCheckPendingStatus(detail),
+                  icon: isSubmitting
+                      ? const SizedBox.square(
+                          dimension: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.refresh_rounded),
+                  label: Text(
+                    isSubmitting ? 'Verificando estado...' : 'Verificar estado',
+                  ),
+                )
+              else
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        key: const Key('moderation_reject_button'),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: colorScheme.error,
+                          side: BorderSide(color: colorScheme.error),
+                        ),
+                        onPressed: isSubmitting
+                            ? null
+                            : () => _handleDecision(
+                                ModerationAction.reject,
+                                detail,
+                              ),
+                        icon: isRejectLoading
+                            ? const SizedBox.square(
+                                dimension: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(Icons.cancel_outlined),
+                        label: Text(
+                          isRejectLoading ? 'Rechazando...' : 'Rechazar',
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: FilledButton.icon(
-                      key: const Key('moderation_approve_button'),
-                      onPressed: isSubmitting
-                          ? null
-                          : () => _handleDecision(
-                              ModerationAction.approve,
-                              detail,
-                            ),
-                      icon: isApproveLoading
-                          ? const SizedBox.square(
-                              dimension: 16,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(Icons.check_circle_outline),
-                      label: Text(
-                        isApproveLoading ? 'Aprobando...' : 'Aprobar',
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: FilledButton.icon(
+                        key: const Key('moderation_approve_button'),
+                        onPressed: isSubmitting
+                            ? null
+                            : () => _handleDecision(
+                                ModerationAction.approve,
+                                detail,
+                              ),
+                        icon: isApproveLoading
+                            ? const SizedBox.square(
+                                dimension: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(Icons.check_circle_outline),
+                        label: Text(
+                          isApproveLoading ? 'Aprobando...' : 'Aprobar',
+                        ),
                       ),
                     ),
-                  ),
-                ],
-              ),
+                  ],
+                ),
             ],
           ],
         ),

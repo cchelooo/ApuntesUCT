@@ -586,12 +586,7 @@ void main() {
       );
 
       // Reintento: consulta el mismo operationId sin emitir segundo POST
-      final secondResult = await notifier.submitDecision(
-        materialId: matId,
-        action: ModerationAction.reject,
-        expectedRevision: 2,
-        reason: 'Falta bibliografía',
-      );
+      final secondResult = await notifier.checkPendingOperationStatus(matId);
       expect(secondResult, isNotNull);
       expect(secondResult!.status, QualityMaterialStatus.rejected);
       expect(secondResult.revision, 3);
@@ -667,5 +662,136 @@ void main() {
       expect(firstKey, isNotNull);
       expect(secondKey, equals(firstKey));
     });
+
+    testWidgets(
+      'cuando una decisión queda pendiente, oculta Aprobar/Rechazar y solo permite Verificar estado; al fallar rehabilita ambos botones',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(390, 900);
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final now = DateTime.utc(2026, 11, 28);
+        const matId = '77777777-8888-4999-8000-111111111111';
+        var getCalls = 0;
+
+        final qualityRepo = _SpyDecisionQualityRepository();
+        qualityRepo.onSubmitDecision = (materialId, request, _) async =>
+            ModerationOperation(
+              id: 'op-pending-ui-1',
+              materialId: materialId,
+              actorId: 'mod-1',
+              action: request.action,
+              reason: request.reason,
+              expectedRevision: request.expectedRevision,
+              state: ModerationOperationState.pendingApplication,
+              createdAt: now,
+              updatedAt: now,
+            );
+        qualityRepo.onGetOperation = (operationId) async {
+          getCalls++;
+          if (getCalls <= 3) {
+            return ModerationOperation(
+              id: operationId,
+              materialId: matId,
+              actorId: 'mod-1',
+              action: ModerationAction.reject,
+              reason: 'Contenido duplicado',
+              expectedRevision: 1,
+              state: ModerationOperationState.pendingApplication,
+              createdAt: now,
+              updatedAt: now,
+            );
+          }
+          return ModerationOperation(
+            id: operationId,
+            materialId: matId,
+            actorId: 'mod-1',
+            action: ModerationAction.reject,
+            reason: 'Contenido duplicado',
+            expectedRevision: 1,
+            state: ModerationOperationState.failed,
+            failure: const OperationFailure(
+              statusCode: 500,
+              code: 'APPLY_FAILED',
+              message: 'No se pudo completar el rechazo.',
+            ),
+            createdAt: now,
+            updatedAt: now,
+          );
+        };
+
+        final detail = ModerationMaterialDetail(
+          materialId: matId,
+          title: 'Apuntes Redundantes',
+          status: 'PENDING_REVIEW',
+          revision: 1,
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              qualityRepositoryProvider.overrideWithValue(qualityRepo),
+            ],
+            child: MaterialApp(home: ModerationReviewScreen(detail: detail)),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Confirma rechazo que queda pendiente
+        await tester.scrollUntilVisible(
+          find.byKey(const Key('moderation_reject_button')),
+          200,
+        );
+        await tester.tap(find.byKey(const Key('moderation_reject_button')));
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.byKey(const Key('moderation_decision_reason_input')),
+          'Contenido duplicado',
+        );
+        await tester.pump();
+        await tester.tap(
+          find.byKey(const Key('moderation_decision_confirm_button')),
+        );
+        await tester.pumpAndSettle();
+
+        // Solo debe estar visible "Verificar estado", ocultando Aprobar y Rechazar
+        expect(
+          find.byKey(const Key('moderation_check_status_button')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('moderation_approve_button')),
+          findsNothing,
+        );
+        expect(find.byKey(const Key('moderation_reject_button')), findsNothing);
+        expect(qualityRepo.recordedDecisions, hasLength(1));
+
+        // Al pulsar "Verificar estado", consulta el mismo operationId sin repetir POST;
+        // al fallar la operación, rehabilita Aprobar y Rechazar
+        await tester.tap(
+          find.byKey(const Key('moderation_check_status_button')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(qualityRepo.recordedDecisions, hasLength(1));
+        expect(qualityRepo.polledOperationIds.last, 'op-pending-ui-1');
+        expect(
+          find.byKey(const Key('moderation_check_status_button')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const Key('moderation_approve_button')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('moderation_reject_button')),
+          findsOneWidget,
+        );
+      },
+    );
   });
 }
