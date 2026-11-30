@@ -129,6 +129,21 @@ describe('createMaterialReport S3-16 contract', () => {
     expect(window.fetch).toHaveBeenCalledTimes(1);
   });
 
+  it('rechaza el envío sin sesión autenticada (token vacío)', async () => {
+    await expect(
+      createMaterialReport({
+        materialId: '00000001-1111-4111-8111-111111111111',
+        reason: 'COPYRIGHT',
+        accessToken: '   ',
+        idempotencyKey: '00000012-1111-4111-8111-111111111111',
+      })
+    ).rejects.toMatchObject({
+      status: 401,
+      message: expect.stringContaining('sesión autenticada'),
+    });
+    expect(window.fetch).not.toHaveBeenCalled();
+  });
+
   it('exige explicación para OTHER', async () => {
     await expect(
       createMaterialReport({

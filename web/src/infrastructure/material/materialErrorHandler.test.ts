@@ -33,9 +33,12 @@ describe('materialErrorHandler', () => {
     );
   });
 
-  it('Debe mapear errores 401 y 403 en contexto de versión y subida', () => {
+  it('Debe mapear errores 401/403 según el contexto de la operación', () => {
     expect(mapMaterialError({ status: 401 }, 'version')).toBe(
       'Debes iniciar sesión para subir una nueva versión. Por favor, autentícate para continuar.'
+    );
+    expect(mapMaterialUploadError({ status: 403 })).toBe(
+      'No tienes permisos para realizar esta acción.'
     );
     expect(mapMaterialError({ status: 403 }, 'version')).toBe(
       'Solo el autor del material puede subir una nueva versión.'

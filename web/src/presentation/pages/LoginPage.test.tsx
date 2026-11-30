@@ -41,6 +41,7 @@ describe('LoginPage', () => {
       400,
       'Los datos ingresados no son válidos. Revisa tu correo y contraseña.',
     ],
+    [403, 'No fue posible iniciar sesión. Inténtalo nuevamente más tarde.'],
     [
       502,
       'El servicio de autenticación no está disponible. Inténtalo nuevamente más tarde.',
@@ -122,25 +123,22 @@ describe('LoginPage', () => {
       password: 'demo',
     });
     resolveResponse(
-      new Response(
-        JSON.stringify({
-          accessToken: 'test-token',
-          tokenType: 'Bearer',
-          expiresIn: 3600,
-          user: {
-            id: 'test-user',
-            name: 'Persona',
-            email: 'qa@alu.uct.cl',
-            role: 'STUDENT',
-            active: true,
-          },
-        }),
-        { status: 200 }
-      )
+      Response.json({
+        accessToken: 'test-access-token',
+        tokenType: 'Bearer',
+        expiresIn: 3600,
+        user: {
+          id: 'student-1',
+          name: 'QA Student',
+          email: 'qa@alu.uct.cl',
+          role: 'STUDENT',
+          active: true,
+        },
+      })
     );
-    expect((await screen.findAllByRole('status'))[0]).toHaveTextContent(
-      'Inicio de sesión exitoso.'
-    );
+    expect(
+      await screen.findByText('Inicio de sesión exitoso.')
+    ).toBeInTheDocument();
   });
 
   it('renders the main login elements', () => {
