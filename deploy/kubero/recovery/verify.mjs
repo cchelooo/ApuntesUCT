@@ -16,11 +16,24 @@ for (const side of ['source', 'restore']) {
   for (const service of services) {
     const name = `${side}-${service}`;
     config.volumes[name] = {};
+
     config.services[name] = {
       image: 'postgres:17-alpine',
-      environment: { POSTGRES_USER: 'drill', POSTGRES_PASSWORD: password, POSTGRES_DB: `${service}_db` },
+      environment: {
+        POSTGRES_USER: 'drill',
+        POSTGRES_PASSWORD: password,
+        POSTGRES_DB: `${service}_db`
+      },
       volumes: [`${name}:/var/lib/postgresql/data`],
-      healthcheck: { test: ['CMD-SHELL', `pg_isready -U drill -d ${service}_db`], interval: '1s', timeout: '3s', retries: 60 },
+      healthcheck: {
+        test: [
+          'CMD-SHELL',
+          `pg_isready -h 127.0.0.1 -p 5432 -U drill -d ${service}_db`
+        ],
+        interval: '1s',
+        timeout: '3s',
+        retries: 60
+      },
     };
   }
   const name = `${side}-minio`;
