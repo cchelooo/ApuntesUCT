@@ -13,6 +13,19 @@ export function RequireSession() {
     />
   );
 }
+export function RequireModerator() {
+  const { session } = useSession();
+  return session && ['MODERATOR', 'ADMIN'].includes(session.user.role) ? (
+    <Outlet />
+  ) : (
+    <section className="mx-auto max-w-2xl p-8 text-center">
+      <h1 className="text-2xl font-semibold">Acceso restringido</h1>
+      <p className="mt-3 text-sm text-catalog-ink/70">
+        Esta sección está disponible solo para moderadores y administradores.
+      </p>
+    </section>
+  );
+}
 export function GuestOnly() {
   const { session } = useSession();
   const location = useLocation();

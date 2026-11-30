@@ -5,7 +5,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SessionProvider } from './SessionProvider';
 import { useSession } from './session';
-import { GuestOnly, RequireSession } from './SessionRoutes';
+import { GuestOnly, RequireModerator, RequireSession } from './SessionRoutes';
 
 function Controls() {
   const { startSession, logout, notice } = useSession();
@@ -49,6 +49,9 @@ function renderRoutes(path: string, state?: object) {
             <Route element={<RequireSession />}>
               <Route path="/profile" element={<h1>Perfil privado</h1>} />
               <Route path="/library" element={<h1>Biblioteca privada</h1>} />
+              <Route element={<RequireModerator />}>
+                <Route path="/moderation" element={<h1>Cola de moderación</h1>} />
+              </Route>
             </Route>
           </Routes>
         </MemoryRouter>
@@ -74,6 +77,12 @@ describe('navegación de sesión', () => {
     renderRoutes('/login', { from: '//external.example' });
     fireEvent.click(screen.getByText('Entrar prueba'));
     expect(await screen.findByText('Perfil privado')).toBeInTheDocument();
+  });
+  it('impide que un usuario sin rol de moderación abra la cola', async () => {
+    renderRoutes('/moderation');
+    fireEvent.click(screen.getByText('Entrar prueba'));
+    expect(await screen.findByText('Acceso restringido')).toBeInTheDocument();
+    expect(screen.queryByText('Cola de moderación')).not.toBeInTheDocument();
   });
   it('expira la sesión y vuelve al login', () => {
     vi.useFakeTimers();
