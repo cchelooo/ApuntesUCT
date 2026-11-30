@@ -79,6 +79,59 @@ async function fillMetadata(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe('Formulario de subida de material', () => {
+  it.each([
+    {
+      status: 401,
+      accessToken: undefined,
+      message:
+        'Debes iniciar sesión para subir material. Por favor, autentícate para continuar.',
+      authorization: undefined,
+    },
+    {
+      status: 401,
+      accessToken: 'expired-or-invalid-token',
+      message:
+        'Debes iniciar sesión para subir material. Por favor, autentícate para continuar.',
+      authorization: { Authorization: 'Bearer expired-or-invalid-token' },
+    },
+    {
+      status: 403,
+      accessToken: 'student-token',
+      message: 'No tienes permisos para realizar esta acción.',
+      authorization: { Authorization: 'Bearer student-token' },
+    },
+  ])(
+    'muestra el rechazo HTTP $status y no confirma la subida',
+    async ({ status, accessToken, message, authorization }) => {
+      const user = setup(accessToken);
+      await fillMetadata(user);
+      await user.upload(
+        screen.getByLabelText('Selecciona tu archivo'),
+        new File(['apuntes'], 'resumen.pdf', { type: 'application/pdf' })
+      );
+      vi.mocked(fetch).mockImplementation(async (input, init) => {
+        if (init?.method === 'POST') {
+          return Response.json(
+            { message: 'Solicitud rechazada por autorización' },
+            { status }
+          );
+        }
+        return catalogFetch(input);
+      });
+
+      await user.click(screen.getByRole('button', { name: 'Subir material' }));
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(message);
+      expect(
+        screen.queryByText('¡Material subido exitosamente!')
+      ).not.toBeInTheDocument();
+      const [, options] = vi
+        .mocked(fetch)
+        .mock.calls.find(([, init]) => init?.method === 'POST')!;
+      expect(options?.headers).toEqual(authorization);
+    }
+  );
+
   it('envía archivo y metadatos al Gateway como multipart y confirma la respuesta', async () => {
     const user = setup('test-token');
     await fillMetadata(user);

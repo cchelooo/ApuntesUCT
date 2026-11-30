@@ -208,6 +208,57 @@ describe('materialApi', () => {
   });
 
   describe('uploadMaterial', () => {
+    it.each([
+      {
+        status: 401,
+        accessToken: undefined,
+        expectedAuthorization: undefined,
+      },
+      {
+        status: 401,
+        accessToken: 'expired-or-invalid-token',
+        expectedAuthorization: 'Bearer expired-or-invalid-token',
+      },
+      {
+        status: 403,
+        accessToken: 'student-token',
+        expectedAuthorization: 'Bearer student-token',
+      },
+    ])(
+      'propaga HTTP $status sin simular una subida exitosa',
+      async ({ status, accessToken, expectedAuthorization }) => {
+        vi.stubEnv('VITE_API_URL', GATEWAY);
+        const fetchMock = vi
+          .fn()
+          .mockResolvedValue(
+            Response.json(
+              { message: 'Solicitud rechazada por autorización' },
+              { status }
+            )
+          );
+        vi.stubGlobal('fetch', fetchMock);
+        const formData = new FormData();
+        formData.append('title', 'Apunte protegido');
+
+        await expect(
+          uploadMaterial(formData, { accessToken })
+        ).rejects.toMatchObject({
+          name: 'MaterialRequestError',
+          status,
+          message: 'Solicitud rechazada por autorización',
+        });
+
+        const [url, options] = fetchMock.mock.calls[0] as [string, RequestInit];
+        expect(url).toBe(`${GATEWAY}/materials`);
+        expect(options.method).toBe('POST');
+        expect(options.headers).toEqual(
+          expectedAuthorization
+            ? { Authorization: expectedAuthorization }
+            : undefined
+        );
+      }
+    );
+
     it('envía FormData directamente vía POST al endpoint de materiales', async () => {
       vi.stubEnv('VITE_API_URL', GATEWAY);
       const mockResult = { id: 'mat-100', status: 'uploaded' };
