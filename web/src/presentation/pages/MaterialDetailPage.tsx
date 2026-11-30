@@ -10,6 +10,7 @@ import { MaterialVersionCard } from '../components/material/MaterialVersionCard'
 
 interface MaterialDetailPageProps {
   versionUpload?: ReactNode;
+  interactions?: ReactNode;
   materialId?: string;
   material?: MaterialDetail | null;
   status?: MaterialViewStatus;
@@ -17,6 +18,7 @@ interface MaterialDetailPageProps {
 
 export function MaterialDetailPage({
   versionUpload,
+  interactions,
   materialId: materialIdProp,
   material = null,
   status = 'ready',
@@ -100,6 +102,7 @@ export function MaterialDetailPage({
                 {effectiveStatus === 'ready' &&
                   material?.type !== 'LINK' &&
                   versionUpload}
+                {effectiveStatus === 'ready' && interactions}
               </div>
             </div>
           </>

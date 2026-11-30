@@ -1,4 +1,8 @@
-import { useContext, useMemo } from 'react';
+import { PdfPreview } from '../components/material/PdfPreview';
+import { MaterialReport } from '../components/quality/MaterialReport';
+import { createReportAdapter } from '../../infrastructure/quality/reportApi';
+import { getApiBaseUrl } from '../../infrastructure/apiBaseUrl';
+import { useContext, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { SessionContext } from '../../application/auth/session';
 import { useCatalogNamesQuery } from '../../application/catalog/useCatalogNamesQuery';
@@ -10,6 +14,7 @@ import { MaterialVersionUpload } from '../components/material/MaterialVersionUpl
 import { MaterialDetailPage } from './MaterialDetailPage';
 
 export function MaterialDetailRoute() {
+  const [showPreview, setShowPreview] = useState(false);
   const { materialId } = useParams<{ materialId: string }>();
   const { data, isPending, isError, error } = useMaterialQuery(
     materialId ?? ''
@@ -24,6 +29,7 @@ export function MaterialDetailRoute() {
 
   const sessionContext = useContext(SessionContext);
   const session = sessionContext?.session ?? null;
+  const reportAdapter = useMemo(() => createReportAdapter(), []);
 
   let status: MaterialViewStatus = 'ready';
   if (!materialId) status = 'not-found';
@@ -40,6 +46,29 @@ export function MaterialDetailRoute() {
 
   return (
     <MaterialDetailPage
+      interactions={
+        status === 'ready' && material ? (
+          <div className="space-y-4">
+            {data?.currentVersion?.mimeType === 'application/pdf' &&
+              (showPreview ? (
+                <PdfPreview
+                  previewUrl={`${getApiBaseUrl()}/materials/${encodeURIComponent(material.id)}/preview?${new URLSearchParams({ versionId: data.currentVersion.id })}`}
+                  downloadUrl={material.downloadUrl}
+                />
+              ) : (
+                <button type="button" onClick={() => setShowPreview(true)}>
+                  Previsualizar PDF
+                </button>
+              ))}
+            <MaterialReport
+              key={material.id}
+              materialId={material.id}
+              accessToken={session?.accessToken}
+              adapter={reportAdapter}
+            />
+          </div>
+        ) : undefined
+      }
       versionUpload={
         canUploadVersion && session && material ? (
           <MaterialVersionUpload

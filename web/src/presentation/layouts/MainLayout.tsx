@@ -1,3 +1,4 @@
+import { canModerate } from '../../domain/moderation/moderation';
 import { useSession } from '../../application/auth/session';
 import { Alert } from '../components/Alert';
 import { Link, Outlet } from 'react-router-dom';
@@ -44,6 +45,9 @@ export function MainLayout() {
           >
             {session ? 'Perfil' : 'Ingresar'}
           </Link>
+          {canModerate(session?.user.role) && (
+            <Link to="/moderation">Moderación</Link>
+          )}
           {session ? (
             <button type="button" onClick={logout}>
               Cerrar sesión
