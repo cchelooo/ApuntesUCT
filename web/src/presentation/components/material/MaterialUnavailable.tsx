@@ -1,8 +1,8 @@
 import { Link } from 'react-router-dom';
-import type { MaterialViewStatus } from '../../../domain/material/material';
+import type { MaterialUnavailableStatus } from '../../../domain/material/material';
 
 interface MaterialUnavailableProps {
-  status: Extract<MaterialViewStatus, 'unavailable' | 'not-found'>;
+  status: MaterialUnavailableStatus;
 }
 
 const COPY = {
@@ -13,6 +13,26 @@ const COPY = {
   'not-found': {
     title: 'No encontramos este material',
     body: 'Puede que el enlace esté incompleto o que el material ya no exista.',
+  },
+  forbidden: {
+    title: 'No tienes autorización para consultar este material',
+    body: 'Comprueba que tienes acceso a este recurso o vuelve al catálogo.',
+  },
+  'pending-review': {
+    title: 'Este material está pendiente de revisión',
+    body: 'Aún no está publicado y no se puede consultar desde el catálogo.',
+  },
+  rejected: {
+    title: 'Este material no está publicado',
+    body: 'No está disponible para consulta desde el catálogo.',
+  },
+  retired: {
+    title: 'Este material fue retirado',
+    body: 'Ya no está disponible para consulta desde el catálogo.',
+  },
+  'publication-unknown': {
+    title: 'No pudimos confirmar la publicación de este material',
+    body: 'Por seguridad, no mostraremos su contenido. Vuelve al catálogo para continuar.',
   },
 } as const;
 

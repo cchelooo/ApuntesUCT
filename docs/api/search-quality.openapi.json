@@ -1,0 +1,516 @@
+{
+  "openapi": "3.0.0",
+  "info": {
+    "title": "S3-28: Search y señales Quality",
+    "version": "1.0.0"
+  },
+  "paths": {
+    "/api/v1/quality/search/signals": {
+      "get": {
+        "description": "Sólo PUBLISHED; hasta 10000 materiales. Sin caché. Rating usa el resumen S3-52; reputación reutiliza S3-53, con todos los publicados del autor.",
+        "operationId": "SearchSignalsController_get",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Conjunto completo. total coincide con items.length.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "formulaVersion",
+                    "calculatedAt",
+                    "total",
+                    "items"
+                  ],
+                  "properties": {
+                    "formulaVersion": {
+                      "type": "string",
+                      "enum": ["ratings-verification-v1"]
+                    },
+                    "calculatedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "total": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 10000
+                    },
+                    "items": {
+                      "type": "array",
+                      "maxItems": 10000,
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "materialId",
+                          "status",
+                          "verified",
+                          "updatedAt",
+                          "ratingCount",
+                          "ratingAverage",
+                          "authorReputation"
+                        ],
+                        "properties": {
+                          "materialId": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": ["PUBLISHED"]
+                          },
+                          "verified": {
+                            "type": "boolean"
+                          },
+                          "updatedAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "ratingCount": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "ratingAverage": {
+                            "type": "number",
+                            "nullable": true,
+                            "minimum": 1,
+                            "maximum": 5
+                          },
+                          "authorReputation": {
+                            "type": "number",
+                            "minimum": 0,
+                            "maximum": 100
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Query o cuerpo no admitido."
+          },
+          "502": {
+            "description": "Respuesta de Material inválida."
+          },
+          "503": {
+            "description": "Dependencia no disponible, cambios continuos o límite excedido."
+          }
+        },
+        "summary": "Señales públicas completas para ranking Search",
+        "tags": ["Quality search signals"]
+      }
+    },
+    "/api/v1/materials/quality-signals": {
+      "get": {
+        "description": "Una consulta, sólo PUBLISHED, hasta 10000 materiales. Nunca entrega un conjunto truncado.",
+        "operationId": "SearchQualityController_get",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["materials"],
+                  "properties": {
+                    "materials": {
+                      "type": "array",
+                      "maxItems": 10000,
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "uploaderId",
+                          "status",
+                          "verified",
+                          "revision",
+                          "updatedAt"
+                        ],
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "uploaderId": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": ["PUBLISHED"]
+                          },
+                          "verified": {
+                            "type": "boolean"
+                          },
+                          "revision": {
+                            "type": "integer",
+                            "minimum": 1
+                          },
+                          "updatedAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Query no admitida."
+          },
+          "503": {
+            "description": "Base no disponible o más de 10000 publicados."
+          }
+        },
+        "summary": "Proyección pública completa para señales de búsqueda",
+        "tags": ["materials"]
+      }
+    },
+    "/api/v1/search": {
+      "get": {
+        "description": "Endpoint público. Busca coincidencias parciales en título o descripción sin distinguir mayúsculas ni tildes. Todos los filtros se combinan con AND. q vacío o compuesto solo por espacios equivale a omitir el texto. Search consulta los contratos REST de Catalog, Material y Quality, sin acceder a bases ajenas. \n\nJerarquía académica: careerId requiere universityId; subjectId requiere careerId y universityId; professorId requiere los tres niveles anteriores. Una secuencia incompleta devuelve 400. Catalog determina el contexto activo y sus relaciones. El profesor también debe ser el asociado al material. Materiales sin contexto verificable o con carrera/universidad contradictorias no coinciden con filtros académicos. Una combinación completa incompatible o sin coincidencias devuelve 200 con total 0, results [] y context []. year y type son independientes: no requieren profesor ni niveles académicos anteriores. \n\nOrden predeterminado: createdAt DESC, id DESC. Se permiten createdAt, title, year, rating, verified y reputation, con asc o desc. Nulos al final; desempate siempre por id DESC. Se filtra y ordena antes de calcular el total y paginar. context incluye solo las asignaturas de la página devuelta. Los nuevos órdenes requieren señales completas de Quality: caída/timeout devuelve 503 y respuesta inválida 502. No hay fallback silencioso; los órdenes anteriores no consultan Quality. \n\nLímite: toda consulta con texto, filtros o un orden distinto de createdAt DESC recorre hasta 10.000 materiales publicados (100 páginas de 100). Si Material informa más de 10.000, devuelve 503, aunque las coincidencias pudieran ser pocas. No se entregan resultados parciales. El listado sin texto ni filtros con orden predeterminado conserva la paginación de Material y no aplica este límite. Las páginas REST no comparten una instantánea: algunos cambios concurrentes detectables producen 502 y requieren reintentar.",
+        "operationId": "SearchController_search",
+        "parameters": [
+          {
+            "name": "q",
+            "required": false,
+            "in": "query",
+            "description": "Coincidencia parcial en título o descripción, sin distinguir mayúsculas ni tildes. Se eliminan espacios exteriores. Vacío o solo espacios equivale a omitir q; los demás filtros siguen aplicándose.",
+            "schema": {
+              "maxLength": 200,
+              "example": "Estructuras de Datos",
+              "type": "string"
+            }
+          },
+          {
+            "name": "universityId",
+            "required": false,
+            "in": "query",
+            "description": "Universidad del contexto académico activo de Catalog. Primer nivel, sin requisito previo.",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "name": "careerId",
+            "required": false,
+            "in": "query",
+            "description": "Carrera del contexto académico activo. Requiere universityId.",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "name": "subjectId",
+            "required": false,
+            "in": "query",
+            "description": "Asignatura activa. Requiere careerId y universityId.",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "name": "professorId",
+            "required": false,
+            "in": "query",
+            "description": "Profesor asociado al material y vinculado a la asignatura en Catalog. Requiere subjectId, careerId y universityId.",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "name": "year",
+            "required": false,
+            "in": "query",
+            "description": "Año académico exacto (1900–2099). Independiente de los filtros académicos y de type.",
+            "schema": {
+              "minimum": 1900,
+              "maximum": 2099,
+              "example": 2026,
+              "type": "number"
+            }
+          },
+          {
+            "name": "type",
+            "required": false,
+            "in": "query",
+            "description": "Nombre exacto de materialType publicado por Material (distingue mayúsculas). Se eliminan espacios exteriores. No se limita al enum del POST. Independiente de year y del contexto académico; un nombre sin coincidencias produce total 0.",
+            "schema": {
+              "maxLength": 100,
+              "example": "DOCUMENT",
+              "type": "string"
+            }
+          },
+          {
+            "name": "sortBy",
+            "required": false,
+            "in": "query",
+            "description": "Campo de ordenamiento. title compara texto normalizado sin mayúsculas ni tildes por orden lexicográfico Unicode. rating usa promedio 1..5; verified prioriza verificados; reputation usa reputación 0..100 del autor. Los tres requieren Quality. Nulos al final; empates por id DESC.",
+            "schema": {
+              "default": "createdAt",
+              "type": "string",
+              "enum": [
+                "createdAt",
+                "title",
+                "year",
+                "rating",
+                "verified",
+                "reputation"
+              ]
+            }
+          },
+          {
+            "name": "order",
+            "required": false,
+            "in": "query",
+            "description": "Dirección del campo seleccionado. El desempate por id siempre es DESC.",
+            "schema": {
+              "default": "desc",
+              "type": "string",
+              "enum": ["asc", "desc"]
+            }
+          },
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "description": "Página final de coincidencias, comenzando en 1.",
+            "schema": {
+              "minimum": 1,
+              "maximum": 2147483647,
+              "default": 1,
+              "type": "number"
+            }
+          },
+          {
+            "name": "pageSize",
+            "required": false,
+            "in": "query",
+            "description": "Cantidad de resultados por página.",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Coincidencias paginadas y su contexto académico.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Parámetros inválidos o secuencia académica incompleta."
+          },
+          "502": {
+            "description": "Respuesta inválida de una dependencia o inconsistencia detectada al recorrer las páginas."
+          },
+          "503": {
+            "description": "Dependencia no disponible o consulta que requiere recorrer más de 10.000 publicados. Mensaje del límite: \"La búsqueda supera el límite de materiales que puede procesarse.\" No se entregan resultados parciales."
+          }
+        },
+        "summary": "Buscar materiales con filtros y ordenamiento",
+        "tags": ["Search"]
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "SearchResultDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string",
+            "nullable": true
+          },
+          "materialType": {
+            "type": "string",
+            "nullable": true
+          },
+          "academicYear": {
+            "type": "number",
+            "nullable": true
+          },
+          "verified": {
+            "type": "boolean"
+          },
+          "subjectId": {
+            "type": "string",
+            "nullable": true
+          },
+          "careerId": {
+            "type": "string",
+            "nullable": true
+          },
+          "universityId": {
+            "type": "string",
+            "nullable": true
+          },
+          "professorId": {
+            "type": "string",
+            "nullable": true
+          },
+          "subjectName": {
+            "type": "string",
+            "nullable": true
+          },
+          "careerName": {
+            "type": "string",
+            "nullable": true
+          },
+          "universityName": {
+            "type": "string",
+            "nullable": true
+          },
+          "createdAt": {
+            "type": "string",
+            "nullable": true
+          },
+          "updatedAt": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "description",
+          "materialType",
+          "academicYear",
+          "verified",
+          "subjectId",
+          "careerId",
+          "universityId",
+          "professorId",
+          "subjectName",
+          "careerName",
+          "universityName",
+          "createdAt",
+          "updatedAt"
+        ]
+      },
+      "SearchProfessorDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": ["id", "name"]
+      },
+      "SearchSubjectContextDto": {
+        "type": "object",
+        "properties": {
+          "subjectId": {
+            "type": "string"
+          },
+          "subjectName": {
+            "type": "string"
+          },
+          "subjectCode": {
+            "type": "string",
+            "nullable": true
+          },
+          "semester": {
+            "type": "number",
+            "nullable": true
+          },
+          "careerId": {
+            "type": "string",
+            "nullable": true
+          },
+          "careerName": {
+            "type": "string",
+            "nullable": true
+          },
+          "universityId": {
+            "type": "string",
+            "nullable": true
+          },
+          "universityName": {
+            "type": "string",
+            "nullable": true
+          },
+          "professors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SearchProfessorDto"
+            }
+          }
+        },
+        "required": [
+          "subjectId",
+          "subjectName",
+          "subjectCode",
+          "semester",
+          "careerId",
+          "careerName",
+          "universityId",
+          "universityName",
+          "professors"
+        ]
+      },
+      "SearchResponseDto": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "nullable": true
+          },
+          "page": {
+            "type": "number"
+          },
+          "pageSize": {
+            "type": "number"
+          },
+          "total": {
+            "type": "number"
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SearchResultDto"
+            }
+          },
+          "context": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SearchSubjectContextDto"
+            }
+          }
+        },
+        "required": ["query", "page", "pageSize", "total", "results", "context"]
+      }
+    }
+  }
+}

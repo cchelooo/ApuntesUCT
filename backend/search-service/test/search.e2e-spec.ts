@@ -234,7 +234,7 @@ describe('Search HTTP (Nest y adaptadores reales; dependencias HTTP locales)', (
     ['página excesiva', { page: '2147483648' }],
     ['página decimal', { page: '1.5' }],
     ['pageSize excesivo', { pageSize: 101 }],
-    ['orden por valoración', { sortBy: 'rating' }],
+    ['orden desconocido', { sortBy: 'popularity' }],
     ['dirección inválida', { order: 'up' }],
     ['q excesivo', { q: 'x'.repeat(201) }],
     ['q repetido', { q: ['uno', 'dos'] }],

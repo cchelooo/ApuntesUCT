@@ -26,6 +26,7 @@ function invalidResponse(message: string, cause?: unknown): DependencyError {
 function toCandidate(item: unknown): MaterialCandidate {
   if (
     !isRecord(item) ||
+    item.status !== 'PUBLISHED' ||
     !isNonEmptyString(item.id) ||
     !isNonEmptyString(item.title) ||
     !isNullableString(item.description) ||

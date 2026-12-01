@@ -30,6 +30,7 @@ const catalogPayload = () => [
 ];
 
 const materialItem = () => ({
+  status: 'PUBLISHED',
   id: 'material-1',
   title: 'Apunte de listas enlazadas',
   description: null,

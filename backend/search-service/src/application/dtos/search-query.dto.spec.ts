@@ -6,6 +6,9 @@ describe('SearchQueryDto: contrato de parámetros', () => {
   const validate = (value: Record<string, unknown>): Promise<SearchQueryDto> =>
     pipe.transform(value, { type: 'query', metatype: SearchQueryDto });
 
+  it.each(['rating','verified','reputation'])('acepta nuevo orden %s', async (sortBy) => {
+    expect((await validate({sortBy})).sortBy).toBe(sortBy);
+  });
   it('conserva los valores predeterminados', async () => {
     expect(await validate({})).toMatchObject({
       page: 1,
@@ -62,8 +65,8 @@ describe('SearchQueryDto: contrato de parámetros', () => {
     { page: '1.5' },
     { pageSize: '0' },
     { pageSize: '101' },
-    { sortBy: 'rating' },
-    { sortBy: 'verified' },
+    { sortBy: 'popularity' },
+    { sortBy: 'unknown' },
     { order: 'up' },
     { q: ['uno', 'dos'] },
     { q: 'x'.repeat(201) },

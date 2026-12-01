@@ -1,3 +1,4 @@
+import { SearchQualityController } from './search-quality.controller';
 import { AuthorQualityController } from './author-quality.controller';
 import { QualityInternalController } from './quality-internal.controller';
 import { QualityServiceGuard } from '../../infrastructure/moderation/quality-service.guard';
@@ -23,6 +24,7 @@ import { CatalogHttpAdapter } from '../../infrastructure/catalog/catalog-http.ad
 @Module({
   imports: [ConfigModule, PrismaModule, StorageModule],
   controllers: [
+    SearchQualityController,
     AuthorQualityController,
     MaterialAdminController,
     MaterialPreviewController,

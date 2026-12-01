@@ -244,3 +244,7 @@ El formato del contrato se apoya en [OpenAPI 3.0.3](https://spec.openapis.org/oa
 ## Extensión implementada: reputación
 
 El alcance original de S3-04 excluía el cálculo de reputación. La tarea posterior lo incorpora sin cambiar las operaciones anteriores: [contrato y fórmula](quality-reputation.md), [OpenAPI](quality-reputation.openapi.json).
+
+## Extensión S3-28
+
+El alcance previo de ordenamientos se amplía con rating, verified y reputation. Ver [contrato Search–Quality](search-quality-ranking.md) y [OpenAPI](search-quality.openapi.json). No se cambian las operaciones previas.
