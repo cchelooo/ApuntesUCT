@@ -54,6 +54,29 @@ describe('MaterialCard', () => {
     expect(screen.getByText('Laboratorio')).toBeInTheDocument();
   });
 
+  it('representa PENDING_REVIEW sin presentarlo como publicado', () => {
+    renderCard(buildMaterial({ status: 'PENDING_REVIEW' }));
+
+    expect(screen.getByText('Pendiente de revisión')).toBeInTheDocument();
+    expect(screen.queryByText('Publicado')).not.toBeInTheDocument();
+  });
+
+  it('muestra la señal de verificación solo cuando el DTO la confirma', () => {
+    const { rerender } = render(
+      <MemoryRouter>
+        <MaterialCard material={buildMaterial({ verified: true })} />
+      </MemoryRouter>
+    );
+
+    expect(screen.getByText('Material verificado')).toBeInTheDocument();
+    rerender(
+      <MemoryRouter>
+        <MaterialCard material={buildMaterial({ verified: false })} />
+      </MemoryRouter>
+    );
+    expect(screen.queryByText('Material verificado')).not.toBeInTheDocument();
+  });
+
   it('funciona sin datos opcionales ni información de Quality Service', () => {
     renderCard(
       buildMaterial({

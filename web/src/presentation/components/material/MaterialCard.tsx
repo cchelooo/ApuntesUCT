@@ -1,6 +1,7 @@
 import { formatMaterialType } from './formatMaterialType';
 import { Link } from 'react-router-dom';
 import type { MaterialListItem } from '../../../domain/material/materialListItem';
+import { MaterialQualityIndicators } from './MaterialQualityIndicators';
 
 interface MaterialCardProps {
   material: MaterialListItem;
@@ -24,7 +25,16 @@ function DocumentIcon() {
 }
 
 export function MaterialCard({ material }: MaterialCardProps) {
-  const { id, title, subjectName, professorName, year, type } = material;
+  const {
+    id,
+    title,
+    subjectName,
+    professorName,
+    year,
+    type,
+    status,
+    verified,
+  } = material;
 
   return (
     <article className="rounded-xs border border-catalog-line bg-catalog-paper transition-colors focus-within:ring-2 focus-within:ring-catalog-primary hover:bg-catalog-paperMuted">
@@ -38,6 +48,11 @@ export function MaterialCard({ material }: MaterialCardProps) {
           <h3 className="line-clamp-2 break-words font-display text-lg leading-snug text-catalog-ink">
             {title}
           </h3>
+          <MaterialQualityIndicators
+            publicationStatus={status}
+            verified={verified}
+            className="mt-2"
+          />
 
           <dl className="mt-2 flex flex-col gap-1 text-sm">
             <div className="flex gap-2">

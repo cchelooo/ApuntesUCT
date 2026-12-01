@@ -13,11 +13,14 @@ function integer(value: unknown): number | null {
 }
 
 export function mapRawMaterial(raw: RawMaterial): MaterialListItem {
+  const status = text(raw.status);
   return {
     id: String(raw.id),
     title: text(raw.title) ?? UNTITLED,
     year: integer(raw.academicYear),
     type: text(raw.materialType),
+    ...(status ? { status } : {}),
+    ...(typeof raw.verified === 'boolean' ? { verified: raw.verified } : {}),
     subjectName: null,
     professorName: null,
     subjectId: text(raw.subjectId),

@@ -69,6 +69,8 @@ export function mapMaterialDetail(
   return {
     id: String(raw.id),
     title: text(raw.title) ?? UNTITLED,
+    status: raw.status,
+    verified: raw.verified,
     description: text(raw.description),
     type: text(raw.materialType),
     year: integer(raw.academicYear),

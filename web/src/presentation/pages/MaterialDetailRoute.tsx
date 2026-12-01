@@ -9,7 +9,10 @@ import { useCatalogNamesQuery } from '../../application/catalog/useCatalogNamesQ
 import { useMaterialQuery } from '../../application/material/useMaterialQueries';
 import type { MaterialViewStatus } from '../../domain/material/material';
 import { mapMaterialDetail } from '../../infrastructure/material/mapMaterialDetail';
-import { isMaterialNotFound } from '../../infrastructure/material/materialApi';
+import {
+  isMaterialForbidden,
+  isMaterialNotFound,
+} from '../../infrastructure/material/materialApi';
 import { MaterialVersionUpload } from '../components/material/MaterialVersionUpload';
 import { MaterialDetailPage } from './MaterialDetailPage';
 
@@ -33,9 +36,13 @@ export function MaterialDetailRoute() {
 
   let status: MaterialViewStatus = 'ready';
   if (!materialId) status = 'not-found';
-  else if (isError)
-    status = isMaterialNotFound(error) ? 'not-found' : 'unavailable';
-  else if (isPending) status = 'loading';
+  else if (isError) {
+    status = isMaterialNotFound(error)
+      ? 'not-found'
+      : isMaterialForbidden(error)
+        ? 'forbidden'
+        : 'unavailable';
+  } else if (isPending) status = 'loading';
 
   const canUploadVersion = Boolean(
     session &&

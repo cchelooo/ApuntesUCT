@@ -1,3 +1,5 @@
+import type { MaterialPublicationStatus } from './material';
+
 export type MaterialKind =
   'DOCUMENT' | 'PRESENTATION' | 'LINK' | 'EXAM' | 'SUMMARY';
 
@@ -14,7 +16,7 @@ export interface MaterialSummary {
   materialTypeId: string;
   materialType: string;
   academicYear: number;
-  status: 'PUBLISHED';
+  status: MaterialPublicationStatus;
   verified: boolean;
   createdAt: string;
   updatedAt: string;
