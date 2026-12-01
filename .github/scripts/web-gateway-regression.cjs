@@ -803,13 +803,19 @@ async function main() {
           `/api/v1/materials/${materialId}/download`) ||
         (r.flow === "detalle-404" &&
           r.url === `${gateway}/materials/${missingMaterialId}`)));
+  const expectedSessionRedirectAbort = (r) =>
+    process.env.QA_MATERIAL_NAVIGATION === "1" &&
+    r.flow === "sesion-recarga" &&
+    r.method === "GET" &&
+    r.url === `${gateway}/materials?page=1&pageSize=20`;
   assert.ok(
     report.network.every(expectedResponse),
     "No debe haber errores HTTP fuera de los escenarios 404 esperados",
   );
   // StrictMode puede cancelar GET del primer montaje. La misma consulta debe
-  // completar en el mismo escenario. Chromium también puede emitir ABORTED
-  // al cerrar el cuerpo vacío de DELETE 204, ya confirmado por el servidor.
+  // completar en el mismo escenario, salvo el GET de biblioteca cancelado al
+  // redirigir a login durante la recarga sin sesión. Chromium también puede
+  // emitir ABORTED al cerrar el cuerpo vacío de DELETE 204 ya confirmado.
   // Ningún 502 de Quality es aceptable.
   assert.ok(
     report.failedRequests.every(
@@ -819,13 +825,14 @@ async function main() {
             r.responseStatus === 204 &&
             r.url === `${gateway}/quality/materials/${materialId}/favorite`)) &&
         r.error === "net::ERR_ABORTED" &&
-        report.network.some(
+        (report.network.some(
           (completed) =>
             completed.url === r.url &&
             completed.method === r.method &&
             completed.flow === r.flow &&
             expectedResponse(completed),
-        ),
+        ) ||
+          expectedSessionRedirectAbort(r)),
     ),
     "Peticiones fallidas sin recuperación",
   );
