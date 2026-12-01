@@ -46,6 +46,29 @@ describe('mapRawSearchPage', () => {
     expect(page.items.map((item) => item.id)).toEqual(['ok']);
   });
 
+  it('conserva estado y verificación del resultado sin filtrar materiales', () => {
+    const page = mapRawSearchPage(
+      {
+        results: [
+          {
+            id: 'pending-material',
+            title: 'Pendiente',
+            status: 'PENDING_REVIEW',
+            verified: false,
+          },
+        ],
+      },
+      requested
+    );
+
+    expect(page.items).toHaveLength(1);
+    expect(page.items[0]).toMatchObject({
+      id: 'pending-material',
+      status: 'PENDING_REVIEW',
+      verified: false,
+    });
+  });
+
   it('acepta el stub actual (results vacío) y calcula totalPages', () => {
     const stub = mapRawSearchPage({ results: [], total: 0 }, requested);
     expect(stub).toMatchObject({ items: [], total: 0, totalPages: 1 });

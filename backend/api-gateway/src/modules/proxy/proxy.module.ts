@@ -15,6 +15,7 @@ interface ServiceProxyOptions {
   defaultUrl: string;
   /** Nombre legible del servicio, usado en el mensaje de error 502. */
   serviceName: string;
+  proxyTimeout?: number;
 }
 
 /**
@@ -24,9 +25,9 @@ interface ServiceProxyOptions {
  */
 function createServiceProxy(
   config: ConfigService,
-  { urlKey, defaultUrl, serviceName }: ServiceProxyOptions,
+  { urlKey, defaultUrl, serviceName, proxyTimeout }: ServiceProxyOptions,
 ) {
-  return serviceProxy(config.get<string>(urlKey) || defaultUrl, serviceName);
+  return serviceProxy(config.get<string>(urlKey) || defaultUrl, serviceName, undefined, proxyTimeout);
 }
 
 @Module({})
@@ -93,6 +94,8 @@ export class ProxyModule implements NestModule {
           urlKey: 'SEARCH_SERVICE_URL',
           defaultUrl: 'http://127.0.0.1:3005',
           serviceName: 'Search Service',
+          // Quality dispone de 10 s; dejar margen para consultas previas y respuesta.
+          proxyTimeout: 15000,
         }),
       )
       .forRoutes(

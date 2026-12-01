@@ -3,6 +3,7 @@ import {
   BadRequestException,
   HttpException,
   Injectable,
+  Optional,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { SearchOrder, SearchQueryDto, SearchSortBy } from '../dtos/search-query.dto';
@@ -15,6 +16,8 @@ import { DependencyError } from '../errors/dependency.error';
 import { CatalogPort, SubjectAcademicContext } from '../ports/catalog.port';
 import { MaterialCandidate, MaterialPage, MaterialPort } from '../ports/material.port';
 
+import { QualityPort, QualitySignal } from '../ports/quality.port';
+
 const MATERIAL_PAGE_SIZE = 100;
 const MAX_MATERIAL_PAGES = 100;
 
@@ -23,6 +26,7 @@ export class SearchService {
   constructor(
     private readonly catalog: CatalogPort,
     private readonly material: MaterialPort,
+    @Optional() private readonly quality?: QualityPort,
   ) {}
 
   async search(query: SearchQueryDto): Promise<SearchResponseDto> {
@@ -55,10 +59,34 @@ export class SearchService {
       ]);
       const contextBySubject = this.contextMap(academicContext);
       const normalizedText = text ? this.normalizeText(text) : null;
-      const matches = candidates.filter((candidate) =>
+      let matches = candidates.filter((candidate) =>
         this.matches(candidate, query, normalizedText, contextBySubject),
       );
-      matches.sort((a, b) => this.compareMaterials(a, b, sortBy, order));
+      const qualitySort = [
+        SearchSortBy.RATING,
+        SearchSortBy.VERIFIED,
+        SearchSortBy.REPUTATION,
+      ].includes(sortBy);
+      let signals: Map<string, QualitySignal> | undefined;
+      if (qualitySort && matches.length) {
+        if (!this.quality) throw new ServiceUnavailableException('Quality no está configurado.');
+        signals = await this.quality.signals();
+        // Missing IDs are no longer public. Filter BEFORE total/order/pagination.
+        matches = matches
+          .filter((item) => signals!.has(item.id.toLowerCase()))
+          .map((item) => {
+            const signal = signals!.get(item.id.toLowerCase())!;
+            if (
+              item.updatedAt === null ||
+              Date.parse(item.updatedAt) !== Date.parse(signal.updatedAt)
+            )
+              throw new ServiceUnavailableException(
+                'Material cambió durante la búsqueda. Intenta nuevamente.',
+              );
+            return { ...item, verified: signal.verified };
+          });
+      }
+      matches.sort((a, b) => this.compareMaterials(a, b, sortBy, order, signals));
       const start = (query.page - 1) * query.pageSize;
 
       return this.toResponse(
@@ -168,9 +196,17 @@ export class SearchService {
     b: MaterialCandidate,
     sortBy: SearchSortBy,
     order: SearchOrder,
+    signals?: Map<string, QualitySignal>,
   ): number {
-    const left = this.sortValue(a, sortBy);
-    const right = this.sortValue(b, sortBy);
+    const value = (item: MaterialCandidate) => {
+      const signal = signals?.get(item.id.toLowerCase());
+      if (signal && sortBy === SearchSortBy.RATING) return signal.ratingAverage;
+      if (signal && sortBy === SearchSortBy.VERIFIED) return Number(signal.verified);
+      if (signal && sortBy === SearchSortBy.REPUTATION) return signal.authorReputation;
+      return this.sortValue(item, sortBy);
+    };
+    const left = value(a);
+    const right = value(b);
     // Nulos al final independientemente de asc/desc.
     if (left === null && right !== null) return 1;
     if (right === null && left !== null) return -1;

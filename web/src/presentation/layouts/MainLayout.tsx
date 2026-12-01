@@ -45,7 +45,7 @@ export function MainLayout() {
           >
             {session ? 'Perfil' : 'Ingresar'}
           </Link>
-          {canModerate(session?.user.role) && (
+          {session?.user.active && canModerate(session.user.role) && (
             <Link to="/moderation">Moderación</Link>
           )}
           {session ? (

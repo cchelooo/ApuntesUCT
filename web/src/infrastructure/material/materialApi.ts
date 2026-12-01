@@ -48,6 +48,10 @@ export function isMaterialNotFound(error: unknown): boolean {
   );
 }
 
+export function isMaterialForbidden(error: unknown): boolean {
+  return error instanceof MaterialRequestError && error.status === 403;
+}
+
 async function throwApiError(response: Response): Promise<never> {
   const body = await response.text();
   let message = body;

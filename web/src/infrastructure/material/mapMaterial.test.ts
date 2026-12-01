@@ -39,6 +39,19 @@ describe('mapMaterial (contrato real del backend)', () => {
     expect(item.professorId).toBeNull();
   });
 
+  it('conserva estado de publicación y verificación recibidos del DTO', () => {
+    expect(
+      mapRawMaterial({
+        id: 'm-4',
+        status: 'PENDING_REVIEW',
+        verified: false,
+      })
+    ).toMatchObject({
+      status: 'PENDING_REVIEW',
+      verified: false,
+    });
+  });
+
   it('calcula totalPages a partir de total y pageSize', () => {
     const page = mapRawMaterialPage({
       items: [{ id: 'a' }],

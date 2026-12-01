@@ -1,4 +1,5 @@
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
   AdministrativeRole,
   ModerationAdapter,
@@ -8,6 +9,12 @@ import { canModerate } from '../../../domain/moderation/moderation';
 import { Alert } from '../Alert';
 import { Button } from '../Button';
 
+export interface ModerationTracking {
+  operationId: string;
+  action: ModerationAction;
+  isFollowing: boolean;
+}
+
 interface ModerationPanelProps {
   materialId: string;
   accessToken?: string;
@@ -15,6 +22,10 @@ interface ModerationPanelProps {
   expectedRevision: number;
   adapter: ModerationAdapter;
   idempotencyKey?: string;
+  onDecisionApplied?: (action: ModerationAction) => void;
+  actionsDisabled?: boolean;
+  initialTracking?: ModerationTracking;
+  onTrackingChange?: (tracking: ModerationTracking | null) => void;
 }
 
 export function ModerationPanel({
@@ -24,20 +35,103 @@ export function ModerationPanel({
   expectedRevision,
   adapter,
   idempotencyKey,
+  onDecisionApplied,
+  actionsDisabled = false,
+  initialTracking,
+  onTrackingChange,
 }: ModerationPanelProps) {
   const reasonId = useId();
+  const queryClient = useQueryClient();
   const operation = useRef<{ fingerprint: string; key: string } | null>(null);
+  const pollCount = useRef(0);
+  const handledOperationId = useRef<string | null>(null);
   const [reason, setReason] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  const [pendingOperation, setPendingOperation] = useState<{
+    operationId: string;
+    action: ModerationAction;
+  } | null>(initialTracking ?? null);
+  const [isFollowing, setIsFollowing] = useState(
+    initialTracking?.isFollowing ?? true
+  );
   const authorized =
     canModerate(role) &&
     typeof accessToken === 'string' &&
     accessToken.trim().length > 0;
+  const operationQueryKey = [
+    'moderation-operation',
+    accessToken,
+    pendingOperation?.operationId,
+  ];
+  const operationQuery = useQuery({
+    queryKey: operationQueryKey,
+    queryFn: ({ signal }) =>
+      adapter.getOperation(
+        {
+          operationId: pendingOperation!.operationId,
+          materialId,
+          action: pendingOperation!.action,
+          accessToken: accessToken!,
+          role: role!,
+        },
+        signal
+      ),
+    enabled: authorized && !!pendingOperation && isFollowing,
+    retry: false,
+    refetchInterval: (query) => {
+      if (
+        !isFollowing ||
+        query.state.error ||
+        query.state.data?.state !== 'PENDING_APPLICATION'
+      ) {
+        return false;
+      }
+      return [1000, 2000, 5000][Math.min(pollCount.current, 2)];
+    },
+  });
+  const completedOperation =
+    pendingOperation &&
+    operationQuery.data &&
+    operationQuery.data.state !== 'PENDING_APPLICATION'
+      ? operationQuery.data
+      : null;
+  const unresolvedOperation = !!pendingOperation && !completedOperation;
+
+  useEffect(() => {
+    if (operationQuery.data?.state === 'PENDING_APPLICATION') {
+      pollCount.current = Math.min(pollCount.current + 1, 2);
+    }
+  }, [operationQuery.dataUpdatedAt, operationQuery.data?.state]);
+
+  useEffect(() => {
+    const status = operationQuery.data;
+    if (
+      !pendingOperation ||
+      !isFollowing ||
+      !status ||
+      status.state === 'PENDING_APPLICATION' ||
+      handledOperationId.current === status.operationId
+    ) {
+      return;
+    }
+
+    handledOperationId.current = status.operationId;
+    if (status.state === 'APPLIED')
+      onDecisionApplied?.(pendingOperation.action);
+  }, [
+    operationQuery.data,
+    operationQuery.dataUpdatedAt,
+    pendingOperation,
+    isFollowing,
+    onDecisionApplied,
+  ]);
 
   const submit = async (action: ModerationAction) => {
-    if (!authorized) return;
+    if (!authorized || actionsDisabled || unresolvedOperation) return;
+    setPendingOperation(null);
+    onTrackingChange?.(null);
     setError(null);
     setSuccess(null);
 
@@ -74,13 +168,23 @@ export function ModerationPanel({
       if (receipt.state === 'FAILED') {
         setError('La decisión fue rechazada definitivamente por el sistema.');
       } else if (receipt.state === 'PENDING_APPLICATION') {
-        setSuccess(
-          'Decisión enviada; el material seguirá pendiente hasta que se confirme su aplicación.'
-        );
+        pollCount.current = 0;
+        handledOperationId.current = null;
+        setPendingOperation({
+          operationId: receipt.operationId,
+          action,
+        });
+        setIsFollowing(true);
+        onTrackingChange?.({
+          operationId: receipt.operationId,
+          action,
+          isFollowing: true,
+        });
       } else {
         setSuccess(
           action === 'APPROVE' ? 'Material aprobado.' : 'Material rechazado.'
         );
+        onDecisionApplied?.(action);
       }
     } catch (caught) {
       const status =
@@ -111,7 +215,88 @@ export function ModerationPanel({
         />
       )}
       {error && <Alert variant="error" message={error} />}
-      {success && <Alert variant="success" message={success} />}
+      {success && !pendingOperation && (
+        <Alert variant="success" message={success} />
+      )}
+      {completedOperation?.state === 'APPLIED' && (
+        <Alert
+          variant="success"
+          message={
+            completedOperation.action === 'APPROVE'
+              ? 'Material aprobado.'
+              : 'Material rechazado.'
+          }
+        />
+      )}
+      {completedOperation?.state === 'FAILED' && (
+        <Alert
+          variant="error"
+          message={
+            completedOperation.failure?.message ??
+            'La decisión fue rechazada definitivamente por el sistema.'
+          }
+        />
+      )}
+      {unresolvedOperation && operationQuery.isError && (
+        <Alert
+          variant="error"
+          message={`No se pudo consultar el estado de la decisión: ${operationQuery.error.message}`}
+        />
+      )}
+      {unresolvedOperation && (
+        <div className="mt-3 flex flex-wrap items-center gap-3">
+          <p role="status">
+            {isFollowing
+              ? 'Seguimiento de la decisión en curso.'
+              : 'Seguimiento detenido; la decisión puede seguir procesándose.'}
+          </p>
+          {isFollowing ? (
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => {
+                setIsFollowing(false);
+                onTrackingChange?.({
+                  ...pendingOperation!,
+                  isFollowing: false,
+                });
+                setSuccess(null);
+                void queryClient.cancelQueries({
+                  queryKey: operationQueryKey,
+                  exact: true,
+                });
+              }}
+            >
+              Detener seguimiento
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => {
+                setError(null);
+                setIsFollowing(true);
+                onTrackingChange?.({ ...pendingOperation!, isFollowing: true });
+                void operationQuery.refetch();
+              }}
+            >
+              Reanudar seguimiento
+            </Button>
+          )}
+          {isFollowing && operationQuery.isError && (
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => {
+                setError(null);
+                void operationQuery.refetch();
+              }}
+            >
+              Reintentar seguimiento
+            </Button>
+          )}
+        </div>
+      )}
 
       <label className="mt-4 block text-sm" htmlFor={reasonId}>
         Motivo del rechazo
@@ -120,7 +305,9 @@ export function ModerationPanel({
         id={reasonId}
         value={reason}
         onChange={(event) => setReason(event.target.value)}
-        disabled={!authorized || isSubmitting}
+        disabled={
+          !authorized || actionsDisabled || isSubmitting || unresolvedOperation
+        }
         className="mt-1 min-h-24 w-full rounded-xs border px-3 py-2"
       />
 
@@ -128,15 +315,29 @@ export function ModerationPanel({
         <Button
           type="button"
           onClick={() => void submit('APPROVE')}
-          disabled={!authorized || isSubmitting}
+          disabled={
+            !authorized ||
+            actionsDisabled ||
+            isSubmitting ||
+            unresolvedOperation
+          }
         >
-          {isSubmitting ? 'Procesando...' : 'Aprobar'}
+          {isSubmitting
+            ? 'Procesando...'
+            : unresolvedOperation
+              ? 'Decisión en curso...'
+              : 'Aprobar'}
         </Button>
         <Button
           type="button"
           variant="secondary"
           onClick={() => void submit('REJECT')}
-          disabled={!authorized || isSubmitting}
+          disabled={
+            !authorized ||
+            actionsDisabled ||
+            isSubmitting ||
+            unresolvedOperation
+          }
         >
           Rechazar
         </Button>

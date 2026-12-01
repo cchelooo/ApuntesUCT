@@ -151,6 +151,36 @@ describe('MaterialDetailRoute', () => {
     ]);
   });
 
+  it('muestra la señal de verificación provista por Quality en el DTO', async () => {
+    mockApi(() => json(contract({ verified: true })));
+    renderRoute(`/material/${MATERIAL_ID}`);
+
+    expect(await screen.findByText('Material verificado')).toBeInTheDocument();
+    expect(screen.getByText('Publicado')).toBeInTheDocument();
+  });
+
+  it.each([
+    ['PENDING_REVIEW', 'Este material está pendiente de revisión'],
+    ['RETIRED', 'Este material fue retirado'],
+  ] as const)(
+    'no muestra descargas ni datos de detalle cuando el DTO indica %s',
+    async (status, message) => {
+      mockApi(() => json(contract({ status })));
+      renderRoute(`/material/${MATERIAL_ID}`);
+
+      expect(await screen.findByText(message)).toBeInTheDocument();
+      expect(
+        screen.queryByRole('heading', { name: 'Certamen 1', level: 1 })
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole('button', { name: /descargar material/i })
+      ).not.toBeInTheDocument();
+      expect(
+        screen.getByRole('link', { name: /volver al catálogo/i })
+      ).toHaveAttribute('href', '/catalog');
+    }
+  );
+
   it('al pulsar "Descargar material" solicita la URL del Gateway y entrega el archivo', async () => {
     mockApi(() => json(contract()));
     renderRoute(`/material/${MATERIAL_ID}`);
@@ -212,6 +242,25 @@ describe('MaterialDetailRoute', () => {
       screen.queryByRole('button', { name: /descargar material/i })
     ).not.toBeInTheDocument();
     expect(callsTo(/\/materials\/[^/]+$/)).toHaveLength(1);
+  });
+
+  it('un 403 explica la falta de autorización y mantiene navegación al catálogo', async () => {
+    mockApi(() => json({ statusCode: 403, message: 'No autorizado.' }, 403));
+    renderRoute(`/material/${MATERIAL_ID}`);
+
+    expect(
+      await screen.findByText(
+        'No tienes autorización para consultar este material'
+      )
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: /descargar material/i })
+    ).not.toBeInTheDocument();
+
+    await userEvent.click(
+      screen.getByRole('link', { name: /volver al catálogo/i })
+    );
+    expect(await screen.findByText('Catálogo')).toBeInTheDocument();
   });
 
   it('un 500 agota su único reintento y muestra "no disponible"', async () => {
