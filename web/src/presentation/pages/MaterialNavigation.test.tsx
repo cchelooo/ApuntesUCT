@@ -65,6 +65,11 @@ interface Handlers {
 function mockApi({ detail, download }: Handlers = {}) {
   fetchMock.mockImplementation((input: RequestInfo | URL) => {
     const { pathname } = new URL(String(input));
+    if (pathname.endsWith('/ratings/summary')) {
+      return Promise.resolve(
+        json({ materialId: MATERIAL_ID, count: 0, average: null })
+      );
+    }
     if (/\/materials\/[^/]+\/download$/.test(pathname)) {
       return Promise.resolve(
         download?.() ??

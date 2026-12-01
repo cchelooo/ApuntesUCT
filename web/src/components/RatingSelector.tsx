@@ -38,6 +38,10 @@ function RatingSelectorForSession({
   const [feedback, setFeedback] = useState('');
   const [error, setError] = useState('');
   const isAuthenticated = hasValidAccessToken(accessToken);
+  const idleMessage =
+    adapter === localQualityAdapter
+      ? 'Demostración local: no se sincroniza con el servidor.'
+      : 'Tu calificación se guardará en tu cuenta.';
   const operationIdRef = useRef(0);
 
   useEffect(
@@ -129,8 +133,7 @@ function RatingSelectorForSession({
           ? 'Inicia sesión para calificar este material.'
           : isSaving
             ? 'Guardando calificación…'
-            : feedback ||
-              'Demostración local: no se sincroniza con el servidor.'}
+            : feedback || idleMessage}
       </p>
       {error && (
         <p role="alert" className="text-sm text-red-700">
