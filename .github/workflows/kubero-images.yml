@@ -35,21 +35,19 @@ jobs:
         with:
           node-version: '22'
       - name: Test smoke HTTP checks
-        run: node --test deploy/kubero/smoke-http.test.mjs
-      - name: Generate disposable Auth signing key
+        run: node --test deploy/kubero/smoke-http.test.mjs deploy/kubero/recovery/entrypoint.test.mjs
+      - name: Generate disposable Auth and Quality TLS keys
         shell: bash
         run: |
-          key_dir=$(mktemp -d "$RUNNER_TEMP/kubero-jwt.XXXXXX")
-          openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$key_dir/private.pem"
-          # Compose file secrets preserve host permissions; Auth runs as UID 1000.
-          # The containing directory remains 0700 on the runner.
-          chmod 0444 "$key_dir/private.pem"
-          echo "JWT_PRIVATE_KEY_FILE=$key_dir/private.pem" >> "$GITHUB_ENV"
-          echo "KUBERO_JWT_KEY_DIR=$key_dir" >> "$GITHUB_ENV"
+          key_dir=$(mktemp -d "$RUNNER_TEMP/kubero-smoke.XXXXXX")
+          echo "KUBERO_KEY_DIR=$key_dir" >> "$GITHUB_ENV"
+          sh deploy/kubero/smoke-keys.sh "$key_dir"
       - name: Build and start isolated stack
         run: docker compose -f deploy/kubero/compose.yaml up --build --wait --wait-timeout 180
       - name: Check Web, Gateway and services
         run: node deploy/kubero/smoke.mjs
+      - name: Validate migrations, persistence and recovery (#468)
+        run: node deploy/kubero/recovery/verify.mjs
       - name: Container logs on failure
         if: failure()
         run: docker compose -f deploy/kubero/compose.yaml logs --no-color --tail=100
@@ -77,7 +75,7 @@ jobs:
             done
             return 1
           }
-          for service in web api-gateway auth-service catalog-service material-service search-service minio; do
+          for service in web api-gateway auth-service catalog-service material-service search-service quality-service quality-tls minio; do
             source="apuntesuct/kubero-${service}:local"
             target="ghcr.io/${owner}/apuntesuct-kubero-${service}"
             docker tag "$source" "${target}:sha-${GITHUB_SHA}"
@@ -88,10 +86,10 @@ jobs:
       - name: Remove isolated stack
         if: always()
         run: docker compose -f deploy/kubero/compose.yaml down --volumes --remove-orphans
-      - name: Remove disposable signing key
+      - name: Remove disposable keys
         if: always()
         shell: bash
         run: |
-          if [ -n "${KUBERO_JWT_KEY_DIR:-}" ]; then
-            rm -rf -- "$KUBERO_JWT_KEY_DIR"
+          if [ -n "${KUBERO_KEY_DIR:-}" ]; then
+            rm -rf -- "$KUBERO_KEY_DIR"
           fi

@@ -20,7 +20,7 @@ import { localQualityAdapter } from '../adapters/localQualityAdapter';
 export interface MaterialReportProps {
   materialId: string;
   accessToken?: string;
-  adapter?: QualityInteractionsAdapter;
+  adapter?: Pick<QualityInteractionsAdapter, 'submitReport'>;
 }
 
 export function MaterialReport({ accessToken, ...props }: MaterialReportProps) {
@@ -163,7 +163,9 @@ function MaterialReportForSession({
       <p id={`${id}-auth`} className="text-xs text-catalog-ink/70">
         {!isAuthenticated
           ? 'Inicia sesión para reportar este material.'
-          : 'Demostración local: no se sincroniza con el servidor.'}
+          : adapter === localQualityAdapter
+            ? 'Demostración local: no se sincroniza con el servidor.'
+            : 'El equipo de moderación revisará tu reporte.'}
       </p>
       {feedback && !isOpen && (
         <p role="status" className="text-sm text-catalog-ink">
@@ -189,8 +191,8 @@ function MaterialReportForSession({
               id={`${id}-description`}
               className="mt-2 text-sm text-catalog-ink/70"
             >
-              Cuéntanos qué problema encontraste. El reporte de esta versión es
-              una demostración local.
+              Cuéntanos qué problema encontraste. Reportar no retira
+              automáticamente el material.
             </p>
 
             {isSubmitted ? (
@@ -241,18 +243,21 @@ function MaterialReportForSession({
                     htmlFor={`${id}-details`}
                     className="mb-1 block text-sm font-medium"
                   >
-                    Detalles (opcional)
+                    {reason === 'other'
+                      ? 'Detalles (obligatorio)'
+                      : 'Detalles (opcional)'}
                   </label>
                   <textarea
                     id={`${id}-details`}
                     value={details}
-                    maxLength={500}
+                    required={reason === 'other'}
+                    maxLength={2000}
                     rows={4}
                     onChange={(event) => setDetails(event.target.value)}
                     className="w-full resize-y rounded-xs border border-catalog-line bg-white px-3 py-2 focus-visible:outline-2 focus-visible:outline-catalog-primary"
                   />
                   <p className="mt-1 text-right text-xs text-catalog-ink/60">
-                    {details.length}/500
+                    {details.length}/2000
                   </p>
                 </div>
                 {error && (

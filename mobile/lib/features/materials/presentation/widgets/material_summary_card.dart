@@ -80,7 +80,8 @@ class MaterialSummaryCard extends StatelessWidget {
                     ),
                   ),
                   if (material.isPublished ||
-                      material.reviewStatus == MaterialStatus.approved)
+                      material.reviewStatus == MaterialStatus.approved ||
+                      material.status == 'UNKNOWN')
                     MaterialFavoriteButton(
                       materialId: material.id,
                       materialSummary: material,

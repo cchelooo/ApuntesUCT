@@ -13,12 +13,15 @@ el código a otro repositorio llamado `ApuntesUCT-Kubero`.
 | `auth` | `apuntesuct-kubero-auth-service` | 3001 | `/api/v1/health` |
 | `catalog` | `apuntesuct-kubero-catalog-service` | 3002 | `/health` |
 | `material` | `apuntesuct-kubero-material-service` | 3003 | `/api/v1/health` |
+| `quality` | `apuntesuct-kubero-quality-service` | 3004 | `/health` |
+| `auth-tls`, `material-tls` | `apuntesuct-kubero-quality-tls` | 8443 | Desactivado en el panel (solo HTTPS) |
 | `search` | `apuntesuct-kubero-search-service` | 3005 | `/api/v1/health` |
 | `minio` | `apuntesuct-kubero-minio` | 9000 | `/minio/health/live` |
 
-Quality aún no tiene un paquete ejecutable y no se crea una imagen ficticia.
+Quality se empaqueta con PostgreSQL independiente y migraciones. La integración
+funcional en Kubero sigue pendiente: ver [seguimiento #467](../../docs/deploy/467-auth-quality.md).
 Search consulta Catalog y Material por HTTP; actualmente no necesita su propia DB.
-Auth, Catalog y Material tienen bases independientes. MinIO almacena archivos privados.
+Auth, Catalog, Material y Quality tienen bases independientes. MinIO almacena archivos privados.
 
 La infraestructura no completa las funciones pendientes de la aplicación:
 
@@ -38,16 +41,14 @@ La infraestructura no completa las funciones pendientes de la aplicación:
 
 ## Probar localmente
 
-Requisitos: Docker con Compose v2 y Node.js 22. Desde la raíz del repositorio:
+Requisitos: Docker con Compose v2, Node.js 22 y OpenSSL. Desde la raíz del repositorio:
 
 ```bash
 cp deploy/kubero/.env.example deploy/kubero/.env
-# Clave local fuera del checkout. El directorio temporal se crea con modo 0700.
-key_dir=$(mktemp -d "$HOME/apuntes-kubero-jwt.XXXXXX")
-openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$key_dir/private.pem"
-# Compose conserva permisos del archivo; Auth corre como UID 1000.
-chmod 0444 "$key_dir/private.pem"
-export JWT_PRIVATE_KEY_FILE="$key_dir/private.pem"
+# Directorio temporal privado, fuera del checkout.
+key_dir=$(mktemp -d "$HOME/apuntes-kubero-smoke.XXXXXX")
+sh deploy/kubero/smoke-keys.sh "$key_dir"
+export KUBERO_KEY_DIR="$key_dir"
 docker compose --env-file deploy/kubero/.env -f deploy/kubero/compose.yaml up --build --wait --wait-timeout 180
 node deploy/kubero/smoke.mjs
 ```
@@ -62,16 +63,20 @@ ver un `/tmp` diferente y rechazar el montaje aunque el archivo exista.
 Usar una contraseña PostgreSQL alfanumérica en Compose; en una URI las contraseñas
 con caracteres reservados deben codificarse como URL.
 
-El Compose crea tres PostgreSQL, MinIO con bucket privado `materials`, cinco
-servicios Nest y Web. Solo publica los puertos de Web/Gateway en loopback.
+El Compose crea cuatro PostgreSQL, MinIO con bucket privado `materials`, seis
+servicios Nest, Web y dos instancias de la imagen del proxy TLS de Quality.
+Solo publica los puertos de Web/Gateway en loopback. Los proxies usan
+certificados efímeros firmados por una CA local que Quality carga en
+`NODE_EXTRA_CA_CERTS` al arrancar.
 Sus volúmenes pertenecen al proyecto aislado `apuntesuct-kubero`.
 
 La prueba comprueba rutas React, recursos estáticos, errores API sin fallback HTML,
 registro público, login real, firma RS256, identidad `sub = user.id`, rechazo de
-contraseña incorrecta, Catalog, listado persistido, búsqueda textual, detalle,
-descarga de bytes reales de MinIO y el rechazo de creación sin autor de producción. Recrea
+contraseña incorrecta, alta/listado/baja de favoritos autenticados, Catalog,
+listado persistido, búsqueda textual, detalle, descarga de bytes reales de MinIO
+y rechazo de creación sin autor de producción. Recrea
 PostgreSQL de Material y MinIO conservando los volúmenes y verifica que los datos
-persisten. Cada cuenta de Auth y el fixture de Material se eliminan al terminar.
+persisten. El smoke elimina sus favoritos, cuentas de Auth y fixture de Material.
 La prueba no utiliza los volúmenes del `docker-compose.yml` original. Ejecutarla
 solo en el Compose aislado.
 
@@ -81,10 +86,9 @@ Detener conservando datos:
 docker compose --env-file deploy/kubero/.env -f deploy/kubero/compose.yaml down
 ```
 
-Después de detener el stack, eliminar la clave temporal con `rm -rf -- "$key_dir"`.
-Para conservar un entorno local entre sesiones, guardar su clave en un directorio
-privado persistente fuera del checkout y configurar `JWT_PRIVATE_KEY_FILE` en el
-`.env` local. No regenerarla en cada arranque: invalidaría los tokens anteriores.
+Después de detener el stack, eliminar el directorio temporal con `rm -rf -- "$key_dir"`.
+Para conservar un entorno local entre sesiones, mantener su directorio privado
+fuera del checkout y fijar `KUBERO_KEY_DIR` en el `.env` local. No regenerarla en cada arranque: invalidaría los tokens anteriores.
 `JWT_ISSUER` y `JWT_AUDIENCE` deben coincidir con los valores de los verificadores.
 
 Agregar `--volumes` elimina las bases y archivos de este entorno aislado.
@@ -93,7 +97,7 @@ Agregar `--volumes` elimina las bases y archivos de este entorno aislado.
 
 `.github/workflows/kubero-images.yml` construye y arranca el stack en Linux AMD64
 y ejecuta la misma prueba. En el PR y en la rama inicial `chore/kubero-deployment`
-solo valida. Después del merge a `main`, publica las siete imágenes probadas en
+solo valida. Después del merge a `main`, publica las nueve imágenes probadas en
 GHCR con etiquetas `latest` y `sha-<SHA completo>`. También puede ejecutarse
 manualmente; solo publica si se ejecuta sobre `main`.
 
@@ -104,13 +108,11 @@ El job fallaba al levantar el stack: Auth terminaba con
 Compose todavía no suministraba la configuración introducida por #441. Además,
 el smoke anterior intentaba entrar con una cuenta no registrada.
 
-El workflow ahora genera un PEM RSA de 2048 bits en `$RUNNER_TEMP`, fuera del
-contexto Docker, y lo monta como secret de solo lectura exclusivamente en Auth
-(`/run/secrets/auth_jwt_private_key`). Configura emisor y audiencia de CI y elimina
-la clave tras retirar el stack, incluso si falla la prueba. No se imprime el PEM,
-no se incorpora a las imágenes y no se publica como artefacto. En Compose local,
-los secrets de archivo conservan los permisos del host: el PEM permite lectura al
-UID 1000 del contenedor, mientras su directorio en el host permanece privado (0700).
+El workflow genera un PEM RSA de 2048 bits en `$RUNNER_TEMP`, fuera del
+contexto Docker, y pasa `JWT_PRIVATE_KEY_B64` únicamente a Auth. Al arrancar,
+Auth crea el archivo privado en `/tmp`. En las mismas pruebas, las apps de
+proxy reciben sus propias claves efímeras y Quality recibe la CA pública.
+El workflow elimina el material temporal tras retirar el stack.
 
 El smoke registra cuentas temporales por Gateway y por el proxy de Web, verifica
 la firma usando la clave pública derivada, comprueba identidad, rol y expiración,
@@ -159,7 +161,7 @@ Quay. Se distribuyen la licencia AGPL y el código fuente exacto en
 `/usr/share/licenses/minio/`. El repositorio upstream está archivado: fijar esta
 versión permite reproducir la demo, no implica mantenimiento futuro de MinIO.
 
-Auth/Catalog/Material ejecutan `prisma migrate deploy` antes de iniciar. No se usa
+Auth/Catalog/Material/Quality ejecutan `prisma migrate deploy` antes de iniciar. No se usa
 `migrate dev`, `db push` ni reset. Si falla una migración, el servicio no arranca:
 revisar los logs y la conexión, sin borrar la base. Mantener una réplica por
 servicio para el primer despliegue. `MIGRATE_ON_START=false` permite separar las
@@ -170,7 +172,7 @@ migraciones cuando exista un proceso de release propio.
 1. Confirmar que el profesor incorporó al usuario al equipo correcto. Crear un
    pipeline, por ejemplo `apuntesuct`, con fase `production` y ese equipo.
 2. Verificar que el workflow de `main` terminó correctamente. En GitHub → perfil
-   → Packages → cada imagen → Package settings, hacer públicos los siete paquetes.
+   → Packages → cada imagen → Package settings, hacer públicos los nueve paquetes.
    Un repositorio público no vuelve públicos automáticamente sus paquetes.
 3. Crear primero las apps internas `auth`, `catalog` y `material`, con addon
    PostgreSQL 17 en cada una: DB `auth_db`, `catalog_db`, `material_db`. Establecer
@@ -187,8 +189,8 @@ migraciones cuando exista un proceso de release propio.
 5. Crear un bucket privado `materials` con la consola interna o `mc`, y un usuario
    de servicio con lectura/escritura/borrado sobre ese bucket. Configurar sus
    credenciales en Material. No publicar las claves ni habilitar acceso anónimo.
-6. Crear `search`, luego `gateway` y finalmente `web`, usando puertos/health de
-   la tabla. Las imágenes se ingresan sin `:tag`; poner la etiqueta en su campo.
+6. Crear `search`, los proxies TLS y `quality` según la [guía #467](../../docs/deploy/467-auth-quality.md),
+   luego `gateway` y finalmente `web`, usando puertos/health de la tabla. Las imágenes se ingresan sin `:tag`; poner la etiqueta en su campo.
 7. Publicar HTTPS solo para Web y Gateway, con subdominios disponibles del curso,
    por ejemplo `apuntesuct.inf.uct.cl` y `apuntesuct-api.inf.uct.cl`. Mantener los
    otros servicios sin dominio si la plataforma lo permite. La UI UCT
@@ -209,7 +211,7 @@ entre contenedores. Configurar startup grace suficiente para migraciones (por
 ejemplo 60 s), y readiness/liveness con las rutas de la tabla, en el puerto real.
 En Seguridad, conservar la raíz de solo lectura y la escalada de privilegios
 deshabilitada. Activar Run as Non-Root con UID/GID `1000` en backend/MinIO y `101`
-en Web. PostgreSQL mantiene la configuración propia de su addon.
+en Web y en los proxies TLS. PostgreSQL mantiene la configuración propia de su addon.
 
 ### Variables por app
 
@@ -222,18 +224,17 @@ se cargan en Kubero.
 
 ```dotenv
 DATABASE_URL=postgresql://USUARIO:CLAVE_CODIFICADA@auth-postgres:5432/auth_db?schema=public
-JWT_PRIVATE_KEY_PATH=/run/secrets/auth-jwt/private.pem
+JWT_PRIVATE_KEY_B64=CLAVE_RSA_EN_BASE64
 JWT_ISSUER=apuntesuct-auth
 JWT_AUDIENCE=apuntesuct-api
 ```
 
-Provisionar una clave RSA de al menos 2048 bits mediante un Secret/volumen de la
-plataforma, montado de solo lectura en esa ruta y legible por UID/GID 1000. La
-ruta por sí sola no crea el archivo. La clave debe persistir entre redespliegues;
-no reutilizar la clave desechable de CI ni agregar el PEM al repositorio, imagen
-o variables de build. Compartir únicamente la clave pública con los servicios
-verificadores. `JWT_PRIVATE_KEY_FILE` es la ruta del host para Compose local;
-`JWT_PRIVATE_KEY_PATH` es la ruta dentro del contenedor Auth.
+Cargar `JWT_PRIVATE_KEY_B64` como variable de ejecución y conservar la misma
+clave RSA de al menos 2048 bits entre redespliegues. El entrypoint materializa
+la clave con permisos privados en `/tmp`. Si la plataforma ya tiene un archivo
+montado, configurar `JWT_PRIVATE_KEY_PATH` en su lugar. Compartir únicamente
+la clave pública con los servicios verificadores. Las claves privadas quedan
+fuera de Git y de las imágenes públicas.
 
 **Catalog**:
 
@@ -306,7 +307,7 @@ Para cargar el catálogo de ejemplo, ejecutar una sola vez en la consola de
 Catalog `node dist/prisma/seed.js`. Revisar primero el seed del repositorio:
 escribe datos de demostración y no se ejecuta automáticamente en producción.
 
-Para actualizar, seleccionar en las siete apps una etiqueta `sha-...` publicada
+Para actualizar, seleccionar en las apps activas una etiqueta `sha-...` publicada
 por una misma ejecución exitosa y redesplegar servicios antes de Web. Para volver
 a una versión anterior, seleccionar su etiqueta; una imagen anterior no revierte
 migraciones de base de datos. Con `latest`, usar descarga Always si está disponible
@@ -324,3 +325,9 @@ Referencias: [Primeros pasos](https://benjaminespinozafk.github.io/kubero-uct-do
 [Volúmenes](https://benjaminespinozafk.github.io/kubero-uct-docs/extras/volumenes.html),
 [código oficial MinIO](https://github.com/minio/minio/tree/9e49d5e7a648f00e26f2246f4dc28e6b07f8c84a),
 [migraciones Prisma](https://www.prisma.io/docs/orm/prisma-client/deployment/deploy-database-changes-with-prisma-migrate).
+
+## Migraciones, persistencia y respaldo (#468)
+
+Ver el [procedimiento de respaldo, restauración y respuesta ante fallos](../../docs/deploy/468-migraciones-respaldo.md).
+El ejercicio aislado `node deploy/kubero/recovery/verify.mjs` valida las cuatro
+bases y MinIO, y también se ejecuta en CI antes de publicar imágenes.

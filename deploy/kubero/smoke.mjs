@@ -12,8 +12,33 @@ const compose = ['compose', '--env-file', envFile, '-f', `${directory}compose.ya
 const web = `http://127.0.0.1:${process.env.WEB_PORT ?? 18080}`;
 const gateway = `http://127.0.0.1:${process.env.GATEWAY_PORT ?? 13000}`;
 
-// Tokens travel over stdin, never command arguments or logs.
-async function checkAuth(base) {
+async function checkFavorites(base, accessToken, materialId) {
+  const options = { headers: { Authorization: `Bearer ${accessToken}` } };
+  const favoritePath = `/api/v1/quality/materials/${materialId}/favorite`;
+  const listPath = '/api/v1/quality/favorites/me?page=1&pageSize=20';
+
+  const before = await (await request(base, listPath, 200, options)).json();
+  assert.equal(before.total, 0);
+  assert.deepEqual(before.items, []);
+
+  try {
+    const created = await (await request(base, favoritePath, 201, { ...options, method: 'PUT' })).json();
+    assert.equal(created.materialId, materialId);
+    assert.equal(created.available, true);
+    const after = await (await request(base, listPath, 200, options)).json();
+    assert.equal(after.total, 1);
+    assert.deepEqual(after.items, [created]);
+  } finally {
+    await expectStatus(base, favoritePath, 204, { ...options, method: 'DELETE' });
+  }
+
+  const removed = await (await request(base, listPath, 200, options)).json();
+  assert.equal(removed.total, 0);
+  assert.deepEqual(removed.items, []);
+}
+
+// Tokens for container assertions travel over stdin, never command arguments or logs.
+async function checkAuth(base, materialId) {
   const credentials = { email: `smoke-${randomUUID()}@alu.uct.cl`, password: randomUUID() };
   const registered = await (await request(base, '/api/v1/auth/register', 201, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -31,13 +56,12 @@ async function checkAuth(base) {
     assert.deepEqual(login.user, registered.user);
     assert.equal(login.tokenType, 'Bearer');
     assert.equal(login.expiresIn, 3600);
-    execFileSync('docker', [...compose, 'exec', '-T', 'auth', 'node', '-e', `
+    execFileSync('docker', [...compose, 'exec', '-T', 'gateway', 'node', '-e', `
       const assert = require('node:assert/strict');
       const { readFileSync } = require('node:fs');
-      const { createPublicKey } = require('node:crypto');
       const { verify } = require('jsonwebtoken');
       const input = JSON.parse(readFileSync(0, 'utf8'));
-      const key = createPublicKey(readFileSync(process.env.JWT_PRIVATE_KEY_PATH));
+      const key = readFileSync(process.env.JWT_ACCESS_PUBLIC_KEY_PATH);
       const claims = verify(input.token, key, {
         algorithms: ['RS256'], issuer: process.env.JWT_ISSUER, audience: process.env.JWT_AUDIENCE,
       });
@@ -47,10 +71,15 @@ async function checkAuth(base) {
       assert.equal(claims.exp - claims.iat, 3600);
       assert.equal(Object.hasOwn(claims, 'mock'), false);
     `], { input: JSON.stringify({ token: login.accessToken, user: registered.user }), stdio: ['pipe', 'pipe', 'pipe'], timeout: 30000 });
+    // A signed student token must reach role validation, not fail JWT verification.
+    await expectStatus(base, '/api/v1/catalog', 403, {
+      method: 'POST', headers: { Authorization: `Bearer ${login.accessToken}` },
+    });
     await expectStatus(base, '/api/v1/auth/login', 401, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...credentials, password: 'incorrecta' }),
     });
+    await checkFavorites(base, login.accessToken, materialId);
   } finally {
     execFileSync('docker', [...compose, 'exec', '-T', 'auth', 'node', '-e', `
       const { PrismaClient } = require('.prisma/auth-client');
@@ -109,6 +138,17 @@ function materialFixture(action) {
   });
 }
 
+// Check Quality and its own database from the Gateway container's network.
+execFileSync('docker', [...compose, 'exec', '-T', 'gateway', 'node', '-e', `
+  const assert = require('node:assert/strict');
+  fetch(process.env.QUALITY_SERVICE_URL + '/health').then(async response => {
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), {
+      status: 'ok', service: 'quality-service', database: 'up',
+    });
+  }).catch(() => { console.error('Quality health failed from Gateway'); process.exitCode = 1; });
+`], { stdio: ['ignore', 'pipe', 'pipe'], timeout: 30000 });
+
 await expectStatus(web, '/health');
 const html = await (await request(web, '/materials/upload')).text();
 assert.match(html, /<div id="root">/);
@@ -125,8 +165,11 @@ for (const base of [gateway, web]) {
   await expectStatus(base, '/api/v1/auth/health');
   const catalog = await (await request(base, '/api/v1/catalog')).json();
   assert.ok(Array.isArray(catalog));
-  await checkAuth(base);
   await checkUnauthorizedMaterial(base);
+  await expectStatus(base, '/api/v1/quality/favorites/me', 401);
+  await expectStatus(base, '/api/v1/quality/favorites/me', 401, {
+    headers: { Authorization: 'Basic invalid-credentials' },
+  });
 }
 
 try {
@@ -140,6 +183,7 @@ try {
     stdio: ['ignore', 'pipe', 'pipe'], timeout: 240000,
   });
   for (const base of [gateway, web]) {
+    await checkAuth(base, id);
     const list = await (await request(base, '/api/v1/materials?page=1&pageSize=100')).json();
     assert.ok(list.items.some(item => item.id === id), 'List returns the persisted material');
     const search = await (await request(base, `/api/v1/search?q=${encodeURIComponent(title)}`)).json();
@@ -153,7 +197,7 @@ try {
     assert.match(download.headers.get('content-disposition'), /kubero-smoke.pdf/);
     assert.equal(await download.text(), content, 'Download streams the actual MinIO object');
   }
-  console.log('PASS: Web routes/assets, Gateway, real registration/login and RS256 verification, Catalog, list/search/detail/download after PostgreSQL and MinIO recreation, production creation guard.');
+  console.log('PASS: Web routes/assets, Gateway, real registration/login and RS256 verification, authenticated Quality favorites over HTTPS upstreams, Catalog, list/search/detail/download after PostgreSQL and MinIO recreation, production creation guard.');
 } finally {
   materialFixture('cleanup');
 }

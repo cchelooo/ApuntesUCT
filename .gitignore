@@ -91,3 +91,5 @@ DerivedData/
 
 # Build info files
 *.tsbuildinfo
+# Disposable recovery drill artifacts (private; removed on completion)
+.recovery-*/
