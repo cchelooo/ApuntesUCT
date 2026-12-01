@@ -33,8 +33,17 @@ function RatingSelectorForSession({
   adapter = localQualityAdapter,
 }: RatingSelectorProps) {
   const groupName = useId();
-  const [rating, setRating] = useState<RatingValue | undefined>(initialRating);
   const [isSaving, setIsSaving] = useState(false);
+  const [ratingState, setRatingState] = useState<{
+    value: RatingValue | undefined;
+    lastInitial: RatingValue | undefined;
+    pendingExternal: { value: RatingValue | undefined } | null;
+  }>(() => ({
+    value: initialRating,
+    lastInitial: initialRating,
+    pendingExternal: null,
+  }));
+  const rating = ratingState.value;
   const [feedback, setFeedback] = useState('');
   const [error, setError] = useState('');
   const isAuthenticated = hasValidAccessToken(accessToken);
@@ -43,6 +52,19 @@ function RatingSelectorForSession({
       ? 'Demostración local: no se sincroniza con el servidor.'
       : 'Tu calificación se guardará en tu cuenta.';
   const operationIdRef = useRef(0);
+
+  if (ratingState.lastInitial !== initialRating) {
+    setRatingState((current) => ({
+      ...current,
+      value: isSaving ? current.value : initialRating,
+      lastInitial: initialRating,
+      pendingExternal: isSaving ? { value: initialRating } : null,
+    }));
+    if (!isSaving) {
+      setFeedback('');
+      setError('');
+    }
+  }
 
   useEffect(
     () => () => {
@@ -56,7 +78,11 @@ function RatingSelectorForSession({
 
     const previousRating = rating;
     const operationId = ++operationIdRef.current;
-    setRating(nextRating);
+    setRatingState((current) => ({
+      ...current,
+      value: nextRating,
+      pendingExternal: null,
+    }));
     setIsSaving(true);
     setFeedback('');
     setError('');
@@ -68,6 +94,11 @@ function RatingSelectorForSession({
         accessToken,
       });
       if (operationId !== operationIdRef.current) return;
+      setRatingState((current) => ({
+        ...current,
+        value: nextRating,
+        pendingExternal: null,
+      }));
       setFeedback(
         getOperationFeedback(
           receipt,
@@ -77,7 +108,14 @@ function RatingSelectorForSession({
       );
     } catch {
       if (operationId !== operationIdRef.current) return;
-      setRating(previousRating);
+      setRatingState((current) => ({
+        ...current,
+        value:
+          current.pendingExternal !== null
+            ? current.pendingExternal.value
+            : previousRating,
+        pendingExternal: null,
+      }));
       setError(
         'No se pudo guardar la calificación. Inténtalo nuevamente más tarde.'
       );
