@@ -1,0 +1,190 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { readFile } from 'node:fs/promises';
+import http from 'node:http';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { runPublicChecks } from './verify-public.mjs';
+
+const directory = path.dirname(fileURLToPath(import.meta.url));
+const internalScript = path.join(directory, 'verify-internal.mjs');
+
+async function startServer(handler) {
+  const server = http.createServer(handler);
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  return {
+    url: `http://127.0.0.1:${server.address().port}`,
+    close: () => new Promise((resolve, reject) => {
+      server.close((error) => (error ? reject(error) : resolve()));
+    }),
+  };
+}
+
+function text(response, status, body) {
+  response.writeHead(status, { 'Content-Type': 'text/plain' });
+  response.end(body);
+}
+
+function json(response, status, body) {
+  response.writeHead(status, { 'Content-Type': 'application/json' });
+  response.end(JSON.stringify(body));
+}
+
+function publicWebHandler(request, response) {
+  const { pathname } = new URL(request.url, 'http://web.test');
+  if (pathname === '/health') return text(response, 200, 'ok\n');
+  if (pathname === '/api/v1/health') {
+    return json(response, 200, { status: 'ok', service: 'API Gateway' });
+  }
+  if (pathname === '/api/v1/quality/favorites/me') {
+    return json(response, 401, { statusCode: 401 });
+  }
+  return json(response, 404, { statusCode: 404 });
+}
+
+function publicGatewayHandler(request, response) {
+  const { pathname } = new URL(request.url, 'http://gateway.test');
+  if (pathname === '/health' || pathname === '/api/v1/health') {
+    return json(response, 200, { status: 'ok', service: 'API Gateway' });
+  }
+  if (pathname === '/api/v1/auth/health') {
+    return json(response, 200, {
+      status: 'ok', service: 'auth-service', database: 'connected',
+    });
+  }
+  if (pathname === '/api/v1/catalog') return json(response, 200, []);
+  if (pathname === '/api/v1/materials') {
+    return json(response, 200, { total: 0, items: [] });
+  }
+  if (pathname === '/api/v1/search') {
+    return json(response, 200, { total: 0, results: [] });
+  }
+  if (pathname === '/api/v1/quality/favorites/me') {
+    return json(response, 401, { statusCode: 401 });
+  }
+  return json(response, 404, { statusCode: 404 });
+}
+
+async function runInternal(env) {
+  const source = await readFile(internalScript, 'utf8');
+  const child = spawn(process.execPath, ['--input-type=module', '-'], {
+    env: { ...process.env, ...env, VERIFY_TIMEOUT_MS: '5000' },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  let stdout = '';
+  let stderr = '';
+  child.stdout.setEncoding('utf8');
+  child.stderr.setEncoding('utf8');
+  child.stdout.on('data', (chunk) => { stdout += chunk; });
+  child.stderr.on('data', (chunk) => { stderr += chunk; });
+  child.stdin.end(source);
+  const [code] = await once(child, 'close');
+  return { code, stdout, stderr };
+}
+
+test('verify-public valida HTTPS/HTTP, Gateway, Quality e ingress privado', async () => {
+  const web = await startServer(publicWebHandler);
+  const gateway = await startServer(publicGatewayHandler);
+  const restricted = await startServer((_request, response) => text(response, 403, 'Forbidden'));
+  try {
+    await runPublicChecks({
+      web: web.url,
+      gateway: gateway.url,
+      privateUrls: [`${restricted.url}/health`],
+      allowHttp: true,
+    });
+  } finally {
+    await Promise.all([web.close(), gateway.close(), restricted.close()]);
+  }
+});
+
+test('verify-public exige HTTPS cuando no se habilita HTTP local', async () => {
+  await assert.rejects(
+    runPublicChecks({
+      web: 'http://127.0.0.1:1',
+      gateway: 'http://127.0.0.1:2',
+      allowHttp: false,
+    }),
+    /se requiere HTTPS/,
+  );
+});
+
+test('verify-public falla si un servicio interno responde 200', async () => {
+  const web = await startServer(publicWebHandler);
+  const gateway = await startServer(publicGatewayHandler);
+  const exposed = await startServer((_request, response) => text(response, 200, 'ok'));
+  try {
+    await assert.rejects(
+      runPublicChecks({
+        web: web.url,
+        gateway: gateway.url,
+        privateUrls: [`${exposed.url}/health`],
+        allowHttp: true,
+      }),
+      /HTTP 200; esperado 403\/404/,
+    );
+  } finally {
+    await Promise.all([web.close(), gateway.close(), exposed.close()]);
+  }
+});
+
+test('verify-internal comprueba los destinos de Gateway, Material, Search y Quality', async () => {
+  const auth = await startServer((_request, response) => json(response, 200, {
+    status: 'ok', service: 'auth-service', database: 'connected',
+  }));
+  const catalog = await startServer((_request, response) => json(response, 200, {
+    status: 'ok', service: 'catalog-service',
+  }));
+  const material = await startServer((_request, response) => json(response, 200, {
+    status: 'ok', service: 'material-service',
+  }));
+  const search = await startServer((_request, response) => json(response, 200, {
+    status: 'ok', info: {}, error: {}, details: {},
+  }));
+  const quality = await startServer((_request, response) => json(response, 200, {
+    status: 'ok', service: 'quality-service', database: 'up',
+  }));
+  const minio = await startServer((_request, response) => text(response, 200, ''));
+  try {
+    const minioUrl = new URL(minio.url);
+    const result = await runInternal({
+      AUTH_SERVICE_URL: auth.url,
+      CATALOG_SERVICE_URL: catalog.url,
+      MATERIAL_SERVICE_URL: material.url,
+      SEARCH_SERVICE_URL: search.url,
+      QUALITY_SERVICE_URL: quality.url,
+      MINIO_ENDPOINT: minioUrl.hostname,
+      MINIO_PORT: minioUrl.port,
+      MINIO_USE_SSL: 'false',
+    });
+    assert.equal(result.code, 0, result.stderr);
+    assert.match(result.stdout, /PASS Auth/);
+    assert.match(result.stdout, /PASS Quality/);
+    assert.match(result.stdout, /PASS MinIO/);
+    assert.match(result.stdout, /6 destinos internos/);
+  } finally {
+    await Promise.all([auth.close(), catalog.close(), material.close(), search.close(), quality.close(), minio.close()]);
+  }
+});
+
+test('verify-internal falla cuando un health interno no responde 200', async () => {
+  const auth = await startServer((_request, response) => json(response, 200, {
+    status: 'ok', service: 'auth-service', database: 'connected',
+  }));
+  const quality = await startServer((_request, response) => json(response, 503, {
+    status: 'error', service: 'quality-service', database: 'down',
+  }));
+  try {
+    const result = await runInternal({
+      AUTH_SERVICE_URL: auth.url,
+      QUALITY_SERVICE_URL: quality.url,
+    });
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /Quality: HTTP 503/);
+  } finally {
+    await Promise.all([auth.close(), quality.close()]);
+  }
+});

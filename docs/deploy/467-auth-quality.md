@@ -2,9 +2,11 @@
 
 El PR #551 se fusionó en `b9784f585424a88478463e8b4d75a295d5f33577` y
 [GitHub Actions publicó las ocho imágenes](https://github.com/cchelooo/ApuntesUCT/actions/runs/46305365858)
-con el tag `sha-b9784f585424a88478463e8b4d75a295d5f33577`. El pipeline
-`apuntesuct → Producción` conserva las imágenes anteriores y aún no tiene
-la app `quality` según la inspección del 29-11-2026.
+con el tag `sha-b9784f585424a88478463e8b4d75a295d5f33577`. La inspección del
+29-11-2026 no mostraba la app `quality` en el pipeline `apuntesuct → Producción`.
+La promoción de las apps existentes, la red interna y HTTPS se ejecuta con el
+[runbook #473](473-apps-redes-https.md); este documento conserva la preparación
+de Auth y Quality de #467.
 
 ## Cambios preparados
 
@@ -101,9 +103,10 @@ JWT ausente/inválido/expirado y rol insuficiente; operación autenticada exitos
 de Quality y persistencia de sus datos; consultas, descargas y subidas de Material;
 Catalog, Search y Web. Un `401` o health verde no acredita una operación exitosa.
 
-La promoción y las migraciones en Kubero siguen pendientes. El smoke de
-Compose usa un usuario temporal para verificar alta, listado y baja de
-favoritos con JWT real y conexiones HTTPS a Auth y Material.
+La promoción y las migraciones en Kubero se ejecutan con el
+[runbook #473](473-apps-redes-https.md). El smoke de Compose usa un usuario
+temporal para verificar alta, listado y baja de favoritos con JWT real y
+conexiones HTTPS a Auth y Material.
 
 ## Validación local de esta preparación
 
