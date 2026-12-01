@@ -31,7 +31,15 @@ export function ModerationPage() {
   const [page, setPage] = useState(1);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [trackingByRevision, setTrackingByRevision] = useState<
-    Record<string, ModerationTracking>
+    Record<
+      string,
+      {
+        tracking: ModerationTracking;
+        materialId: string;
+        revision: number;
+        accessToken: string;
+      }
+    >
   >({});
   const [appliedDecision, setAppliedDecision] = useState<{
     materialId: string;
@@ -83,6 +91,28 @@ export function ModerationPage() {
     setSelectedId(null);
   }
 
+  const decisionApplied = (
+    materialId: string,
+    revision: number,
+    accessToken: string,
+    action: ModerationAction
+  ) => {
+    setAppliedDecision({
+      materialId: materialId,
+      revision: revision,
+      accessToken: accessToken,
+      action,
+    });
+    // Todas las páginas cambian de posición al quitar un pendiente.
+    void queryClient.invalidateQueries({
+      queryKey: ['moderation', accessToken],
+    });
+    void queryClient.invalidateQueries({
+      queryKey: ['moderation-detail', accessToken, materialId],
+      refetchType: 'none',
+    });
+  };
+
   if (!authorized)
     return (
       <Alert
@@ -131,6 +161,44 @@ export function ModerationPage() {
             }
           />
         )}
+
+      {/* Las operaciones aceptadas sobreviven a los cambios de revisión del detalle. */}
+      {Object.entries(trackingByRevision)
+        .filter(
+          ([, entry]) =>
+            entry.accessToken === session.accessToken &&
+            (queue.isError ||
+              entry.materialId !== detail.data?.id ||
+              entry.revision !== detail.data?.revision)
+        )
+        .map(([key, entry]) => (
+          <ModerationPanel
+            key={key}
+            materialId={entry.materialId}
+            expectedRevision={entry.revision}
+            accessToken={entry.accessToken}
+            role={session.user.role}
+            adapter={adapter}
+            trackingOnly
+            initialTracking={entry.tracking}
+            onTrackingChange={(tracking) =>
+              setTrackingByRevision((previous) => {
+                const next = { ...previous };
+                if (tracking) next[key] = { ...entry, tracking };
+                else delete next[key];
+                return next;
+              })
+            }
+            onDecisionApplied={(action) =>
+              decisionApplied(
+                entry.materialId,
+                entry.revision,
+                entry.accessToken,
+                action
+              )
+            }
+          />
+        ))}
 
       {queue.isPending && <p role="status">Cargando materiales pendientes…</p>}
       {queue.isError && <Alert variant="error" message={queue.error.message} />}
@@ -223,7 +291,7 @@ export function ModerationPage() {
                         detail.data.id,
                         detail.data.revision,
                       ])
-                    ]
+                    ]?.tracking
                   }
                   onTrackingChange={(tracking) => {
                     const key = JSON.stringify([
@@ -233,7 +301,13 @@ export function ModerationPage() {
                     ]);
                     setTrackingByRevision((previous) => {
                       const next = { ...previous };
-                      if (tracking) next[key] = tracking;
+                      if (tracking)
+                        next[key] = {
+                          tracking,
+                          materialId: detail.data!.id,
+                          revision: detail.data!.revision,
+                          accessToken: session.accessToken,
+                        };
                       else delete next[key];
                       return next;
                     });
@@ -247,24 +321,12 @@ export function ModerationPage() {
                       appliedDecision.accessToken === session.accessToken)
                   }
                   onDecisionApplied={(action) => {
-                    setAppliedDecision({
-                      materialId: detail.data!.id,
-                      revision: detail.data!.revision,
-                      accessToken: session.accessToken,
-                      action,
-                    });
-                    // Todas las páginas cambian de posición al quitar un pendiente.
-                    void queryClient.invalidateQueries({
-                      queryKey: ['moderation', session.accessToken],
-                    });
-                    void queryClient.invalidateQueries({
-                      queryKey: [
-                        'moderation-detail',
-                        session.accessToken,
-                        detail.data!.id,
-                      ],
-                      refetchType: 'none',
-                    });
+                    decisionApplied(
+                      detail.data!.id,
+                      detail.data!.revision,
+                      session.accessToken,
+                      action
+                    );
                   }}
                 />
               </>

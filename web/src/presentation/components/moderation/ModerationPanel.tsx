@@ -31,6 +31,7 @@ interface ModerationPanelProps {
   idempotencyKey?: string;
   onDecisionApplied?: (action: ModerationAction) => void;
   actionsDisabled?: boolean;
+  trackingOnly?: boolean;
   initialTracking?: ModerationTracking;
   onTrackingChange?: (tracking: ModerationTracking | null) => void;
 }
@@ -44,6 +45,7 @@ export function ModerationPanel({
   idempotencyKey,
   onDecisionApplied,
   actionsDisabled = false,
+  trackingOnly = false,
   initialTracking,
   onTrackingChange,
 }: ModerationPanelProps) {
@@ -136,19 +138,23 @@ export function ModerationPanel({
     }
 
     handledOperationId.current = status.operationId;
-    if (status.state === 'APPLIED')
+    if (status.state === 'APPLIED') {
+      onTrackingChange?.(null);
       onDecisionApplied?.(pendingOperation.action);
+    }
   }, [
     operationQuery.data,
     operationQuery.dataUpdatedAt,
     pendingOperation,
     isFollowing,
     onDecisionApplied,
+    onTrackingChange,
   ]);
 
   const submit = async (action: ModerationAction) => {
     if (
       !authorized ||
+      trackingOnly ||
       actionsDisabled ||
       isSubmitting ||
       unresolvedOperation ||
@@ -332,59 +338,63 @@ export function ModerationPanel({
         </div>
       )}
 
-      <label className="mt-4 block text-sm" htmlFor={reasonId}>
-        Motivo del rechazo
-      </label>
-      <textarea
-        id={reasonId}
-        value={reason}
-        onChange={(event) => setReason(event.target.value)}
-        disabled={
-          !authorized ||
-          actionsDisabled ||
-          isSubmitting ||
-          unresolvedOperation ||
-          !!success ||
-          completedOperation?.state === 'APPLIED'
-        }
-        className="mt-1 min-h-24 w-full rounded-xs border px-3 py-2"
-      />
+      {!trackingOnly && (
+        <>
+          <label className="mt-4 block text-sm" htmlFor={reasonId}>
+            Motivo del rechazo
+          </label>
+          <textarea
+            id={reasonId}
+            value={reason}
+            onChange={(event) => setReason(event.target.value)}
+            disabled={
+              !authorized ||
+              actionsDisabled ||
+              isSubmitting ||
+              unresolvedOperation ||
+              !!success ||
+              completedOperation?.state === 'APPLIED'
+            }
+            className="mt-1 min-h-24 w-full rounded-xs border px-3 py-2"
+          />
 
-      <div className="mt-3 flex gap-3">
-        <Button
-          type="button"
-          onClick={() => void submit('APPROVE')}
-          disabled={
-            !authorized ||
-            actionsDisabled ||
-            isSubmitting ||
-            unresolvedOperation ||
-            !!success ||
-            completedOperation?.state === 'APPLIED'
-          }
-        >
-          {isSubmitting
-            ? 'Procesando...'
-            : unresolvedOperation
-              ? 'Decisión en curso...'
-              : 'Aprobar'}
-        </Button>
-        <Button
-          type="button"
-          variant="secondary"
-          onClick={() => void submit('REJECT')}
-          disabled={
-            !authorized ||
-            actionsDisabled ||
-            isSubmitting ||
-            unresolvedOperation ||
-            !!success ||
-            completedOperation?.state === 'APPLIED'
-          }
-        >
-          Rechazar
-        </Button>
-      </div>
+          <div className="mt-3 flex gap-3">
+            <Button
+              type="button"
+              onClick={() => void submit('APPROVE')}
+              disabled={
+                !authorized ||
+                actionsDisabled ||
+                isSubmitting ||
+                unresolvedOperation ||
+                !!success ||
+                completedOperation?.state === 'APPLIED'
+              }
+            >
+              {isSubmitting
+                ? 'Procesando...'
+                : unresolvedOperation
+                  ? 'Decisión en curso...'
+                  : 'Aprobar'}
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => void submit('REJECT')}
+              disabled={
+                !authorized ||
+                actionsDisabled ||
+                isSubmitting ||
+                unresolvedOperation ||
+                !!success ||
+                completedOperation?.state === 'APPLIED'
+              }
+            >
+              Rechazar
+            </Button>
+          </div>
+        </>
+      )}
     </section>
   );
 }

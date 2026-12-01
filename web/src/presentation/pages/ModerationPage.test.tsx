@@ -773,3 +773,94 @@ it.each(['direct', 'tracked'] as const)(
     ).toHaveLength(oldOperationReads);
   }
 );
+
+it.each(['PUBLISHED', 'PENDING_REVIEW'] as const)(
+  'mantiene el operationId al actualizar el detalle a otra revisión (%s)',
+  async (status) => {
+    let refreshed = false;
+    let finished = false;
+    let operationReads = 0;
+    const operationId = '33333333-3333-4333-8333-333333333333';
+    const operation = {
+      id: operationId,
+      materialId,
+      actorId: pendingMaterial.uploaderId,
+      action: 'APPROVE',
+      expectedRevision: 7,
+      reason: null,
+      createdAt: pendingMaterial.createdAt,
+      updatedAt: pendingMaterial.updatedAt,
+      state: 'PENDING_APPLICATION',
+      result: null,
+      failure: null,
+    };
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (init?.method === 'POST') return json(operation, 202);
+      if (url.endsWith(`/operations/${operationId}`)) {
+        operationReads++;
+        if (!refreshed) return json(operation);
+        finished = true;
+        return json({
+          ...operation,
+          state: 'APPLIED',
+          result: {
+            materialId,
+            status: 'PUBLISHED',
+            revision: 8,
+            verified: false,
+          },
+        });
+      }
+      if (url.endsWith(`/materials/${materialId}`))
+        return json(
+          refreshed
+            ? {
+                ...pendingMaterial,
+                status,
+                revision: status === 'PUBLISHED' ? 8 : 10,
+              }
+            : pendingMaterial
+        );
+      return json({
+        items:
+          finished && status === 'PUBLISHED'
+            ? []
+            : [
+                refreshed
+                  ? { ...pendingMaterial, revision: 10 }
+                  : pendingMaterial,
+              ],
+        page: 1,
+        pageSize: 20,
+        total: finished && status === 'PUBLISHED' ? 0 : 1,
+      });
+    });
+    mount();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Aprobar' }));
+    await waitFor(() => expect(operationReads).toBe(1));
+    refreshed = true;
+    await user.click(
+      screen.getByRole('button', { name: 'Actualizar detalle' })
+    );
+    if (status === 'PUBLISHED') {
+      await screen.findByText(
+        'Material aprobado y retirado de los pendientes.',
+        {},
+        { timeout: 5000 }
+      );
+      await screen.findByText('No hay materiales pendientes de revisión.');
+    } else {
+      await waitFor(() => expect(finished).toBe(true), { timeout: 5000 });
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: 'Aprobar' })).toBeEnabled()
+      );
+      expect(screen.getByRole('button', { name: 'Rechazar' })).toBeEnabled();
+    }
+    expect(operationReads).toBeGreaterThanOrEqual(2);
+    expect(
+      fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')
+    ).toHaveLength(1);
+  }
+);
