@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useQualityInteractionsAdapter } from '../../../application/quality/useQualityQueries';
 import type { QualityInteractionsAdapter } from '../../../domain/quality/qualityInteractions';
 import { MaterialQualityControls } from './MaterialQualityControls';
 
@@ -47,6 +48,29 @@ function renderControls(
         isAuthor={isAuthor}
         adapter={adapter}
       />
+    </QueryClientProvider>
+  );
+}
+
+function renderControlsWithApiAdapter(accessToken: string) {
+  function ControlsWithApiAdapter() {
+    const adapter = useQualityInteractionsAdapter();
+    return (
+      <MaterialQualityControls
+        materialId={MATERIAL_ID}
+        accessToken={accessToken}
+        isAuthor={false}
+        adapter={adapter}
+      />
+    );
+  }
+
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <ControlsWithApiAdapter />
     </QueryClientProvider>
   );
 }
@@ -137,6 +161,83 @@ describe('MaterialQualityControls', () => {
       rating: 5,
       accessToken: 'session-token',
     });
+  });
+
+  it('conserva la confirmación de mutación mientras sincroniza las consultas', async () => {
+    let isFavorite = false;
+    let savedRating: number | null = null;
+    fetchMock.mockImplementation(
+      (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(String(input));
+        const method = init?.method ?? 'GET';
+
+        if (url.pathname.endsWith('/ratings/summary')) {
+          return Promise.resolve(
+            json(
+              savedRating === null
+                ? { materialId: MATERIAL_ID, count: 0, average: null }
+                : { materialId: MATERIAL_ID, count: 1, average: savedRating }
+            )
+          );
+        }
+        if (url.pathname.endsWith('/ratings/me')) {
+          if (method === 'PUT') {
+            savedRating = Number(
+              (JSON.parse(String(init?.body)) as { score: number }).score
+            );
+            return Promise.resolve(
+              json(
+                { id: 'rating-1', materialId: MATERIAL_ID, score: savedRating },
+                201
+              )
+            );
+          }
+          return Promise.resolve(
+            savedRating === null
+              ? new Response(null, { status: 404 })
+              : json({
+                  id: 'rating-1',
+                  materialId: MATERIAL_ID,
+                  score: savedRating,
+                })
+          );
+        }
+        if (url.pathname.endsWith('/favorites/me')) {
+          return Promise.resolve(
+            json(page(isFavorite ? [{ materialId: MATERIAL_ID }] : []))
+          );
+        }
+        if (url.pathname.endsWith('/favorite') && method === 'PUT') {
+          isFavorite = true;
+          return Promise.resolve(
+            json(
+              { id: 'favorite-1', materialId: MATERIAL_ID, available: true },
+              201
+            )
+          );
+        }
+        return Promise.resolve(json({}));
+      }
+    );
+
+    const user = userEvent.setup();
+    renderControlsWithApiAdapter('session-token');
+
+    await user.click(
+      await screen.findByRole('button', { name: 'Agregar a favoritos' })
+    );
+    expect(
+      await screen.findByText('Material agregado a favoritos.')
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Quitar de favoritos' })
+    ).toHaveAttribute('aria-pressed', 'true');
+
+    await user.click(await screen.findByRole('radio', { name: '4 estrellas' }));
+    expect(
+      await screen.findByText('Tu calificación fue registrada.')
+    ).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: '4 estrellas' })).toBeChecked();
   });
 
   it('presenta carga y permite reintentar lecturas privadas fallidas', async () => {

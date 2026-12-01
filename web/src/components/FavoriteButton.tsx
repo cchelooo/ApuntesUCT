@@ -53,10 +53,6 @@ function FavoriteButtonForSession({
       lastInitial: initialFavorite,
       pendingExternal: isSaving ? initialFavorite : null,
     }));
-    if (!isSaving) {
-      setFeedback('');
-      setError('');
-    }
   }
 
   useEffect(

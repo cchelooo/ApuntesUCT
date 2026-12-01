@@ -60,10 +60,6 @@ function RatingSelectorForSession({
       lastInitial: initialRating,
       pendingExternal: isSaving ? { value: initialRating } : null,
     }));
-    if (!isSaving) {
-      setFeedback('');
-      setError('');
-    }
   }
 
   useEffect(
