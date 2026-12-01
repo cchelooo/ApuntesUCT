@@ -253,7 +253,7 @@ describe('SearchPage', () => {
       expect(lastCall().searchParams.has('sort')).toBe(false);
     });
 
-    it('ofrece solamente los tres criterios implementados por Search', () => {
+    it('ofrece los criterios de orden implementados por Search', () => {
       mockPagedApi();
       renderPage();
       const select = screen.getByLabelText('Ordenar por');
@@ -261,7 +261,14 @@ describe('SearchPage', () => {
         select.querySelectorAll('option'),
         (option) => (option as HTMLOptionElement).value
       );
-      expect(values).toEqual(['recent', 'year_desc', 'title']);
+      expect(values).toEqual([
+        'recent',
+        'year_desc',
+        'title',
+        'rating',
+        'verified',
+        'reputation',
+      ]);
     });
   });
 

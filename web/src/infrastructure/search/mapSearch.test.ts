@@ -46,27 +46,112 @@ describe('mapRawSearchPage', () => {
     expect(page.items.map((item) => item.id)).toEqual(['ok']);
   });
 
-  it('conserva estado y verificación del resultado sin filtrar materiales', () => {
+  it('excluye estados no publicados del listado público', () => {
     const page = mapRawSearchPage(
       {
         results: [
+          {
+            id: 'published-material',
+            title: 'Publicado',
+            status: 'PUBLISHED',
+            verified: true,
+          },
           {
             id: 'pending-material',
             title: 'Pendiente',
             status: 'PENDING_REVIEW',
             verified: false,
           },
+          { id: 'rejected-material', status: 'REJECTED' },
+          { id: 'retired-material', status: 'RETIRED' },
+          { id: 'without-status', title: 'Contrato público actual' },
         ],
       },
       requested
     );
 
-    expect(page.items).toHaveLength(1);
+    expect(page.items.map((item) => item.id)).toEqual([
+      'published-material',
+      'without-status',
+    ]);
     expect(page.items[0]).toMatchObject({
-      id: 'pending-material',
-      status: 'PENDING_REVIEW',
-      verified: false,
+      status: 'PUBLISHED',
+      verified: true,
     });
+  });
+
+  it('mapea señales de calidad válidas y conserva el orden entregado por Search', () => {
+    const page = mapRawSearchPage(
+      {
+        results: [
+          {
+            id: 'lower-rated',
+            status: 'PUBLISHED',
+            ratingAverage: 2.5,
+            ratingCount: 2,
+            authorReputation: 20,
+          },
+          {
+            id: 'higher-rated',
+            status: 'PUBLISHED',
+            ratingAverage: 4.75,
+            ratingCount: 4,
+            authorReputation: 95.5,
+          },
+        ],
+      },
+      requested
+    );
+
+    expect(page.items.map((item) => item.id)).toEqual([
+      'lower-rated',
+      'higher-rated',
+    ]);
+    expect(page.items[0]).toMatchObject({
+      ratingAverage: 2.5,
+      ratingCount: 2,
+      authorReputation: 20,
+    });
+    expect(page.items[1]).toMatchObject({
+      ratingAverage: 4.75,
+      ratingCount: 4,
+      authorReputation: 95.5,
+    });
+  });
+
+  it('no inventa métricas para señales faltantes o fuera de rango', () => {
+    const page = mapRawSearchPage(
+      {
+        results: [
+          {
+            id: 'no-ratings',
+            status: 'PUBLISHED',
+            ratingCount: 0,
+            ratingAverage: null,
+            authorReputation: 0,
+          },
+          {
+            id: 'invalid-signals',
+            status: 'PUBLISHED',
+            ratingCount: -1,
+            ratingAverage: 6,
+            authorReputation: 101,
+          },
+        ],
+      },
+      requested
+    );
+
+    expect(page.items[0]).toMatchObject({
+      ratingCount: 0,
+      ratingAverage: null,
+      authorReputation: 0,
+    });
+    expect(page.items[1]).not.toHaveProperty('ratingCount');
+    expect(page.items[1]).toMatchObject({
+      ratingAverage: null,
+    });
+    expect(page.items[1]).not.toHaveProperty('authorReputation');
   });
 
   it('acepta el stub actual (results vacío) y calcula totalPages', () => {

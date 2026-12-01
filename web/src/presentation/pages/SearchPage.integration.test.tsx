@@ -136,6 +136,33 @@ describe('Búsqueda: integración texto + filtros + resultados', () => {
       ).toHaveAttribute('href', '/material/id-algebra');
     });
 
+    it('presenta calificación, verificación y reputación recibidas con el resultado', async () => {
+      mockBackend(() =>
+        json(
+          pageOf([
+            {
+              ...item('quality-material', 'Material destacado'),
+              status: 'PUBLISHED',
+              verified: true,
+              ratingAverage: 4.5,
+              ratingCount: 6,
+              authorReputation: 91,
+            },
+          ])
+        )
+      );
+      renderPage('/search?q=calculo');
+
+      expect(await screen.findByText('Material destacado')).toBeInTheDocument();
+      expect(
+        screen.getByText('Calificación promedio: 4,5 / 5 · 6 valoraciones')
+      ).toBeInTheDocument();
+      expect(screen.getByText('Material verificado')).toBeInTheDocument();
+      expect(
+        screen.getByText('Reputación del autor: 91/100')
+      ).toBeInTheDocument();
+    });
+
     it('recorta los espacios del texto antes de enviarlo', async () => {
       const user = userEvent.setup();
       mockBackend(() => json(pageOf([item('m-1', 'Resultado')])));
@@ -242,6 +269,70 @@ describe('Búsqueda: integración texto + filtros + resultados', () => {
       expect(params.get('type')).toBe('EXAM');
       expect(params.get('year')).toBe('2026');
     });
+
+    it.each([
+      ['rating', 'rating'],
+      ['verified', 'verified'],
+      ['reputation', 'reputation'],
+    ] as const)(
+      'envía el criterio de calidad %s y conserva los filtros al paginar',
+      async (sort, sortBy) => {
+        const user = userEvent.setup();
+        mockBackend((url) => {
+          const page = Number(url.searchParams.get('page'));
+          const currentSortBy = url.searchParams.get('sortBy') ?? 'createdAt';
+          return json(
+            pageOf(
+              [
+                item(
+                  `m-${currentSortBy}-${page}`,
+                  `Orden ${currentSortBy} página ${page}`
+                ),
+              ],
+              { page, total: 21 }
+            )
+          );
+        });
+        renderPage(
+          '/search?q=algebra&universityId=u1&careerId=c1&subjectId=s1&professorId=p1&type=EXAM&year=2026&page=2'
+        );
+
+        expect(
+          await screen.findByText('Orden createdAt página 2')
+        ).toBeInTheDocument();
+        await user.selectOptions(screen.getByLabelText('Ordenar por'), sort);
+        expect(
+          await screen.findByText(`Orden ${sortBy} página 1`)
+        ).toBeInTheDocument();
+
+        let params = lastSearch().searchParams;
+        expect(params.get('sortBy')).toBe(sortBy);
+        expect(params.get('order')).toBe('desc');
+        expect(params.get('q')).toBe('algebra');
+        expect(params.get('universityId')).toBe('u1');
+        expect(params.get('careerId')).toBe('c1');
+        expect(params.get('subjectId')).toBe('s1');
+        expect(params.get('professorId')).toBe('p1');
+        expect(params.get('type')).toBe('EXAM');
+        expect(params.get('year')).toBe('2026');
+        expect(params.get('page')).toBe('1');
+
+        await user.click(screen.getByRole('button', { name: 'Siguiente' }));
+        expect(
+          await screen.findByText(`Orden ${sortBy} página 2`)
+        ).toBeInTheDocument();
+        params = lastSearch().searchParams;
+        expect(params.get('sortBy')).toBe(sortBy);
+        expect(params.get('q')).toBe('algebra');
+        expect(params.get('universityId')).toBe('u1');
+        expect(params.get('careerId')).toBe('c1');
+        expect(params.get('subjectId')).toBe('s1');
+        expect(params.get('professorId')).toBe('p1');
+        expect(params.get('type')).toBe('EXAM');
+        expect(params.get('year')).toBe('2026');
+        expect(params.get('page')).toBe('2');
+      }
+    );
 
     it('cambiar la universidad descarta los niveles dependientes en la consulta', async () => {
       const user = userEvent.setup();
