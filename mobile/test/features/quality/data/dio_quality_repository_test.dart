@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:apuntesuct_mobile/core/network/api_client.dart';
 import 'package:apuntesuct_mobile/features/quality/quality.dart';
@@ -104,6 +105,50 @@ void main() {
 
         expect(adapter.request?.method, 'DELETE');
         expect(adapter.request?.path, '/quality/materials/$validMaterialUuid/favorite');
+      });
+
+      test('las mutaciones de favoritos llegan sin cuerpo ni Content-Type', () async {
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        addTearDown(() => server.close(force: true));
+        final received = <(String, String?, String?, String?, int)>[];
+        server.listen((request) async {
+          final size = await request.fold<int>(
+            0,
+            (size, bytes) => size + bytes.length,
+          );
+          received.add((
+            request.method,
+            request.headers.value(HttpHeaders.contentLengthHeader),
+            request.headers.value(HttpHeaders.contentTypeHeader),
+            request.headers.value(HttpHeaders.transferEncodingHeader),
+            size,
+          ));
+          if (request.method == 'PUT') {
+            request.response.headers.contentType = ContentType.json;
+            request.response.write(jsonEncode({
+              'id': 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d',
+              'materialId': validMaterialUuid,
+              'createdAt': '2026-11-14T12:00:00Z',
+              'available': true,
+            }));
+          } else {
+            request.response.statusCode = HttpStatus.noContent;
+          }
+          await request.response.close();
+        });
+        final client = ApiClient(
+          baseUrl: 'http://127.0.0.1:${server.port}/api/v1',
+        );
+        addTearDown(() => client.dio.close(force: true));
+        final repo = DioQualityRepository(client);
+
+        await repo.addFavorite(validMaterialUuid);
+        await repo.removeFavorite(validMaterialUuid);
+
+        expect(received, [
+          ('PUT', '0', null, null, 0),
+          ('DELETE', null, null, null, 0),
+        ]);
       });
     });
 
