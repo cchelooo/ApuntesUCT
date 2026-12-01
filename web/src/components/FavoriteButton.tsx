@@ -30,8 +30,13 @@ function FavoriteButtonForSession({
   adapter = localQualityAdapter,
 }: FavoriteButtonProps) {
   const messageId = useId();
-  const [isFavorite, setIsFavorite] = useState(initialFavorite);
   const [isSaving, setIsSaving] = useState(false);
+  const [favoriteState, setFavoriteState] = useState(() => ({
+    value: initialFavorite,
+    lastInitial: initialFavorite,
+    pendingExternal: null as boolean | null,
+  }));
+  const isFavorite = favoriteState.value;
   const [feedback, setFeedback] = useState('');
   const [error, setError] = useState('');
   const isAuthenticated = hasValidAccessToken(accessToken);
@@ -40,6 +45,19 @@ function FavoriteButtonForSession({
       ? 'Demostración local: no se sincroniza con el servidor.'
       : 'Tus cambios se guardarán en tu cuenta.';
   const operationIdRef = useRef(0);
+
+  if (favoriteState.lastInitial !== initialFavorite) {
+    setFavoriteState((current) => ({
+      ...current,
+      value: isSaving ? current.value : initialFavorite,
+      lastInitial: initialFavorite,
+      pendingExternal: isSaving ? initialFavorite : null,
+    }));
+    if (!isSaving) {
+      setFeedback('');
+      setError('');
+    }
+  }
 
   useEffect(
     () => () => {
@@ -64,7 +82,11 @@ function FavoriteButtonForSession({
         accessToken,
       });
       if (operationId !== operationIdRef.current) return;
-      setIsFavorite(nextFavorite);
+      setFavoriteState((current) => ({
+        ...current,
+        value: nextFavorite,
+        pendingExternal: null,
+      }));
       setFeedback(
         getOperationFeedback(
           receipt,
@@ -78,6 +100,11 @@ function FavoriteButtonForSession({
       );
     } catch {
       if (operationId !== operationIdRef.current) return;
+      setFavoriteState((current) => ({
+        ...current,
+        value: current.pendingExternal ?? current.value,
+        pendingExternal: null,
+      }));
       setError(
         'No se pudo actualizar favoritos. Inténtalo nuevamente más tarde.'
       );

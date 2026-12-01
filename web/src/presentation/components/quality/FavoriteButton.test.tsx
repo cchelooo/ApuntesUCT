@@ -99,6 +99,68 @@ describe('FavoriteButton', () => {
     ).toBeInTheDocument();
   });
 
+  it('sincroniza los favoritos externos sin pisar una mutación en curso', async () => {
+    const user = userEvent.setup();
+    let resolveOperation!: (receipt: QualityOperationReceipt) => void;
+    const pendingOperation = new Promise<QualityOperationReceipt>((resolve) => {
+      resolveOperation = resolve;
+    });
+    const adapter = createAdapter(vi.fn(() => pendingOperation));
+    const { rerender } = render(
+      <FavoriteButton
+        materialId="material-1"
+        accessToken="session-token"
+        initialFavorite={false}
+        adapter={adapter}
+      />
+    );
+
+    rerender(
+      <FavoriteButton
+        materialId="material-1"
+        accessToken="session-token"
+        initialFavorite
+        adapter={adapter}
+      />
+    );
+    expect(
+      screen.getByRole('button', { name: 'Quitar de favoritos' })
+    ).toHaveAttribute('aria-pressed', 'true');
+
+    await user.click(
+      screen.getByRole('button', { name: 'Quitar de favoritos' })
+    );
+    rerender(
+      <FavoriteButton
+        materialId="material-1"
+        accessToken="session-token"
+        initialFavorite={false}
+        adapter={adapter}
+      />
+    );
+    expect(screen.getByRole('button', { name: 'Guardando…' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
+
+    resolveOperation({ source: 'api' });
+    expect(
+      await screen.findByRole('button', { name: 'Agregar a favoritos' })
+    ).toHaveAttribute('aria-pressed', 'false');
+
+    rerender(
+      <FavoriteButton
+        materialId="material-1"
+        accessToken="session-token"
+        initialFavorite
+        adapter={adapter}
+      />
+    );
+    expect(
+      screen.getByRole('button', { name: 'Quitar de favoritos' })
+    ).toHaveAttribute('aria-pressed', 'true');
+  });
+
   it('conserva el estado y anuncia el error si falla el adaptador', async () => {
     const user = userEvent.setup();
     const setFavorite = vi.fn().mockRejectedValue(new Error('fallo de red'));
