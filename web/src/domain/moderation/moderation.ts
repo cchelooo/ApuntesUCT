@@ -21,6 +21,43 @@ export interface ModerationDecisionReceipt {
   failure: unknown | null;
 }
 
+export interface ModerationVersion {
+  id: string;
+  versionNumber: number;
+  originalFilename: string;
+  mimeType: string;
+  fileSize: string;
+  createdAt: string;
+}
+
+export interface ModerationMaterial {
+  id: string;
+  uploaderId: string;
+  title: string;
+  description: string | null;
+  materialType: string;
+  externalLink: string | null;
+  status: string;
+  verified: boolean;
+  revision: number;
+  currentVersionId: string | null;
+  versions: ModerationVersion[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ModerationMaterialPage {
+  items: ModerationMaterial[];
+  page: number;
+  pageSize: number;
+  total: number;
+}
+
+export interface ModerationFileDownload {
+  blob: Blob;
+  filename: string;
+}
+
 export interface ModerationAdapter {
   submitDecision(
     decision: ModerationDecision

@@ -15,6 +15,7 @@ interface ModerationPanelProps {
   expectedRevision: number;
   adapter: ModerationAdapter;
   idempotencyKey?: string;
+  onDecisionApplied?: (action: ModerationAction) => void;
 }
 
 export function ModerationPanel({
@@ -24,6 +25,7 @@ export function ModerationPanel({
   expectedRevision,
   adapter,
   idempotencyKey,
+  onDecisionApplied,
 }: ModerationPanelProps) {
   const reasonId = useId();
   const operation = useRef<{ fingerprint: string; key: string } | null>(null);
@@ -81,6 +83,7 @@ export function ModerationPanel({
         setSuccess(
           action === 'APPROVE' ? 'Material aprobado.' : 'Material rechazado.'
         );
+        onDecisionApplied?.(action);
       }
     } catch (caught) {
       const status =
