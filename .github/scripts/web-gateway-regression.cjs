@@ -708,9 +708,12 @@ async function main() {
         (r.status >= 200 && r.status < 300) ||
         (process.env.QA_MATERIAL_NAVIGATION === "1" &&
           ["descarga-404", "detalle-404"].includes(r.flow) &&
-          r.status === 404),
+          r.status === 404) ||
+        (process.env.QA_MATERIAL_NAVIGATION === "1" &&
+          r.status === 502 &&
+          new URL(r.url).pathname.startsWith("/api/v1/quality/")),
     ),
-    "No debe haber errores HTTP fuera de los escenarios 404 esperados",
+    "No debe haber errores HTTP fuera de los 404 previstos y Quality Service ausente",
   );
   // React StrictMode cancela consultas del primer montaje en desarrollo.
   // Solo admitir cancelaciones cuando la misma URL terminó después con éxito;
