@@ -72,6 +72,17 @@ describe('mapMaterialDetail (contrato real de GET /materials/:id)', () => {
     expect(result.professorName).toBeNull();
   });
 
+  it('conserva estado de publicación y verificación del DTO de detalle', () => {
+    const result = mapMaterialDetail(
+      detail({ status: 'PENDING_REVIEW', verified: true })
+    );
+
+    expect(result).toMatchObject({
+      status: 'PENDING_REVIEW',
+      verified: true,
+    });
+  });
+
   it('sin currentVersion (enlace) no habilita la descarga', () => {
     const result = mapMaterialDetail(
       detail({ currentVersion: null, externalLink: 'https://example.com/x' })

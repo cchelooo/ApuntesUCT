@@ -10,7 +10,19 @@ import { MaterialDetailPage } from './MaterialDetailPage';
 function renderAt(
   path: string,
   status?: MaterialViewStatus,
-  material?: MaterialDetail | null
+  material: MaterialDetail | null = {
+    id: 'abc-123',
+    title: 'Material de prueba',
+    status: 'PUBLISHED',
+    verified: false,
+    description: null,
+    type: 'DOCUMENT',
+    year: 2026,
+    subjectName: null,
+    professorName: null,
+    version: null,
+    downloadUrl: null,
+  }
 ) {
   return render(
     <MemoryRouter initialEntries={[path]}>
@@ -44,11 +56,32 @@ describe('MaterialDetailPage', () => {
     ).toBeInTheDocument();
   });
 
+  it('muestra indicadores del estado público y verificación en el detalle', () => {
+    renderAt('/material/abc-123', 'ready', {
+      id: 'abc-123',
+      title: 'Guía de cálculo',
+      status: 'PUBLISHED',
+      verified: true,
+      description: null,
+      type: 'DOCUMENT',
+      year: 2026,
+      subjectName: null,
+      professorName: null,
+      version: null,
+      downloadUrl: null,
+    });
+
+    expect(screen.getByText('Publicado')).toBeInTheDocument();
+    expect(screen.getByText('Material verificado')).toBeInTheDocument();
+  });
+
   it('permite partir un título largo sin espacios dentro del contenedor', () => {
     const longTitle = `Título${'LargoSinEspacios'.repeat(30)}`;
     renderAt('/material/abc-123', 'ready', {
       id: 'abc-123',
       title: longTitle,
+      status: 'PUBLISHED',
+      verified: false,
       description: null,
       type: null,
       year: null,
@@ -75,6 +108,40 @@ describe('MaterialDetailPage', () => {
       expect(
         screen.queryByRole('button', { name: /descargar material/i })
       ).not.toBeInTheDocument();
+    }
+  );
+
+  it.each([
+    ['PENDING_REVIEW', 'Este material está pendiente de revisión'],
+    ['REJECTED', 'Este material no está publicado'],
+    ['RETIRED', 'Este material fue retirado'],
+  ] as const)(
+    'no expone contenido ni acciones cuando el DTO marca %s',
+    (publicationStatus, message) => {
+      renderAt('/material/abc-123', 'ready', {
+        id: 'abc-123',
+        title: 'No mostrar este título',
+        status: publicationStatus,
+        verified: false,
+        description: null,
+        type: 'DOCUMENT',
+        year: 2026,
+        subjectName: null,
+        professorName: null,
+        version: null,
+        downloadUrl: '/download',
+      });
+
+      expect(screen.getByText(message)).toBeInTheDocument();
+      expect(
+        screen.queryByRole('heading', { name: 'No mostrar este título' })
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole('button', { name: /descargar material/i })
+      ).not.toBeInTheDocument();
+      expect(
+        screen.getByRole('link', { name: /volver al catálogo/i })
+      ).toHaveAttribute('href', '/catalog');
     }
   );
 });
