@@ -1,6 +1,7 @@
 import { Injectable, HttpException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { isUUID } from 'class-validator';
+import { readDependencyBody, withDependencyDeadline } from '../infrastructure/dependency-deadline';
 import type { Indicator } from './reputation-policy';
 export function unavailable(): never {
   throw new HttpException(
@@ -34,26 +35,27 @@ export class ReputationMaterialClient {
       (this.config.get('NODE_ENV') === 'production' && origin.protocol !== 'https:')
     )
       unavailable();
-    let response: Response;
-    try {
-      response = await fetch(
-        `${origin.origin}/api/v1/materials/authors/${authorId}/quality-indicators`,
-        { redirect: 'error', signal: AbortSignal.timeout(1500) },
-      );
-    } catch {
-      unavailable();
-    }
-    if (response.status !== 200) {
-      await response.body?.cancel().catch(() => undefined);
-      if (response.status >= 500) unavailable();
-      invalid();
-    }
-    let text: string;
-    try {
-      text = await response.text();
-    } catch {
-      unavailable();
-    }
+    const text = await withDependencyDeadline(async (signal) => {
+      let response: Response;
+      try {
+        response = await fetch(
+          `${origin.origin}/api/v1/materials/authors/${authorId}/quality-indicators`,
+          { redirect: 'error', signal },
+        );
+      } catch {
+        unavailable();
+      }
+      if (response.status !== 200) {
+        await response.body?.cancel().catch(() => undefined);
+        if (response.status >= 500) unavailable();
+        invalid();
+      }
+      try {
+        return await readDependencyBody(response, signal);
+      } catch {
+        unavailable();
+      }
+    });
     let data: { authorId?: unknown; materials?: unknown };
     try {
       data = JSON.parse(text) as typeof data;
