@@ -119,10 +119,10 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byType(HomeScreen), findsOneWidget);
 
-        // 2. Tab Guardados -> /library
+        // 2. Tab Guardados -> /favorites
         await tester.tap(find.text('Guardados'));
         await tester.pumpAndSettle();
-        expect(find.text('Biblioteca pendiente'), findsOneWidget);
+        expect(find.text('Mis Favoritos'), findsOneWidget);
 
         await tester.pageBack();
         await tester.pumpAndSettle();

@@ -82,8 +82,8 @@ void main() {
 
     await tester.tap(find.text('Guardados'));
     await tester.pumpAndSettle();
-    expect(find.text('Biblioteca pendiente'), findsOneWidget);
-    _expectRoute('/library');
+    expect(find.text('Mis Favoritos'), findsOneWidget);
+    _expectRoute('/favorites');
 
     await tester.pageBack();
     await tester.pumpAndSettle();
@@ -93,6 +93,15 @@ void main() {
     await tester.tap(find.text('Perfil'));
     await tester.pumpAndSettle();
     expect(find.byType(ProfileScreen), findsOneWidget);
+    _expectRoute('/profile');
+
+    await tester.tap(find.text('Guardados'));
+    await tester.pumpAndSettle();
+    expect(find.text('Mis Favoritos'), findsOneWidget);
+    _expectRoute('/favorites');
+
+    await tester.pageBack();
+    await tester.pumpAndSettle();
     _expectRoute('/profile');
 
     await tester.tap(find.text('Inicio'));
