@@ -3,6 +3,10 @@
 // variables de entorno reales del servicio para comprobar DNS interno y salud.
 // No importa archivos locales: admite `node --input-type=module - < archivo`.
 
+import { readFileSync } from 'node:fs';
+import http from 'node:http';
+import https from 'node:https';
+
 const timeoutMs = Number(process.env.VERIFY_TIMEOUT_MS ?? 15000);
 if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
   throw new Error('VERIFY_TIMEOUT_MS debe ser un número positivo');
@@ -10,6 +14,26 @@ if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
 
 const checks = [];
 const seen = new Set();
+
+// El servicio Quality confía en su CA interna desde QUALITY_TLS_CA_B64 (el
+// entrypoint la exporta como NODE_EXTRA_CA_CERTS) o desde el archivo ya
+// montado. Al ejecutar este verificador con `exec` no heredamos ese export,
+// así que la cargamos explícitamente para validar la cadena y el hostname.
+function loadInternalCa() {
+  if (process.env.QUALITY_TLS_CA_B64) {
+    return Buffer.from(process.env.QUALITY_TLS_CA_B64, 'base64');
+  }
+  if (process.env.NODE_EXTRA_CA_CERTS) {
+    try {
+      return readFileSync(process.env.NODE_EXTRA_CA_CERTS);
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
+}
+
+const internalCa = loadInternalCa();
 
 function origin(raw, label, { requireHttps = false } = {}) {
   let url;
@@ -41,23 +65,21 @@ function add(label, base, path, validate) {
 }
 
 function addJson(label, base, path, predicate) {
-  add(label, base, path, async (response) => {
-    const body = await response.text();
+  add(label, base, path, (response) => {
     let parsed;
     try {
-      parsed = JSON.parse(body);
+      parsed = JSON.parse(response.text);
     } catch {
-      return `respuesta no JSON: ${body.slice(0, 160)}`;
+      return `respuesta no JSON: ${response.text.slice(0, 160)}`;
     }
-    return predicate(parsed) ? null : `cuerpo inesperado: ${body.slice(0, 160)}`;
+    return predicate(parsed) ? null : `cuerpo inesperado: ${response.text.slice(0, 160)}`;
   });
 }
 
 function addText(label, base, path, predicate) {
-  add(label, base, path, async (response) => {
-    const body = await response.text();
-    return predicate(body) ? null : `cuerpo inesperado: ${body.slice(0, 160)}`;
-  });
+  add(label, base, path, (response) =>
+    predicate(response.text) ? null : `cuerpo inesperado: ${response.text.slice(0, 160)}`,
+  );
 }
 
 const service = (name) => (body) =>
@@ -157,23 +179,49 @@ if (checks.length === 0) {
   );
 }
 
+function request(url) {
+  const parsed = new URL(url);
+  const client = parsed.protocol === 'https:' ? https : http;
+  return new Promise((resolve, reject) => {
+    const options = {
+      headers: { connection: 'close' },
+      timeout: timeoutMs,
+    };
+    if (parsed.protocol === 'https:' && internalCa) {
+      options.ca = internalCa;
+    }
+    const request = client.get(parsed, options, (response) => {
+      const chunks = [];
+      response.on('data', (chunk) => chunks.push(chunk));
+      response.on('end', () =>
+        resolve({
+          status: response.statusCode ?? 0,
+          text: Buffer.concat(chunks).toString('utf8'),
+        }),
+      );
+      response.on('error', reject);
+    });
+    request.on('timeout', () => {
+      const error = new Error('tiempo de espera agotado');
+      error.code = 'ETIMEDOUT';
+      request.destroy(error);
+    });
+    request.on('error', reject);
+  });
+}
+
 async function runCheck(check) {
   let response;
   try {
-    response = await fetch(check.url, {
-      redirect: 'follow',
-      headers: { Connection: 'close' },
-      signal: AbortSignal.timeout(timeoutMs),
-    });
+    response = await request(check.url);
   } catch (error) {
-    const code = error.cause?.code ?? error.name;
+    const code = error.code ?? error.name;
     throw new Error(`${check.label}: fallo de transporte (${code}) al consultar ${check.url}`);
   }
   if (response.status !== 200) {
-    const body = await response.text().catch(() => '');
     throw new Error(
       `${check.label}: HTTP ${response.status} al consultar ${check.url}` +
-        `${body ? `; cuerpo: ${body.slice(0, 160)}` : ''}`,
+        `${response.text ? `; cuerpo: ${response.text.slice(0, 160)}` : ''}`,
     );
   }
   const problem = await check.validate(response);

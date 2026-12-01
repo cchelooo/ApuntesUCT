@@ -237,6 +237,12 @@ Si los nombres de los Services o las etiquetas de los pods no coinciden con los
 de la instalación, obtenerlos del panel o con `kubectl get svc,pod -n "$namespace"`.
 No cambiar las URLs internas a `localhost` para hacer pasar la prueba.
 
+Al comprobar los proxies HTTPS, el verificador carga la CA interna desde
+`QUALITY_TLS_CA_B64` (o desde el archivo de `NODE_EXTRA_CA_CERTS`) porque
+`kubectl exec` no hereda el `export` que hace el entrypoint de Quality. La
+validación sigue exigiendo que el certificado esté firmado por esa CA y que el
+nombre del Service coincida; no desactiva la verificación TLS.
+
 - Gateway comprueba Auth, Catalog, Material, Search y Quality.
 - Material comprueba Catalog y MinIO.
 - Search comprueba Catalog y Material.

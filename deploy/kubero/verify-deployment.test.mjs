@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import http from 'node:http';
+import https from 'node:https';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -10,6 +13,14 @@ import { runPublicChecks } from './verify-public.mjs';
 
 const directory = path.dirname(fileURLToPath(import.meta.url));
 const internalScript = path.join(directory, 'verify-internal.mjs');
+const opensslAvailable = (() => {
+  try {
+    execFileSync('openssl', ['version'], { stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+})();
 
 async function startServer(handler) {
   const server = http.createServer(handler);
@@ -167,6 +178,54 @@ test('verify-internal comprueba los destinos de Gateway, Material, Search y Qual
     assert.match(result.stdout, /6 destinos internos/);
   } finally {
     await Promise.all([auth.close(), catalog.close(), material.close(), search.close(), quality.close(), minio.close()]);
+  }
+});
+
+test('verify-internal usa la CA interna para los proxies HTTPS de Quality', { skip: !opensslAvailable }, async () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'verify-internal-tls-'));
+  const keyPath = path.join(directory, 'server.key');
+  const certPath = path.join(directory, 'server.crt');
+  execFileSync(
+    'openssl',
+    [
+      'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
+      '-subj', '/CN=127.0.0.1', '-addext', 'subjectAltName=IP:127.0.0.1',
+      '-keyout', keyPath, '-out', certPath,
+    ],
+    { stdio: 'ignore' },
+  );
+  const server = https.createServer(
+    { key: readFileSync(keyPath), cert: readFileSync(certPath) },
+    (_request, response) => json(response, 200, {
+      status: 'ok', service: 'auth-service', database: 'connected',
+    }),
+  );
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const url = `https://127.0.0.1:${server.address().port}`;
+  try {
+    const ca = readFileSync(certPath).toString('base64');
+    const trusted = await runInternal({
+      QUALITY_FAVORITES_AUTH_URL: url,
+      QUALITY_TLS_CA_B64: ca,
+    });
+    assert.equal(trusted.code, 0, trusted.stderr);
+    assert.match(trusted.stdout, /PASS Auth TLS \(QUALITY_FAVORITES_AUTH_URL\)/);
+
+    // Sin la CA interna el certificado de prueba no debe ser aceptado.
+    const untrusted = await runInternal({
+      QUALITY_FAVORITES_AUTH_URL: url,
+      QUALITY_TLS_CA_B64: '',
+      NODE_EXTRA_CA_CERTS: '',
+    });
+    assert.equal(untrusted.code, 1);
+    assert.match(untrusted.stderr, /Auth TLS \(QUALITY_FAVORITES_AUTH_URL\): fallo de transporte/);
+  } finally {
+    server.closeAllConnections?.();
+    await new Promise((resolve, reject) =>
+      server.close((error) => (error ? reject(error) : resolve())),
+    );
+    rmSync(directory, { recursive: true, force: true });
   }
 });
 
