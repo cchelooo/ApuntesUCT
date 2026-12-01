@@ -715,9 +715,8 @@ async function main() {
     ),
     "No debe haber errores HTTP fuera de los 404 previstos y Quality Service ausente",
   );
-  // React StrictMode cancela consultas del primer montaje en desarrollo.
-  // Solo admitir cancelaciones cuando la misma URL terminó después con éxito;
-  // una conexión rechazada, un error HTTP o una consulta sin respuesta falla.
+  // React StrictMode cancela consultas del primer montaje; admitirlas solo si
+  // la misma URL terminó con éxito o con un error esperado por este fixture.
   assert.ok(
     report.failedRequests.every(
       (r) =>
@@ -726,7 +725,13 @@ async function main() {
           (completed) =>
             completed.url === r.url &&
             ((completed.status >= 200 && completed.status < 300) ||
-              (completed.flow === "detalle-404" && completed.status === 404)),
+              (process.env.QA_MATERIAL_NAVIGATION === "1" &&
+                ((["descarga-404", "detalle-404"].includes(completed.flow) &&
+                  completed.status === 404) ||
+                  (completed.status === 502 &&
+                    new URL(completed.url).pathname.startsWith(
+                      "/api/v1/quality/",
+                    ))))),
         ),
     ),
     "Peticiones fallidas sin recuperación",
