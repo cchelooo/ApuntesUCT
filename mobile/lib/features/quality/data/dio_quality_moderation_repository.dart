@@ -6,12 +6,13 @@ import '../../../core/errors/api_exception.dart';
 import '../../../core/network/api_client.dart';
 import '../../materials/domain/models/material_requests.dart';
 import '../domain/models/moderation_material_detail.dart';
+import '../domain/models/moderation_model.dart';
 import '../domain/models/pending_moderation_item.dart';
 import '../domain/repositories/quality_moderation_repository.dart';
 import 'models/quality_moderation_detail_dto.dart';
 import 'models/quality_moderation_queue_dto.dart';
 
-/// Implementación HTTP de [QualityModerationRepository] vía API Gateway (#409, #410).
+/// Implementación HTTP de [QualityModerationRepository] vía API Gateway (#409, #410, #421).
 class DioQualityModerationRepository implements QualityModerationRepository {
   DioQualityModerationRepository(this._apiClient);
 
@@ -21,6 +22,27 @@ class DioQualityModerationRepository implements QualityModerationRepository {
   Future<PendingModerationPage> listPendingModeration({
     int page = 1,
     int pageSize = 10,
+  }) {
+    return _fetchModerationPage(page: page, pageSize: pageSize);
+  }
+
+  @override
+  Future<PendingModerationPage> listModerationByStatus({
+    required QualityMaterialStatus status,
+    int page = 1,
+    int pageSize = 10,
+  }) {
+    return _fetchModerationPage(
+      page: page,
+      pageSize: pageSize,
+      status: status == QualityMaterialStatus.pendingReview ? null : status,
+    );
+  }
+
+  Future<PendingModerationPage> _fetchModerationPage({
+    required int page,
+    required int pageSize,
+    QualityMaterialStatus? status,
   }) async {
     if (page < 1 ||
         pageSize < 1 ||
@@ -33,7 +55,11 @@ class DioQualityModerationRepository implements QualityModerationRepository {
     try {
       final response = await _apiClient.dio.get<dynamic>(
         '/quality/moderation/materials',
-        queryParameters: {'page': page, 'pageSize': pageSize},
+        queryParameters: {
+          'page': page,
+          'pageSize': pageSize,
+          if (status != null) 'status': status.code,
+        },
       );
       final data = response.data;
       if (data is! Map<String, dynamic>) {

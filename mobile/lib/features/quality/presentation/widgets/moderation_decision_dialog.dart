@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../domain/models/moderation_model.dart';
 
-/// Resultado confirmado por el moderador en el diálogo de decisión (#411).
+/// Resultado confirmado por el moderador en el diálogo de decisión (#411, #421).
 class ModerationDecisionConfirmation {
   final ModerationAction action;
   final String? reason;
@@ -10,7 +10,7 @@ class ModerationDecisionConfirmation {
   const ModerationDecisionConfirmation({required this.action, this.reason});
 }
 
-/// Diálogo de confirmación y captura de motivo para aprobar o rechazar (#411).
+/// Diálogo de confirmación y captura de motivo para decisiones de moderación (#411, #421).
 class ModerationDecisionDialog extends StatefulWidget {
   final ModerationAction action;
   final String materialTitle;
@@ -45,10 +45,16 @@ class _ModerationDecisionDialogState extends State<ModerationDecisionDialog> {
   final _reasonController = TextEditingController();
   String? _validationError;
 
-  bool get _isReject => widget.action == ModerationAction.reject;
+  bool get _requiresReason =>
+      widget.action == ModerationAction.reject ||
+      widget.action == ModerationAction.revokeVerification;
+
+  bool get _isDestructive =>
+      widget.action == ModerationAction.reject ||
+      widget.action == ModerationAction.revokeVerification;
 
   bool get _canConfirm {
-    if (!_isReject) return true;
+    if (!_requiresReason) return true;
     return _reasonController.text.trim().isNotEmpty;
   }
 
@@ -60,9 +66,11 @@ class _ModerationDecisionDialogState extends State<ModerationDecisionDialog> {
 
   void _handleConfirm() {
     final trimmed = _reasonController.text.trim();
-    if (_isReject && trimmed.isEmpty) {
+    if (_requiresReason && trimmed.isEmpty) {
       setState(() {
-        _validationError = 'El motivo de rechazo es obligatorio.';
+        _validationError = widget.action == ModerationAction.revokeVerification
+            ? 'El motivo para revocar la verificación es obligatorio.'
+            : 'El motivo de rechazo es obligatorio.';
       });
       return;
     }
@@ -79,23 +87,51 @@ class _ModerationDecisionDialogState extends State<ModerationDecisionDialog> {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
 
-    return AlertDialog(
-      title: Text(
-        _isReject
-            ? 'Confirmar rechazo de material'
-            : 'Confirmar aprobación de material',
+    final (
+      String dialogTitle,
+      String description,
+      String fieldLabel,
+      String fieldHint,
+      String confirmLabel,
+    ) = switch (widget.action) {
+      ModerationAction.reject => (
+        'Confirmar rechazo de material',
+        'El material "${widget.materialTitle}" quedará marcado como RECHAZADO y no se publicará.',
+        'Motivo del rechazo *',
+        'Explica por qué se rechaza el material (ej. contenido incompleto o ilegible)',
+        'Confirmar rechazo',
       ),
+      ModerationAction.verify => (
+        'Confirmar verificación de material',
+        'El material "${widget.materialTitle}" conservará su estado PUBLICADO y obtendrá el sello de VERIFICADO en Quality.',
+        'Nota de verificación (opcional)',
+        'Comentario opcional sobre la revisión académica o técnica',
+        'Confirmar verificación',
+      ),
+      ModerationAction.revokeVerification => (
+        'Revocar verificación de material',
+        'El material "${widget.materialTitle}" seguirá PUBLICADO, pero perderá el sello de VERIFICADO.',
+        'Motivo de revocación *',
+        'Indica por qué se retira el sello de verificación (ej. contenido desactualizado)',
+        'Revocar verificación',
+      ),
+      _ => (
+        'Confirmar aprobación de material',
+        'El material "${widget.materialTitle}" pasará a estado PUBLICADO y quedará visible en el catálogo (sin verificación académica aún).',
+        'Observación de aprobación (opcional)',
+        'Comentario opcional para registro de auditoría',
+        'Confirmar aprobación',
+      ),
+    };
+
+    return AlertDialog(
+      title: Text(dialogTitle),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(
-              _isReject
-                  ? 'El material "${widget.materialTitle}" quedará marcado como RECHAZADO y no se publicará.'
-                  : 'El material "${widget.materialTitle}" pasará a estado PUBLICADO y quedará visible en el catálogo.',
-              style: theme.textTheme.bodyMedium,
-            ),
+            Text(description, style: theme.textTheme.bodyMedium),
             const SizedBox(height: 16),
             TextField(
               key: const Key('moderation_decision_reason_input'),
@@ -103,12 +139,8 @@ class _ModerationDecisionDialogState extends State<ModerationDecisionDialog> {
               maxLines: 3,
               maxLength: 500,
               decoration: InputDecoration(
-                labelText: _isReject
-                    ? 'Motivo del rechazo *'
-                    : 'Observación de aprobación (opcional)',
-                hintText: _isReject
-                    ? 'Explica por qué se rechaza el material (ej. contenido incompleto o ilegible)'
-                    : 'Comentario opcional para registro de auditoría',
+                labelText: fieldLabel,
+                hintText: fieldHint,
                 border: const OutlineInputBorder(),
                 errorText: _validationError,
               ),
@@ -131,14 +163,14 @@ class _ModerationDecisionDialogState extends State<ModerationDecisionDialog> {
         ),
         FilledButton(
           key: const Key('moderation_decision_confirm_button'),
-          style: _isReject
+          style: _isDestructive
               ? FilledButton.styleFrom(
                   backgroundColor: colorScheme.error,
                   foregroundColor: colorScheme.onError,
                 )
               : null,
           onPressed: _canConfirm ? _handleConfirm : null,
-          child: Text(_isReject ? 'Confirmar rechazo' : 'Confirmar aprobación'),
+          child: Text(confirmLabel),
         ),
       ],
     );

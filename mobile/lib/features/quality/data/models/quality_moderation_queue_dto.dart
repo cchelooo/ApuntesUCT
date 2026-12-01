@@ -1,9 +1,6 @@
 import '../../domain/models/pending_moderation_item.dart';
 
-/// DTO privado de Quality Service para un ítem en la cola de moderación (#409).
-///
-/// Desacopla el contrato privado de `/quality/moderation/pending` del DTO
-/// público de listado de materiales (`GET /materials`).
+/// DTO privado de Quality Service para un ítem en la cola de moderación (#409 / #421).
 class QualityModerationItemDto {
   final String? reviewId;
   final String materialId;
@@ -19,6 +16,7 @@ class QualityModerationItemDto {
   final String materialType;
   final int? academicYear;
   final String status;
+  final bool verified;
   final DateTime? submittedAt;
 
   const QualityModerationItemDto({
@@ -36,6 +34,7 @@ class QualityModerationItemDto {
     this.materialType = '',
     this.academicYear,
     this.status = 'PENDING_REVIEW',
+    this.verified = false,
     this.submittedAt,
   });
 
@@ -66,6 +65,17 @@ class QualityModerationItemDto {
       if (raw is num) return raw.toInt();
       if (raw is String) return int.tryParse(raw.trim());
       return null;
+    }
+
+    bool readBool(String key, {bool fallback = false}) {
+      final raw = json[key] ?? nestedMaterial[key];
+      if (raw is bool) return raw;
+      if (raw is String) {
+        final normalized = raw.trim().toLowerCase();
+        if (normalized == 'true' || normalized == '1') return true;
+        if (normalized == 'false' || normalized == '0') return false;
+      }
+      return fallback;
     }
 
     final materialId =
@@ -114,6 +124,7 @@ class QualityModerationItemDto {
       materialType: readString('materialType', 'type') ?? '',
       academicYear: readInt('academicYear', 'year'),
       status: readString('status') ?? 'PENDING_REVIEW',
+      verified: readBool('verified'),
       submittedAt: submittedAt,
     );
   }
@@ -134,6 +145,7 @@ class QualityModerationItemDto {
       materialType: materialType,
       academicYear: academicYear,
       status: status,
+      verified: verified,
       submittedAt: submittedAt,
     );
   }

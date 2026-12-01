@@ -10,7 +10,7 @@ import 'moderation_queue_provider.dart';
 import 'moderation_review_provider.dart';
 import 'quality_repository_provider.dart';
 
-/// Huella de una intención de decisión para conservar `operationId` e `Idempotency-Key` (#411).
+/// Huella de una intención de decisión para conservar `operationId` e `Idempotency-Key` (#411, #421).
 class _DecisionAttemptContext {
   final ModerationAction action;
   final int expectedRevision;
@@ -47,11 +47,12 @@ class _DecisionAttemptContext {
   }
 }
 
-/// Estado de la resolución de moderación sobre un material (#411).
+/// Estado de la resolución de moderación y verificación sobre un material (#411, #421).
 class ModerationDecisionState {
   final bool isSubmitting;
   final ModerationAction? activeAction;
   final AppliedMaterial? resolvedMaterial;
+  final ModerationAction? lastAppliedAction;
   final String? errorMessage;
   final bool isStaleConflict;
   final String? pendingOperationId;
@@ -62,6 +63,7 @@ class ModerationDecisionState {
     this.isSubmitting = false,
     this.activeAction,
     this.resolvedMaterial,
+    this.lastAppliedAction,
     this.errorMessage,
     this.isStaleConflict = false,
     this.pendingOperationId,
@@ -74,13 +76,7 @@ class ModerationDecisionState {
       pendingOperationId != null && pendingOperationId!.isNotEmpty;
 }
 
-/// Gestiona aprobar y rechazar materiales desde la vista de moderación (#411).
-///
-/// - Conserva `operationId` e `Idempotency-Key` por `materialId` si el moderador
-///   vuelve a la cola y reabre el material mientras la operación sigue pendiente.
-/// - Escucha cambios reales de cuenta en `authStateProvider` para invalidar la
-///   época de sesión (`_sessionGeneration`) y descartar respuestas tardías en
-///   vuelo de una cuenta anterior sin resetear el estado por la carga inicial.
+/// Gestiona aprobar, rechazar y verificar materiales desde moderación (#411, #421).
 class ModerationDecisionNotifier extends Notifier<ModerationDecisionState> {
   static const int _maxPollAttempts = 3;
   static final Random _random = Random.secure();
@@ -104,7 +100,14 @@ class ModerationDecisionNotifier extends Notifier<ModerationDecisionState> {
     return !ref.mounted || _sessionGeneration != requestSession;
   }
 
-  /// Envía una decisión (`APPROVE` o `REJECT`) cuando no hay operación pendiente.
+  bool _requiresReason(ModerationAction action) {
+    return action == ModerationAction.reject ||
+        action == ModerationAction.retire ||
+        action == ModerationAction.reopen ||
+        action == ModerationAction.revokeVerification;
+  }
+
+  /// Envía una decisión autorizada (`APPROVE`, `REJECT`, `VERIFY`, `REVOKE_VERIFICATION`).
   Future<AppliedMaterial?> submitDecision({
     required String materialId,
     required ModerationAction action,
@@ -117,10 +120,18 @@ class ModerationDecisionNotifier extends Notifier<ModerationDecisionState> {
       return checkPendingOperationStatus(materialId);
     }
 
-    if (action != ModerationAction.approve &&
-        action != ModerationAction.reject) {
-      state = const ModerationDecisionState(
-        errorMessage: 'Acción de moderación no soportada en revisión inicial.',
+    const supportedActions = {
+      ModerationAction.approve,
+      ModerationAction.reject,
+      ModerationAction.verify,
+      ModerationAction.revokeVerification,
+    };
+
+    if (!supportedActions.contains(action)) {
+      state = ModerationDecisionState(
+        resolvedMaterial: state.resolvedMaterial,
+        lastAppliedAction: state.lastAppliedAction,
+        errorMessage: 'Acción de moderación no soportada en esta vista.',
       );
       return null;
     }
@@ -130,9 +141,16 @@ class ModerationDecisionNotifier extends Notifier<ModerationDecisionState> {
         ? null
         : trimmedReason;
 
-    if (action == ModerationAction.reject && normalizedReason == null) {
-      state = const ModerationDecisionState(
-        errorMessage: 'Debes indicar un motivo para rechazar el material.',
+    if (_requiresReason(action) && normalizedReason == null) {
+      final missingReasonMessage = switch (action) {
+        ModerationAction.revokeVerification =>
+          'Debes indicar un motivo para revocar la verificación del material.',
+        _ => 'Debes indicar un motivo para rechazar el material.',
+      };
+      state = ModerationDecisionState(
+        resolvedMaterial: state.resolvedMaterial,
+        lastAppliedAction: state.lastAppliedAction,
+        errorMessage: missingReasonMessage,
       );
       return null;
     }
@@ -159,6 +177,7 @@ class ModerationDecisionNotifier extends Notifier<ModerationDecisionState> {
       isSubmitting: true,
       activeAction: action,
       resolvedMaterial: state.resolvedMaterial,
+      lastAppliedAction: state.lastAppliedAction,
       pendingOperationId: attempt.operationId,
       pendingAction: attempt.operationId != null ? attempt.action : null,
       pendingIdempotencyKey: attempt.idempotencyKey,
@@ -223,6 +242,7 @@ class ModerationDecisionNotifier extends Notifier<ModerationDecisionState> {
       isSubmitting: true,
       activeAction: trackedAttempt.action,
       resolvedMaterial: state.resolvedMaterial,
+      lastAppliedAction: state.lastAppliedAction,
       pendingOperationId: operationId,
       pendingAction: trackedAttempt.action,
       pendingIdempotencyKey: trackedAttempt.idempotencyKey,
@@ -279,14 +299,18 @@ class ModerationDecisionNotifier extends Notifier<ModerationDecisionState> {
 
     if (operation.state == ModerationOperationState.failed) {
       final failure = operation.failure;
+      final normalizedCode = failure?.code.trim().toUpperCase();
       final isConflict =
           failure?.statusCode == 409 ||
-          failure?.code.toUpperCase() == 'STALE_REVISION';
+          normalizedCode == 'STALE_REVISION' ||
+          normalizedCode == 'INVALID_TRANSITION';
       _lastAttempt = null;
       _refreshQueueAndDetail(materialId);
       state = ModerationDecisionState(
+        resolvedMaterial: state.resolvedMaterial,
+        lastAppliedAction: state.lastAppliedAction,
         errorMessage: isConflict
-            ? 'Otro moderador ya resolvió este material. Se actualizó su estado.'
+            ? 'El estado o revisión del material cambió antes de aplicar la acción. Se actualizó su información.'
             : (failure?.message ??
                   'La operación falló. Puedes revisar nuevamente y decidir.'),
         isStaleConflict: isConflict,
@@ -296,6 +320,8 @@ class ModerationDecisionNotifier extends Notifier<ModerationDecisionState> {
 
     if (operation.state != ModerationOperationState.applied) {
       state = ModerationDecisionState(
+        resolvedMaterial: state.resolvedMaterial,
+        lastAppliedAction: state.lastAppliedAction,
         errorMessage:
             'La operación sigue pendiente de aplicación (${operation.id}). Pulsa "Verificar estado" para consultar su progreso.',
         pendingOperationId: currentAttempt.operationId,
@@ -308,7 +334,9 @@ class ModerationDecisionNotifier extends Notifier<ModerationDecisionState> {
     final applied = operation.result;
     if (applied == null) {
       _lastAttempt = null;
-      state = const ModerationDecisionState(
+      state = ModerationDecisionState(
+        resolvedMaterial: state.resolvedMaterial,
+        lastAppliedAction: state.lastAppliedAction,
         errorMessage: 'Respuesta inválida de Quality: la operación figura aplicada pero no incluye el estado resultante del material.',
       );
       return null;
@@ -319,7 +347,10 @@ class ModerationDecisionNotifier extends Notifier<ModerationDecisionState> {
 
     if (_isStaleSession(requestSession)) return null;
 
-    state = ModerationDecisionState(resolvedMaterial: applied);
+    state = ModerationDecisionState(
+      resolvedMaterial: applied,
+      lastAppliedAction: operation.action,
+    );
     return applied;
   }
 
@@ -339,6 +370,8 @@ class ModerationDecisionNotifier extends Notifier<ModerationDecisionState> {
 
     final keptOperationId = isStale ? null : _lastAttempt?.operationId;
     state = ModerationDecisionState(
+      resolvedMaterial: state.resolvedMaterial,
+      lastAppliedAction: state.lastAppliedAction,
       errorMessage: _mapErrorMessage(error, isStale: isStale),
       isStaleConflict: isStale,
       pendingOperationId: keptOperationId,
@@ -352,6 +385,7 @@ class ModerationDecisionNotifier extends Notifier<ModerationDecisionState> {
     if (state.isSubmitting) return;
     state = ModerationDecisionState(
       resolvedMaterial: state.resolvedMaterial,
+      lastAppliedAction: state.lastAppliedAction,
       pendingOperationId: state.pendingOperationId,
       pendingAction: state.pendingAction,
       pendingIdempotencyKey: state.pendingIdempotencyKey,
@@ -368,6 +402,7 @@ class ModerationDecisionNotifier extends Notifier<ModerationDecisionState> {
       final normalizedCode = error.errorCode?.trim().toUpperCase();
       return error.statusCode == 409 ||
           normalizedCode == 'STALE_REVISION' ||
+          normalizedCode == 'INVALID_TRANSITION' ||
           normalizedCode == 'CONFLICT' ||
           normalizedCode == 'ALREADY_RESOLVED';
     }
@@ -379,13 +414,18 @@ class ModerationDecisionNotifier extends Notifier<ModerationDecisionState> {
 
   String _mapErrorMessage(Object error, {required bool isStale}) {
     if (isStale) {
-      return 'Otro moderador ya resolvió este material. Se refrescó la información.';
+      return 'El estado o revisión del material cambió en el servidor. Se refrescó la información.';
     }
     if (error is QualityApiException) {
+      final normalizedCode = error.errorCode?.trim().toUpperCase();
+      if (normalizedCode == 'SELF_REVIEW_FORBIDDEN') {
+        return 'No puedes moderar ni verificar un material subido por tu propia cuenta.';
+      }
       return switch (error.statusCode) {
         400 => error.message,
         401 => 'Tu sesión expiró. Vuelve a iniciar sesión para moderar.',
-        403 => 'No tienes permisos para resolver este material.',
+        403 =>
+          'No tienes permisos para ejecutar esta acción sobre el material.',
         404 => 'El material ya no está disponible para moderación.',
         502 || 503 =>
           'El servicio de moderación no está disponible. Intenta nuevamente.',
@@ -395,7 +435,8 @@ class ModerationDecisionNotifier extends Notifier<ModerationDecisionState> {
     if (error is ApiException) {
       return switch (error.statusCode) {
         401 => 'Tu sesión expiró. Vuelve a iniciar sesión para moderar.',
-        403 => 'No tienes permisos para resolver este material.',
+        403 =>
+          'No tienes permisos para ejecutar esta acción sobre el material.',
         404 => 'El material ya no está disponible para moderación.',
         502 || 503 =>
           'El servicio de moderación no está disponible. Intenta nuevamente.',

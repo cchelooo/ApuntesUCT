@@ -1,6 +1,6 @@
 import '../../../materials/domain/models/material_version.dart';
 
-/// Detalle privado de un material en cola de moderación (#410 / #411).
+/// Detalle privado de un material en cola de moderación (#410 / #411 / #421).
 class ModerationMaterialDetail {
   final String? reviewId;
   final String materialId;
@@ -51,7 +51,15 @@ class ModerationMaterialDetail {
   }) : tags = List.unmodifiable(tags),
        versions = List.unmodifiable(versions);
 
-  bool get isPendingReview => status.trim().toUpperCase() == 'PENDING_REVIEW';
+  String get normalizedStatus => status.trim().toUpperCase();
+
+  bool get isPendingReview => normalizedStatus == 'PENDING_REVIEW';
+
+  bool get isPublished => normalizedStatus == 'PUBLISHED';
+
+  bool get canVerify => isPublished && !verified;
+
+  bool get canRevokeVerification => isPublished && verified;
 
   bool get isExternalLink => materialType.trim().toUpperCase() == 'LINK';
 
