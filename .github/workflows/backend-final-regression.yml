@@ -1,0 +1,53 @@
+name: Backend final regression
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'backend/**'
+      - 'deploy/testing/**'
+      - 'deploy/kubero/minio.Dockerfile'
+      - '.github/workflows/backend-final-regression.yml'
+permissions:
+  contents: read
+concurrency:
+  group: backend-regression-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - run: npm ci
+        working-directory: backend
+      - name: Start disposable PostgreSQL and MinIO
+        run: docker compose -p backend-regression -f deploy/testing/regression.compose.yml up -d --build --wait
+      - name: Run all backend regression suites
+        working-directory: backend
+        env:
+          REGRESSION_TEST_AUTH_DATABASE_URL: postgresql://regression:regression-disposable@127.0.0.1:55432/auth_db
+          REGRESSION_TEST_MATERIAL_DATABASE_URL: postgresql://regression:regression-disposable@127.0.0.1:55432/material_db
+          REGRESSION_TEST_QUALITY_DATABASE_URL: postgresql://regression:regression-disposable@127.0.0.1:55432/quality_db
+          REGRESSION_TEST_CATALOG_DATABASE_URL: postgresql://regression:regression-disposable@127.0.0.1:55432/catalog_db
+          REGRESSION_MINIO_ENDPOINT: 127.0.0.1
+          REGRESSION_MINIO_PORT: '59000'
+          REGRESSION_MINIO_ACCESS_KEY: regression-minio
+          REGRESSION_MINIO_SECRET_KEY: regression-minio-disposable
+        run: npm run test:regression
+      - name: Remove disposable services
+        if: ${{ always() }}
+        run: docker compose -p backend-regression -f deploy/testing/regression.compose.yml down -v --remove-orphans
+      - name: Upload execution evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-final-regression
+          path: backend/regression-results/
+          if-no-files-found: warn
+          retention-days: 14
