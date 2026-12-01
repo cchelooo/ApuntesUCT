@@ -172,15 +172,31 @@ async function main() {
   );
   for (let n = 0; n < 30; n++) {
     try {
-      docker("exec", pgName, "pg_isready", "-U", "qa", "-d", "qa");
+      // El servidor temporal de inicialización solo escucha por socket Unix.
+      docker(
+        "exec",
+        pgName,
+        "pg_isready",
+        "-h",
+        "127.0.0.1",
+        "-U",
+        "qa",
+        "-d",
+        "qa",
+      );
       break;
-    } catch {
+    } catch (error) {
+      if (n === 29) throw error;
       await pause(500);
     }
   }
+  // Quality exige una base propia llamada quality_db.
+  docker("exec", pgName, "createdb", "-U", "qa", "quality_db");
   const db = (schema) =>
-    `postgresql://qa:qa-disposable@127.0.0.1:${pgPort}/qa?schema=${schema}`;
-  for (const service of ["auth", "catalog", "material"]) {
+    schema === "quality"
+      ? `postgresql://qa:qa-disposable@127.0.0.1:${pgPort}/quality_db`
+      : `postgresql://qa:qa-disposable@127.0.0.1:${pgPort}/qa?schema=${schema}`;
+  for (const service of ["auth", "catalog", "material", "quality"]) {
     const migrationFd = fs.openSync(
       path.join(out, `migrate-${service}.log`),
       "w",
@@ -237,6 +253,7 @@ async function main() {
     "catalog",
     "material",
     "search",
+    "quality",
     "web",
   ])
     ports[name] = await freePort();
@@ -259,7 +276,14 @@ async function main() {
     JWT_AUDIENCE: audience,
     MATERIAL_LOCAL_AUTHOR_ENABLED: "false",
   };
-  for (const service of ["auth", "catalog", "material", "search", "gateway"]) {
+  for (const service of [
+    "auth",
+    "catalog",
+    "material",
+    "quality",
+    "search",
+    "gateway",
+  ]) {
     const folder = service === "gateway" ? "api-gateway" : `${service}-service`;
     const entry = fs.existsSync(path.join(backend, folder, "dist/main.js"))
       ? "dist/main.js"
@@ -285,16 +309,27 @@ async function main() {
         MINIO_ACCESS_KEY: "qa-minio",
         MINIO_SECRET_KEY: "qa-disposable-minio",
       });
+    if (service === "quality")
+      Object.assign(env, {
+        QUALITY_MODERATION_ENABLED: "false",
+        QUALITY_FAVORITES_AUTH_URL: origin("auth"),
+        QUALITY_FAVORITES_MATERIAL_URL: origin("material"),
+        QUALITY_RATINGS_AUTH_URL: origin("auth"),
+        QUALITY_RATINGS_MATERIAL_URL: origin("material"),
+        QUALITY_REPORTS_AUTH_URL: origin("auth"),
+        QUALITY_REPORTS_MATERIAL_URL: origin("material"),
+      });
     if (["search", "gateway"].includes(service))
       Object.assign(env, {
         AUTH_SERVICE_URL: origin("auth"),
         CATALOG_SERVICE_URL: origin("catalog"),
         MATERIAL_SERVICE_URL: origin("material"),
         SEARCH_SERVICE_URL: origin("search"),
+        QUALITY_SERVICE_URL: origin("quality"),
       });
     start(service, process.execPath, [entry], path.join(backend, folder), env);
     report.health[service] = await ready(
-      `${origin(service)}${service === "catalog" ? "/health" : "/api/v1/health"}`,
+      `${origin(service)}${["catalog", "quality"].includes(service) ? "/health" : "/api/v1/health"}`,
     );
   }
   const registration = await fetch(`${gateway}/auth/register`, {
@@ -344,7 +379,10 @@ async function main() {
     });
   });
   page.on("pageerror", (e) => report.pageErrors.push(e.message));
+  const requestFlows = new WeakMap();
+  const requestStatuses = new WeakMap();
   page.on("request", (r) => {
+    requestFlows.set(r, currentFlow);
     if (["fetch", "xhr"].includes(r.resourceType()))
       report.requests.push({
         flow: currentFlow,
@@ -355,14 +393,18 @@ async function main() {
   page.on("requestfailed", (r) => {
     if (["fetch", "xhr"].includes(r.resourceType()))
       report.failedRequests.push({
+        flow: requestFlows.get(r),
+        responseStatus: requestStatuses.get(r),
+        method: r.method(),
         url: r.url(),
         error: r.failure()?.errorText,
       });
   });
   page.on("response", (r) => {
+    requestStatuses.set(r.request(), r.status());
     if (["fetch", "xhr"].includes(r.request().resourceType()))
       report.network.push({
-        flow: currentFlow,
+        flow: requestFlows.get(r.request()),
         method: r.request().method(),
         url: r.url(),
         status: r.status(),
@@ -455,7 +497,7 @@ async function main() {
     .join("")}trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
   const pdf = Buffer.from(pdfText);
   fs.writeFileSync(path.join(out, "fixture.pdf"), pdf);
-  let materialId;
+  let materialId, missingMaterialId;
   await flow("subida", async () => {
     // S3-07 mantiene la sesión en memoria: navegar mediante React Router.
     // page.goto recargaría la aplicación y volvería al login correctamente.
@@ -550,6 +592,53 @@ async function main() {
     assert.equal((await r.json()).id, materialId);
     await page.getByRole("heading", { name: title, exact: true }).waitFor();
     return { http: 200, materialId };
+  });
+  await flow("calidad-favoritos", async () => {
+    await page
+      .getByText("Aún no hay calificaciones para este material.", {
+        exact: true,
+      })
+      .waitFor();
+    await page
+      .getByText("No puedes calificar tu propio material.", { exact: true })
+      .waitFor();
+    const favoritePath = `/quality/materials/${materialId}/favorite`;
+    const favorites = () => apiResponse("/quality/favorites/me?");
+    await page
+      .getByRole("button", { name: "Agregar a favoritos", exact: true })
+      .waitFor();
+    const added = apiResponse(favoritePath, "PUT");
+    const afterAdd = favorites();
+    await page
+      .getByRole("button", { name: "Agregar a favoritos", exact: true })
+      .click();
+    assert.equal((await added).status(), 201);
+    const saved = await afterAdd;
+    assert.equal(saved.status(), 200);
+    assert.ok(
+      (await saved.json()).items.some((item) => item.materialId === materialId),
+    );
+    await page
+      .getByText("Material agregado a favoritos.", { exact: true })
+      .waitFor();
+    const removed = apiResponse(favoritePath, "DELETE");
+    const afterRemove = favorites();
+    await page
+      .getByRole("button", { name: "Quitar de favoritos", exact: true })
+      .click();
+    assert.equal((await removed).status(), 204);
+    const remaining = await afterRemove;
+    assert.equal(remaining.status(), 200);
+    assert.ok(
+      !(await remaining.json()).items.some(
+        (item) => item.materialId === materialId,
+      ),
+    );
+    await page
+      .getByText("Material quitado de favoritos.", { exact: true })
+      .waitFor();
+    assert.equal(await page.getByRole("alert").count(), 0);
+    return { materialId, added: 201, removed: 204, persistedReads: true };
   });
   await flow("descarga", async () => {
     const res = apiResponse(`/materials/${materialId}/download`);
@@ -681,6 +770,7 @@ async function main() {
     });
     await flow("detalle-404", async () => {
       const missingId = randomUUID();
+      missingMaterialId = missingId;
       const response = apiResponse(`/materials/${missingId}`);
       await page.goto(`${web}/material/${missingId}`);
       assert.equal((await response).status(), 404);
@@ -702,36 +792,39 @@ async function main() {
     });
   }
   assert.equal(report.pageErrors.length, 0);
+  const expectedResponse = (r) =>
+    (r.status >= 200 && r.status < 300) ||
+    (process.env.QA_MATERIAL_NAVIGATION === "1" &&
+      r.method === "GET" &&
+      r.status === 404 &&
+      ((r.flow === "descarga-404" &&
+        new URL(r.url).origin === origin("gateway") &&
+        new URL(r.url).pathname ===
+          `/api/v1/materials/${materialId}/download`) ||
+        (r.flow === "detalle-404" &&
+          r.url === `${gateway}/materials/${missingMaterialId}`)));
   assert.ok(
-    report.network.every(
-      (r) =>
-        (r.status >= 200 && r.status < 300) ||
-        (process.env.QA_MATERIAL_NAVIGATION === "1" &&
-          ["descarga-404", "detalle-404"].includes(r.flow) &&
-          r.status === 404) ||
-        (process.env.QA_MATERIAL_NAVIGATION === "1" &&
-          r.status === 502 &&
-          new URL(r.url).pathname.startsWith("/api/v1/quality/")),
-    ),
-    "No debe haber errores HTTP fuera de los 404 previstos y Quality Service ausente",
+    report.network.every(expectedResponse),
+    "No debe haber errores HTTP fuera de los escenarios 404 esperados",
   );
-  // React StrictMode cancela consultas del primer montaje; admitirlas solo si
-  // la misma URL terminó con éxito o con un error esperado por este fixture.
+  // StrictMode puede cancelar GET del primer montaje. La misma consulta debe
+  // completar en el mismo escenario. Chromium también puede emitir ABORTED
+  // al cerrar el cuerpo vacío de DELETE 204, ya confirmado por el servidor.
+  // Ningún 502 de Quality es aceptable.
   assert.ok(
     report.failedRequests.every(
       (r) =>
+        (r.method === "GET" ||
+          (r.method === "DELETE" &&
+            r.responseStatus === 204 &&
+            r.url === `${gateway}/quality/materials/${materialId}/favorite`)) &&
         r.error === "net::ERR_ABORTED" &&
         report.network.some(
           (completed) =>
             completed.url === r.url &&
-            ((completed.status >= 200 && completed.status < 300) ||
-              (process.env.QA_MATERIAL_NAVIGATION === "1" &&
-                ((["descarga-404", "detalle-404"].includes(completed.flow) &&
-                  completed.status === 404) ||
-                  (completed.status === 502 &&
-                    new URL(completed.url).pathname.startsWith(
-                      "/api/v1/quality/",
-                    ))))),
+            completed.method === r.method &&
+            completed.flow === r.flow &&
+            expectedResponse(completed),
         ),
     ),
     "Peticiones fallidas sin recuperación",
