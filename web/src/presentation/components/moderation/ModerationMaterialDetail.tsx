@@ -10,6 +10,7 @@ interface ModerationMaterialDetailProps {
   downloadVersion: (
     version: ModerationVersion
   ) => Promise<ModerationFileDownload>;
+  actionsDisabled?: boolean;
 }
 
 function formatDate(value: string): string {
@@ -31,6 +32,7 @@ function isHttpLink(value: string): boolean {
 export function ModerationMaterialDetail({
   material,
   downloadVersion,
+  actionsDisabled = false,
 }: ModerationMaterialDetailProps) {
   return (
     <section
@@ -118,6 +120,7 @@ export function ModerationMaterialDetail({
                 <ModerationVersionDownloadButton
                   version={version}
                   download={downloadVersion}
+                  disabled={actionsDisabled}
                 />
               </li>
             ))}

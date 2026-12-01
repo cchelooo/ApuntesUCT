@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   downloadModerationVersion,
   fetchModerationMaterial,
+  fetchModerationOperation,
   fetchModerationQueue,
   ModerationRequestError,
   submitModerationDecision,
@@ -150,6 +151,73 @@ describe('Moderation API contract', () => {
         reason: 'Contenido inapropiado',
       })
     );
+  });
+
+  it('consulta el estado de una operación con bearer y valida su resultado', async () => {
+    vi.mocked(window.fetch)
+      .mockResolvedValueOnce({
+        ok: true,
+        json: () =>
+          Promise.resolve({
+            id: '00000006-1111-4111-8111-111111111111',
+            materialId,
+            actorId: '00000005-1111-4111-8111-111111111111',
+            action: 'APPROVE',
+            reason: null,
+            expectedRevision: 4,
+            state: 'PENDING_APPLICATION',
+            result: null,
+            failure: null,
+            createdAt: '2026-01-01T10:00:00Z',
+            updatedAt: '2026-01-01T10:00:00Z',
+          }),
+      } as unknown as Response)
+      .mockResolvedValueOnce({
+        ok: true,
+        json: () =>
+          Promise.resolve({
+            id: '00000006-1111-4111-8111-111111111111',
+            materialId,
+            actorId: '00000005-1111-4111-8111-111111111111',
+            action: 'APPROVE',
+            reason: null,
+            expectedRevision: 4,
+            state: 'APPLIED',
+            result: {
+              materialId,
+              status: 'PUBLISHED',
+              verified: false,
+              revision: 5,
+            },
+            failure: null,
+            createdAt: '2026-01-01T10:00:00Z',
+            updatedAt: '2026-01-01T10:00:01Z',
+          }),
+      } as unknown as Response);
+
+    const request = {
+      operationId: '00000006-1111-4111-8111-111111111111',
+      materialId,
+      action: 'APPROVE' as const,
+      accessToken: 'session-token',
+      role: 'MODERATOR',
+    };
+    expect(await fetchModerationOperation(request)).toMatchObject({
+      operationId: request.operationId,
+      state: 'PENDING_APPLICATION',
+      result: null,
+    });
+    expect(await fetchModerationOperation(request)).toMatchObject({
+      operationId: request.operationId,
+      state: 'APPLIED',
+      result: { status: 'PUBLISHED' },
+    });
+    expect(vi.mocked(window.fetch).mock.calls[0][0]).toBe(
+      `https://gateway.test/api/v1/quality/moderation/operations/${request.operationId}`
+    );
+    expect(vi.mocked(window.fetch).mock.calls[0][1]?.headers).toEqual({
+      Authorization: 'Bearer session-token',
+    });
   });
 
   it('consulta la cola y el detalle usando los DTO privados de moderación', async () => {

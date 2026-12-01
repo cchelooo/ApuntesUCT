@@ -1,11 +1,14 @@
 import { getApiBaseUrl } from '../apiBaseUrl';
 import { canModerate } from '../../domain/moderation/moderation';
 import type {
+  ModerationAction,
   ModerationDecision,
   ModerationDecisionReceipt,
   ModerationFileDownload,
   ModerationMaterial,
   ModerationMaterialPage,
+  ModerationOperation,
+  ModerationOperationRequest,
   ModerationOperationState,
   ModerationVersion,
 } from '../../domain/moderation/moderation';
@@ -24,6 +27,10 @@ function isOperationState(value: unknown): value is ModerationOperationState {
   return (
     value === 'PENDING_APPLICATION' || value === 'APPLIED' || value === 'FAILED'
   );
+}
+
+function isModerationAction(value: unknown): value is ModerationAction {
+  return value === 'APPROVE' || value === 'REJECT';
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -80,6 +87,32 @@ function isModerationMaterialPage(
     Number.isInteger(value.total) &&
     Number(value.total) >= 0 &&
     value.items.every(isModerationMaterial)
+  );
+}
+
+function isModerationResult(
+  value: unknown,
+  materialId: string,
+  action: ModerationOperationRequest['action']
+): value is NonNullable<ModerationOperation['result']> {
+  return (
+    isRecord(value) &&
+    value.materialId === materialId &&
+    value.status === (action === 'APPROVE' ? 'PUBLISHED' : 'REJECTED') &&
+    typeof value.verified === 'boolean' &&
+    Number.isInteger(value.revision) &&
+    Number(value.revision) >= 1
+  );
+}
+
+function isModerationFailure(
+  value: unknown
+): value is NonNullable<ModerationOperation['failure']> {
+  return (
+    isRecord(value) &&
+    Number.isInteger(value.statusCode) &&
+    typeof value.code === 'string' &&
+    typeof value.message === 'string'
   );
 }
 
@@ -141,26 +174,16 @@ export async function submitModerationDecision(
     );
   }
 
-  const expectedStatus =
-    decision.action === 'APPROVE' ? 'PUBLISHED' : 'REJECTED';
-  const validResult =
-    isRecord(body.result) &&
-    body.result.materialId === decision.materialId &&
-    body.result.status === expectedStatus &&
-    typeof body.result.verified === 'boolean' &&
-    Number.isInteger(body.result.revision) &&
-    Number(body.result.revision) >= 1;
-  const validFailure =
-    isRecord(body.failure) &&
-    Number.isInteger(body.failure.statusCode) &&
-    typeof body.failure.code === 'string' &&
-    typeof body.failure.message === 'string';
   const validReceipt =
     (body.state === 'PENDING_APPLICATION' &&
       body.result === null &&
       body.failure === null) ||
-    (body.state === 'APPLIED' && validResult && body.failure === null) ||
-    (body.state === 'FAILED' && body.result === null && validFailure);
+    (body.state === 'APPLIED' &&
+      isModerationResult(body.result, decision.materialId, decision.action) &&
+      body.failure === null) ||
+    (body.state === 'FAILED' &&
+      body.result === null &&
+      isModerationFailure(body.failure));
   if (!validReceipt) {
     throw new ModerationRequestError(
       502,
@@ -174,6 +197,91 @@ export async function submitModerationDecision(
     operationId: body.id,
     result: body.result,
     failure: body.failure,
+  };
+}
+
+export async function fetchModerationOperation(
+  request: ModerationOperationRequest,
+  signal?: AbortSignal
+): Promise<ModerationOperation> {
+  assertCanModerate(request.role);
+  const response = await fetch(
+    `${getApiBaseUrl()}/quality/moderation/operations/${encodeURIComponent(request.operationId)}`,
+    {
+      headers: { Authorization: `Bearer ${request.accessToken}` },
+      signal,
+    }
+  );
+  if (!response.ok) {
+    throw new ModerationRequestError(
+      response.status,
+      response.status === 403
+        ? 'No tienes permisos administrativos para consultar el estado de la decisión.'
+        : `No fue posible consultar el estado de la decisión (HTTP ${response.status}).`
+    );
+  }
+
+  const body: unknown = await response.json();
+  if (
+    !isRecord(body) ||
+    body.id !== request.operationId ||
+    body.materialId !== request.materialId ||
+    !isModerationAction(body.action) ||
+    body.action !== request.action ||
+    typeof body.actorId !== 'string' ||
+    (typeof body.reason !== 'string' && body.reason !== null) ||
+    !Number.isInteger(body.expectedRevision) ||
+    Number(body.expectedRevision) < 1 ||
+    typeof body.createdAt !== 'string' ||
+    typeof body.updatedAt !== 'string' ||
+    !isOperationState(body.state)
+  ) {
+    throw new ModerationRequestError(
+      502,
+      'El estado de moderación no tiene el formato esperado.'
+    );
+  }
+
+  let result: ModerationOperation['result'] = null;
+  let failure: ModerationOperation['failure'] = null;
+  if (body.state === 'PENDING_APPLICATION') {
+    if (body.result !== null || body.failure !== null) {
+      throw new ModerationRequestError(
+        502,
+        'El estado pendiente contiene un resultado no válido.'
+      );
+    }
+  } else if (body.state === 'APPLIED') {
+    if (!isModerationResult(body.result, request.materialId, request.action)) {
+      throw new ModerationRequestError(
+        502,
+        'El resultado aplicado no coincide con la decisión solicitada.'
+      );
+    }
+    if (body.failure !== null) {
+      throw new ModerationRequestError(
+        502,
+        'El resultado aplicado contiene un fallo no válido.'
+      );
+    }
+    result = body.result;
+  } else {
+    if (body.result !== null || !isModerationFailure(body.failure)) {
+      throw new ModerationRequestError(
+        502,
+        'El resultado fallido no tiene el formato esperado.'
+      );
+    }
+    failure = body.failure;
+  }
+
+  return {
+    operationId: body.id,
+    materialId: body.materialId,
+    action: body.action,
+    state: body.state,
+    result,
+    failure,
   };
 }
 

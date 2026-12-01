@@ -8,14 +8,19 @@ import {
 import {
   downloadModerationVersion,
   fetchModerationMaterial,
+  fetchModerationOperation,
   fetchModerationQueue,
   submitModerationDecision,
 } from '../../infrastructure/quality/moderationApi';
 import { ModerationPanel } from '../components/moderation/ModerationPanel';
 import { Alert } from '../components/Alert';
+import { Button } from '../components/Button';
 import { ModerationMaterialDetail } from '../components/moderation/ModerationMaterialDetail';
 
-const adapter = { submitDecision: submitModerationDecision };
+const adapter = {
+  submitDecision: submitModerationDecision,
+  getOperation: fetchModerationOperation,
+};
 
 export function ModerationPage() {
   const { session } = useSession();
@@ -147,12 +152,35 @@ export function ModerationPage() {
               <p role="status">Cargando detalle del material…</p>
             )}
             {detail.isError && (
-              <Alert variant="error" message={detail.error.message} />
+              <div className="space-y-3">
+                <Alert variant="error" message={detail.error.message} />
+                <Button
+                  type="button"
+                  variant="secondary"
+                  disabled={detail.isFetching}
+                  onClick={() => void detail.refetch()}
+                >
+                  {detail.isFetching ? 'Reintentando…' : 'Reintentar detalle'}
+                </Button>
+              </div>
             )}
             {detail.data && (
               <>
+                {!detail.isError && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    disabled={detail.isFetching}
+                    onClick={() => void detail.refetch()}
+                  >
+                    {detail.isFetching
+                      ? 'Actualizando detalle…'
+                      : 'Actualizar detalle'}
+                  </Button>
+                )}
                 <ModerationMaterialDetail
                   material={detail.data}
+                  actionsDisabled={detail.isError || detail.isFetching}
                   downloadVersion={(version) =>
                     downloadModerationVersion(
                       session.accessToken,
@@ -169,6 +197,7 @@ export function ModerationPage() {
                   accessToken={session.accessToken}
                   role={session.user.role}
                   adapter={adapter}
+                  actionsDisabled={detail.isError || detail.isFetching}
                   onDecisionApplied={(action) => {
                     setAppliedDecision({
                       materialId: detail.data!.id,

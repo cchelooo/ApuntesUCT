@@ -155,19 +155,46 @@ it('muestra la lista vacía devuelta por Quality', async () => {
 
 it('actualiza la cola tras una decisión aplicada y conserva su confirmación', async () => {
   let queueCalls = 0;
+  let operationCalls = 0;
   fetchMock.mockImplementation((input, init) => {
     if (init?.method === 'POST') {
       return Promise.resolve(
+        json(
+          {
+            id: '33333333-3333-4333-8333-333333333333',
+            state: 'PENDING_APPLICATION',
+            result: null,
+            failure: null,
+          },
+          202
+        )
+      );
+    }
+    if (
+      String(input).endsWith('/operations/33333333-3333-4333-8333-333333333333')
+    ) {
+      operationCalls += 1;
+      return Promise.resolve(
         json({
           id: '33333333-3333-4333-8333-333333333333',
-          state: 'APPLIED',
-          result: {
-            materialId,
-            status: 'PUBLISHED',
-            verified: false,
-            revision: 8,
-          },
+          materialId,
+          actorId: '22222222-2222-4222-8222-222222222222',
+          action: 'APPROVE',
+          reason: null,
+          expectedRevision: 7,
+          state: operationCalls === 1 ? 'PENDING_APPLICATION' : 'APPLIED',
+          result:
+            operationCalls === 1
+              ? null
+              : {
+                  materialId,
+                  status: 'PUBLISHED',
+                  verified: false,
+                  revision: 8,
+                },
           failure: null,
+          createdAt: '2026-01-03T10:00:00Z',
+          updatedAt: '2026-01-03T10:00:00Z',
         })
       );
     }
@@ -189,11 +216,120 @@ it('actualiza la cola tras una decisión aplicada y conserva su confirmación', 
   await userEvent.click(await screen.findByRole('button', { name: 'Aprobar' }));
 
   expect(
-    await screen.findByText('Material aprobado y retirado de los pendientes.')
+    await screen.findByText(
+      'Material aprobado y retirado de los pendientes.',
+      {},
+      { timeout: 5000 }
+    )
   ).toBeInTheDocument();
+  expect(operationCalls).toBe(2);
   expect(
     screen.queryByRole('button', { name: 'Aprobar' })
   ).not.toBeInTheDocument();
+});
+
+it.each([403, 'network'] as const)(
+  'bloquea las acciones ante error de recarga del detalle (%s) hasta recuperar',
+  async (failure) => {
+    let detailCalls = 0;
+    fetchMock.mockImplementation((input, init) => {
+      const url = String(input);
+      if (init?.method === 'POST') return Promise.resolve(json({}, 500));
+      if (url.endsWith(`/materials/${materialId}`)) {
+        detailCalls += 1;
+        if (detailCalls === 2) {
+          return failure === 'network'
+            ? Promise.reject(new TypeError('Fallo de red'))
+            : Promise.resolve(json({}, 403));
+        }
+        return Promise.resolve(json(pendingMaterial));
+      }
+      if (url.endsWith('/download')) {
+        return Promise.resolve(
+          new Response('private file', {
+            status: 200,
+            headers: {
+              'Content-Disposition': 'attachment; filename="calculo.pdf"',
+            },
+          })
+        );
+      }
+      return Promise.resolve(
+        json({ items: [pendingMaterial], page: 1, pageSize: 20, total: 1 })
+      );
+    });
+    mount('MODERATOR');
+
+    await screen.findByRole('button', { name: 'Aprobar' });
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Actualizar detalle' })
+    );
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      failure === 'network'
+        ? 'Fallo de red'
+        : 'No tienes permisos administrativos'
+    );
+    expect(
+      screen.getByRole('button', { name: 'Reintentar detalle' })
+    ).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Aprobar' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Rechazar' })).toBeDisabled();
+    expect(
+      screen.getByRole('button', { name: 'Descargar calculo.pdf' })
+    ).toBeDisabled();
+
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Reintentar detalle' })
+    );
+    await screen.findByRole('button', { name: 'Actualizar detalle' });
+    expect(screen.getByRole('button', { name: 'Aprobar' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Rechazar' })).toBeEnabled();
+    expect(
+      screen.getByRole('button', { name: 'Descargar calculo.pdf' })
+    ).toBeEnabled();
+  }
+);
+
+it('mantiene bloqueadas las acciones si el reintento del detalle vuelve a responder 403', async () => {
+  let detailCalls = 0;
+  fetchMock.mockImplementation((input) => {
+    const url = String(input);
+    if (url.endsWith(`/materials/${materialId}`)) {
+      detailCalls += 1;
+      return Promise.resolve(
+        detailCalls === 1 ? json(pendingMaterial) : json({}, 403)
+      );
+    }
+    return Promise.resolve(
+      json({ items: [pendingMaterial], page: 1, pageSize: 20, total: 1 })
+    );
+  });
+  mount('ADMIN');
+
+  await screen.findByRole('button', { name: 'Aprobar' });
+  await userEvent.click(
+    screen.getByRole('button', { name: 'Actualizar detalle' })
+  );
+  await screen.findByRole('button', { name: 'Reintentar detalle' });
+  await userEvent.click(
+    screen.getByRole('button', { name: 'Reintentar detalle' })
+  );
+
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'No tienes permisos administrativos'
+  );
+  expect(screen.getByRole('button', { name: 'Aprobar' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Rechazar' })).toBeDisabled();
+  expect(
+    screen.getByRole('button', { name: 'Descargar calculo.pdf' })
+  ).toBeDisabled();
+  expect(
+    screen.queryByText(/Material (aprobado|rechazado)\./)
+  ).not.toBeInTheDocument();
+  expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(
+    false
+  );
 });
 
 it.each([403, 500])(
@@ -211,21 +347,56 @@ it.each([403, 500])(
 it.each(['APPROVE', 'REJECT'] as const)(
   'envía %s con revisión del backend, muestra carga y distingue 202 de aplicado',
   async (action) => {
-    let finish!: (response: Response) => void;
+    let operationCalls = 0;
+    const operationId = '33333333-3333-4333-8333-333333333333';
+    const operationResponse = () => {
+      operationCalls += 1;
+      return json({
+        id: operationId,
+        materialId,
+        actorId: '22222222-2222-4222-8222-222222222222',
+        action,
+        reason: action === 'REJECT' ? 'Contenido incorrecto' : null,
+        expectedRevision: 7,
+        state: operationCalls === 1 ? 'PENDING_APPLICATION' : 'APPLIED',
+        result:
+          operationCalls === 1
+            ? null
+            : {
+                materialId,
+                status: action === 'APPROVE' ? 'PUBLISHED' : 'REJECTED',
+                verified: false,
+                revision: 8,
+              },
+        failure: null,
+        createdAt: '2026-01-03T10:00:00Z',
+        updatedAt: '2026-01-03T10:00:00Z',
+      });
+    };
     fetchMock.mockImplementation((input, init) =>
       init?.method === 'POST'
-        ? new Promise<Response>((resolve) => {
-            finish = resolve;
-          })
+        ? Promise.resolve(
+            json(
+              {
+                id: operationId,
+                state: 'PENDING_APPLICATION',
+                result: null,
+                failure: null,
+              },
+              202
+            )
+          )
         : Promise.resolve(
             String(input).endsWith(`/materials/${materialId}`)
               ? json(pendingMaterial)
-              : json({
-                  items: [pendingMaterial],
-                  page: 1,
-                  pageSize: 20,
-                  total: 1,
-                })
+              : String(input).endsWith(`/operations/${operationId}`)
+                ? operationResponse()
+                : json({
+                    items: [pendingMaterial],
+                    page: 1,
+                    pageSize: 20,
+                    total: 1,
+                  })
           )
     );
     mount('MODERATOR');
@@ -244,7 +415,7 @@ it.each(['APPROVE', 'REJECT'] as const)(
       })
     );
     expect(
-      screen.getByRole('button', { name: 'Procesando...' })
+      screen.getByRole('button', { name: 'Decisión en curso...' })
     ).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Rechazar' })).toBeDisabled();
     const [url, init] = fetchMock.mock.calls.find(
@@ -262,51 +433,21 @@ it.each(['APPROVE', 'REJECT'] as const)(
       expectedRevision: 7,
       ...(action === 'REJECT' ? { reason: 'Contenido incorrecto' } : {}),
     });
-    finish(
-      json(
-        {
-          id: '33333333-3333-4333-8333-333333333333',
-          state: 'PENDING_APPLICATION',
-          result: null,
-          failure: null,
-        },
-        202
-      )
-    );
-    await screen.findByText(/seguirá pendiente/);
+    await screen.findByText(/Seguimiento de la decisión en curso/);
     expect(
       screen.queryByText(/Material (aprobado|rechazado)\./)
     ).not.toBeInTheDocument();
-    // Replaying the same decision preserves its key and accepts a terminal receipt.
-    await userEvent.click(
-      screen.getByRole('button', {
-        name: action === 'APPROVE' ? 'Aprobar' : 'Rechazar',
-      })
-    );
-    const writes = fetchMock.mock.calls.filter(
-      ([, options]) => options?.method === 'POST'
-    );
-    expect(writes[1][1].headers['Idempotency-Key']).toBe(
-      init.headers['Idempotency-Key']
-    );
-    finish(
-      json({
-        id: '33333333-3333-4333-8333-333333333333',
-        state: 'APPLIED',
-        result: {
-          materialId,
-          status: action === 'APPROVE' ? 'PUBLISHED' : 'REJECTED',
-          verified: false,
-          revision: 8,
-        },
-        failure: null,
-      })
-    );
     expect(
       await screen.findByText(
-        action === 'APPROVE' ? 'Material aprobado.' : 'Material rechazado.'
+        action === 'APPROVE' ? 'Material aprobado.' : 'Material rechazado.',
+        {},
+        { timeout: 5000 }
       )
     ).toBeInTheDocument();
+    expect(operationCalls).toBe(2);
+    expect(
+      fetchMock.mock.calls.filter(([, options]) => options?.method === 'POST')
+    ).toHaveLength(1);
   }
 );
 

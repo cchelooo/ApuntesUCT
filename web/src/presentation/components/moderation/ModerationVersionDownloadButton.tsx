@@ -9,11 +9,13 @@ import { Button } from '../Button';
 interface ModerationVersionDownloadButtonProps {
   version: ModerationVersion;
   download: (version: ModerationVersion) => Promise<ModerationFileDownload>;
+  disabled?: boolean;
 }
 
 export function ModerationVersionDownloadButton({
   version,
   download,
+  disabled = false,
 }: ModerationVersionDownloadButtonProps) {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -50,7 +52,7 @@ export function ModerationVersionDownloadButton({
         size="sm"
         variant="secondary"
         onClick={() => void handleDownload()}
-        disabled={isLoading}
+        disabled={disabled || isLoading}
       >
         {isLoading ? 'Descargando…' : `Descargar ${version.originalFilename}`}
       </Button>

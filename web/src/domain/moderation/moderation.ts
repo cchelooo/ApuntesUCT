@@ -58,10 +58,40 @@ export interface ModerationFileDownload {
   filename: string;
 }
 
+export interface ModerationOperationRequest {
+  operationId: string;
+  materialId: string;
+  action: ModerationAction;
+  accessToken: string;
+  role: AdministrativeRole | string;
+}
+
+export interface ModerationOperation {
+  operationId: string;
+  materialId: string;
+  action: ModerationAction;
+  state: ModerationOperationState;
+  result: {
+    materialId: string;
+    status: string;
+    verified: boolean;
+    revision: number;
+  } | null;
+  failure: {
+    statusCode: number;
+    code: string;
+    message: string;
+  } | null;
+}
+
 export interface ModerationAdapter {
   submitDecision(
     decision: ModerationDecision
   ): Promise<ModerationDecisionReceipt>;
+  getOperation(
+    request: ModerationOperationRequest,
+    signal?: AbortSignal
+  ): Promise<ModerationOperation>;
 }
 
 export function canModerate(role: unknown): role is AdministrativeRole {
