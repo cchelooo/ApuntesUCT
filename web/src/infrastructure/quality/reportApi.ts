@@ -64,7 +64,7 @@ export async function createMaterialReport(
     }
   );
 
-  if (!response.ok) {
+  if (response.status !== 200 && response.status !== 201) {
     throw new ReportRequestError(
       response.status,
       `No fue posible crear el reporte (HTTP ${response.status}).`

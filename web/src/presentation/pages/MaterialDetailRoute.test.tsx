@@ -28,6 +28,10 @@ const authorSession: LoginResponse = {
     active: true,
   },
 };
+const studentSession: LoginResponse = {
+  ...authorSession,
+  user: { ...authorSession.user, id: '44444444-4444-4444-8444-444444444444' },
+};
 const fetchMock = vi.fn();
 const originalCreateObjectURL = URL.createObjectURL;
 const originalRevokeObjectURL = URL.revokeObjectURL;
@@ -70,20 +74,69 @@ function contract(overrides: Record<string, unknown> = {}) {
   };
 }
 
-function mockApi(detail: () => Response) {
-  fetchMock.mockImplementation((input: RequestInfo | URL) => {
-    const { pathname } = new URL(String(input));
-    if (/\/materials\/[^/]+\/download$/.test(pathname)) {
-      return Promise.resolve(
-        new Response('%PDF-1.7', {
-          status: 200,
-          headers: { 'Content-Type': 'application/pdf' },
-        })
+function qualityResponse(
+  input: RequestInfo | URL,
+  init?: RequestInit
+): Response | null {
+  const { pathname } = new URL(String(input));
+  const method = (init?.method ?? 'GET').toUpperCase();
+
+  if (pathname.endsWith('/ratings/summary') && method === 'GET') {
+    return json({ materialId: MATERIAL_ID, count: 0, average: null });
+  }
+  if (pathname.endsWith('/ratings/me')) {
+    if (method === 'GET') return json({ message: 'Sin calificación' }, 404);
+    if (method === 'PUT') {
+      const request = JSON.parse(String(init?.body)) as { score: number };
+      return json(
+        {
+          id: '88888888-8888-4888-8888-888888888888',
+          materialId: MATERIAL_ID,
+          score: request.score,
+        },
+        201
       );
     }
-    if (/\/materials\/[^/]+$/.test(pathname)) return Promise.resolve(detail());
-    return Promise.resolve(json([]));
-  });
+  }
+  if (pathname.endsWith('/favorites/me') && method === 'GET') {
+    return json({ items: [], page: 1, pageSize: 100, total: 0 });
+  }
+  if (pathname.endsWith('/favorite')) {
+    if (method === 'DELETE') return new Response(null, { status: 204 });
+    if (method === 'PUT') {
+      return json(
+        {
+          id: '99999999-9999-4999-8999-999999999999',
+          materialId: MATERIAL_ID,
+          createdAt: '2026-11-30T12:00:00.000Z',
+          available: true,
+        },
+        201
+      );
+    }
+  }
+  return null;
+}
+
+function mockApi(detail: () => Response) {
+  fetchMock.mockImplementation(
+    (input: RequestInfo | URL, init?: RequestInit) => {
+      const { pathname } = new URL(String(input));
+      const quality = qualityResponse(input, init);
+      if (quality) return Promise.resolve(quality);
+      if (/\/materials\/[^/]+\/download$/.test(pathname)) {
+        return Promise.resolve(
+          new Response('%PDF-1.7', {
+            status: 200,
+            headers: { 'Content-Type': 'application/pdf' },
+          })
+        );
+      }
+      if (/\/materials\/[^/]+$/.test(pathname))
+        return Promise.resolve(detail());
+      return Promise.resolve(json([]));
+    }
+  );
 }
 
 function callsTo(suffix: RegExp): string[] {
@@ -284,23 +337,27 @@ describe('versionado de materiales', () => {
   it('sube solo file, evita duplicados y vuelve a consultar el historial', async () => {
     let uploaded = false;
     let finish!: (response: Response) => void;
-    fetchMock.mockImplementation((input: RequestInfo | URL) => {
-      const path = new URL(String(input)).pathname;
-      if (path.endsWith('/versions'))
-        return new Promise<Response>((resolve) => {
-          finish = resolve;
-        });
-      if (path.endsWith(MATERIAL_ID))
-        return Promise.resolve(
-          json(
-            contract({
-              versions: uploaded ? [v2, v1] : [v1],
-              currentVersion: uploaded ? v2 : v1,
-            })
-          )
-        );
-      return Promise.resolve(json([]));
-    });
+    fetchMock.mockImplementation(
+      (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = new URL(String(input)).pathname;
+        const quality = qualityResponse(input, init);
+        if (quality) return Promise.resolve(quality);
+        if (path.endsWith('/versions'))
+          return new Promise<Response>((resolve) => {
+            finish = resolve;
+          });
+        if (path.endsWith(MATERIAL_ID))
+          return Promise.resolve(
+            json(
+              contract({
+                versions: uploaded ? [v2, v1] : [v1],
+                currentVersion: uploaded ? v2 : v1,
+              })
+            )
+          );
+        return Promise.resolve(json([]));
+      }
+    );
     const input = await openForm();
     await userEvent.upload(
       input,
@@ -354,16 +411,20 @@ describe('versionado de materiales', () => {
   it.each(['pdf', 'doc', 'docx', 'ppt', 'pptx'])(
     'permite %s y el límite exacto de 15 MiB',
     async (extension) => {
-      fetchMock.mockImplementation((input: RequestInfo | URL) => {
-        const path = new URL(String(input)).pathname;
-        return Promise.resolve(
-          path.endsWith('/versions')
-            ? json(v2, 201)
-            : path.endsWith(MATERIAL_ID)
-              ? json(contract())
-              : json([])
-        );
-      });
+      fetchMock.mockImplementation(
+        (input: RequestInfo | URL, init?: RequestInit) => {
+          const path = new URL(String(input)).pathname;
+          const quality = qualityResponse(input, init);
+          if (quality) return Promise.resolve(quality);
+          return Promise.resolve(
+            path.endsWith('/versions')
+              ? json(v2, 201)
+              : path.endsWith(MATERIAL_ID)
+                ? json(contract())
+                : json([])
+          );
+        }
+      );
       const input = await openForm();
       const file = new File(['contenido'], `apunte.${extension}`);
       Object.defineProperty(file, 'size', { value: 15 * 1024 * 1024 });
@@ -381,16 +442,20 @@ describe('versionado de materiales', () => {
   it.each([400, 401, 403, 404, 413, 415, 502])(
     'presenta error HTTP %s sin confirmar éxito',
     async (status) => {
-      fetchMock.mockImplementation((input: RequestInfo | URL) => {
-        const path = new URL(String(input)).pathname;
-        return Promise.resolve(
-          path.endsWith('/versions')
-            ? json({}, status)
-            : path.endsWith(MATERIAL_ID)
-              ? json(contract())
-              : json([])
-        );
-      });
+      fetchMock.mockImplementation(
+        (input: RequestInfo | URL, init?: RequestInit) => {
+          const path = new URL(String(input)).pathname;
+          const quality = qualityResponse(input, init);
+          if (quality) return Promise.resolve(quality);
+          return Promise.resolve(
+            path.endsWith('/versions')
+              ? json({}, status)
+              : path.endsWith(MATERIAL_ID)
+                ? json(contract())
+                : json([])
+          );
+        }
+      );
       const input = await openForm();
       await userEvent.upload(input, new File(['pdf'], 'apunte.pdf'));
       await userEvent.click(
@@ -418,16 +483,20 @@ describe('versionado de materiales', () => {
   ])(
     'muestra el mensaje claro de error HTTP %s sin reintentar',
     async (status, expectedMessage) => {
-      fetchMock.mockImplementation((input: RequestInfo | URL) => {
-        const path = new URL(String(input)).pathname;
-        return Promise.resolve(
-          path.endsWith('/versions')
-            ? json({}, status)
-            : path.endsWith(MATERIAL_ID)
-              ? json(contract())
-              : json([])
-        );
-      });
+      fetchMock.mockImplementation(
+        (input: RequestInfo | URL, init?: RequestInit) => {
+          const path = new URL(String(input)).pathname;
+          const quality = qualityResponse(input, init);
+          if (quality) return Promise.resolve(quality);
+          return Promise.resolve(
+            path.endsWith('/versions')
+              ? json({}, status)
+              : path.endsWith(MATERIAL_ID)
+                ? json(contract())
+                : json([])
+          );
+        }
+      );
       const input = await openForm();
       await userEvent.upload(input, new File(['pdf'], 'apunte.pdf'));
       await userEvent.click(
@@ -486,22 +555,81 @@ describe('reportes y PDF desde el detalle real', () => {
     URL.revokeObjectURL = originalRevokeObjectURL;
   });
 
+  it('integra favoritos y calificaciones remotas sin afectar detalle e historial', async () => {
+    const user = userEvent.setup();
+    mockApi(() => json(contract({ versions: [contract().currentVersion] })));
+    renderRoute(`/material/${MATERIAL_ID}`, studentSession);
+
+    await screen.findByRole('heading', { name: 'Certamen 1', level: 1 });
+    expect(
+      await screen.findByText('Aún no hay calificaciones para este material.')
+    ).toBeInTheDocument();
+    expect(screen.getByText('Historial de versiones')).toBeInTheDocument();
+
+    await user.click(
+      await screen.findByRole('button', { name: 'Agregar a favoritos' })
+    );
+    expect(
+      await screen.findByText('Material agregado a favoritos.')
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole('radio', { name: '5 estrellas' }));
+    expect(
+      await screen.findByText('Tu calificación fue registrada.')
+    ).toBeInTheDocument();
+
+    const favoriteWrite = fetchMock.mock.calls.find(
+      ([input, init]) =>
+        new URL(String(input)).pathname.endsWith('/favorite') &&
+        init?.method === 'PUT'
+    );
+    expect(favoriteWrite?.[1]).toEqual({
+      method: 'PUT',
+      headers: { Authorization: 'Bearer jwt-author-token' },
+    });
+
+    const ratingWrite = fetchMock.mock.calls.find(
+      ([input, init]) =>
+        new URL(String(input)).pathname.endsWith('/ratings/me') &&
+        init?.method === 'PUT'
+    );
+    expect(ratingWrite?.[1]).toEqual({
+      method: 'PUT',
+      headers: {
+        Authorization: 'Bearer jwt-author-token',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ score: 5 }),
+    });
+    expect(
+      screen.getByRole('heading', { name: 'Certamen 1' })
+    ).toBeInTheDocument();
+    expect(screen.getByText('Historial de versiones')).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Descargar material' })
+    ).toBeEnabled();
+  });
+
   it.each([201, 200, 409, 403])(
     'reporte HTTP %s conserva el material consultado y no envía retiros',
     async (status) => {
-      fetchMock.mockImplementation((input: RequestInfo | URL) => {
-        const path = new URL(String(input)).pathname;
-        if (path.endsWith('/reports'))
-          return Promise.resolve(
-            json(
-              { id: '77777777-7777-4777-8777-777777777777', status: 'OPEN' },
-              status
-            )
-          );
-        if (path.endsWith(MATERIAL_ID))
-          return Promise.resolve(json(contract()));
-        return Promise.resolve(json([]));
-      });
+      fetchMock.mockImplementation(
+        (input: RequestInfo | URL, init?: RequestInit) => {
+          const path = new URL(String(input)).pathname;
+          const quality = qualityResponse(input, init);
+          if (quality) return Promise.resolve(quality);
+          if (path.endsWith('/reports'))
+            return Promise.resolve(
+              json(
+                { id: '77777777-7777-4777-8777-777777777777', status: 'OPEN' },
+                status
+              )
+            );
+          if (path.endsWith(MATERIAL_ID))
+            return Promise.resolve(json(contract()));
+          return Promise.resolve(json([]));
+        }
+      );
       renderRoute(`/material/${MATERIAL_ID}`, authorSession);
       await screen.findByRole('heading', { name: 'Certamen 1' });
       await userEvent.click(
@@ -515,9 +643,9 @@ describe('reportes y PDF desde el detalle real', () => {
         screen.getByRole('button', { name: 'Enviar reporte' })
       );
       if (status < 300)
-        expect(await screen.findByRole('status')).toHaveTextContent(
-          'El reporte fue enviado correctamente.'
-        );
+        expect(
+          await screen.findByText('El reporte fue enviado correctamente.')
+        ).toBeInTheDocument();
       else {
         expect(await screen.findByRole('alert')).toHaveTextContent(
           'No se pudo enviar el reporte'
@@ -550,19 +678,23 @@ describe('reportes y PDF desde el detalle real', () => {
   it.each([200, 401, 403, 404, 500])(
     'previsualiza mediante HTTP %s y ofrece descarga cuando falla',
     async (status) => {
-      fetchMock.mockImplementation((input: RequestInfo | URL) => {
-        const path = new URL(String(input)).pathname;
-        if (path.endsWith('/preview'))
-          return Promise.resolve(
-            new Response(status === 200 ? '%PDF-1.7' : '', {
-              status,
-              headers: { 'Content-Type': 'application/pdf' },
-            })
-          );
-        if (path.endsWith(MATERIAL_ID))
-          return Promise.resolve(json(contract()));
-        return Promise.resolve(json([]));
-      });
+      fetchMock.mockImplementation(
+        (input: RequestInfo | URL, init?: RequestInit) => {
+          const path = new URL(String(input)).pathname;
+          const quality = qualityResponse(input, init);
+          if (quality) return Promise.resolve(quality);
+          if (path.endsWith('/preview'))
+            return Promise.resolve(
+              new Response(status === 200 ? '%PDF-1.7' : '', {
+                status,
+                headers: { 'Content-Type': 'application/pdf' },
+              })
+            );
+          if (path.endsWith(MATERIAL_ID))
+            return Promise.resolve(json(contract()));
+          return Promise.resolve(json([]));
+        }
+      );
       renderRoute(`/material/${MATERIAL_ID}`);
       await userEvent.click(
         await screen.findByRole('button', { name: 'Previsualizar PDF' })
