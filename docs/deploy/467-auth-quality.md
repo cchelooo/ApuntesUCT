@@ -1,7 +1,10 @@
 # Seguimiento #467: Auth real y Quality en Kubero
 
-Estado al 29-11-2026: preparación en la rama `feat/467-kubero-auth-quality`.
-No se ha modificado Kubero ni se declara cumplida la tarea.
+El PR #551 se fusionó en `b9784f585424a88478463e8b4d75a295d5f33577` y
+[GitHub Actions publicó las ocho imágenes](https://github.com/cchelooo/ApuntesUCT/actions/runs/46305365858)
+con el tag `sha-b9784f585424a88478463e8b4d75a295d5f33577`. El pipeline
+`apuntesuct → Producción` conserva las imágenes anteriores y aún no tiene
+la app `quality` según la inspección del 29-11-2026.
 
 ## Cambios preparados
 
@@ -17,55 +20,78 @@ No se ha modificado Kubero ni se declara cumplida la tarea.
 - Smoke exige `403` al intentar escribir Catalog con un JWT real de estudiante.
 
 El Compose es exclusivamente local/CI; no se despliega otro pipeline en Kubero.
-La línea base histórica #451 permanece sin reescribir sus observaciones.
+La línea base histórica #451 permanece sin reescribir sus observaciones. El
+workflow publica la imagen adicional `apuntesuct-kubero-quality-tls` al fusionar
+esta adaptación y pasar el smoke.
 
-## Paso previo en el panel existente
+## Preparar claves para Kubero UCT
 
-Recoger las pantallas de edición de Auth (imagen/tag, variables con valores
-sensibles ocultos, volúmenes/Secrets y healthcheck), Gateway (variables y
-networking) y Auth/Material (networking). Registrar namespace y posibilidad de
-montar Secrets. No compartir PEM privados, contraseñas ni tokens.
+La [guía UCT de TLS interno](https://benjaminespinozafk.github.io/kubero-uct-docs/extras/postgres-tls.html)
+documenta el uso de variables del panel y servicios internos en el puerto 80.
+Esta configuración usa ese patrón en el pipeline existente. La interfaz permite
+ver los valores a quienes editan la app. Base64 solo codifica los archivos.
+Cargar las claves privadas solo en su app y conservarlas fuera de las imágenes
+públicas, Git y registros. El directorio con las claves queda fuera del checkout.
 
-Quality exige HTTPS para consultar Auth y Material en producción. Los DNS
-documentados `http://auth-kuberoapp` y `http://material-kuberoapp` no satisfacen
-ese requisito. Antes de habilitar funciones, provisionar orígenes HTTPS con
-certificados confiables y acceso desde Quality; comprobar que las restricciones
-del ingress no bloquean esos accesos. No desactivar la validación TLS ni cambiar
-`NODE_ENV` para eludirla. La solución concreta depende de las capacidades del
-Kubero existente y sigue pendiente.
+```bash
+key_dir=$(mktemp -d "$HOME/apuntesuct-kubero-467.XXXXXX")
+(
+  umask 077
+  openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$key_dir/auth-private.pem"
+  openssl pkey -in "$key_dir/auth-private.pem" -pubout -out "$key_dir/auth-public.pem"
+  {
+    printf 'JWT_PRIVATE_KEY_B64='
+    base64 < "$key_dir/auth-private.pem" | tr -d '\r\n'
+    printf '\n'
+  } > "$key_dir/auth.env"
+)
+sh deploy/kubero/quality-tls-keys.sh "$key_dir" auth-tls-kuberoapp material-tls-kuberoapp
+```
+
+`auth.env` se carga únicamente en Auth. Los archivos `auth-tls.env` y
+`material-tls.env` van en sus respectivos proxies. `quality.env` contiene
+solo la CA pública de Quality. Mantener la clave privada de Auth entre
+redespliegues. Los certificados internos caducan a los 90 días por defecto.
 
 ## Configuración de la promoción
 
-1. Registrar los tags/digests actuales y respaldo de las bases. Conservar las apps
-   existentes; `client` y `server` son pruebas anteriores según la línea base.
-2. Tras CI exitoso y publicación, usar el mismo `sha-<SHA completo>` para los
-   servicios. Añadir solamente `quality` al pipeline/fase actuales, imagen
-   `ghcr.io/cchelooo/apuntesuct-kubero-quality-service`, puerto 3004, una réplica,
-   health `/health`, addon PostgreSQL con almacenamiento persistente y base
-   `quality_db`. Configurar `DATABASE_URL` como secreto hacia ese addon.
-3. En Auth, mantener su PostgreSQL y montar una clave RSA privada persistente en
-   `JWT_PRIVATE_KEY_PATH`, legible por UID 1000. Configurar `JWT_ISSUER` y
-   `JWT_AUDIENCE`. No usar las claves efímeras de CI.
-4. En Gateway, Catalog, Material y Quality, suministrar la correspondiente clave
-   pública mediante `JWT_ACCESS_PUBLIC_KEY` (PEM con saltos reales o `\n`) o
-   `JWT_ACCESS_PUBLIC_KEY_PATH` (archivo montado), junto a los mismos issuer y
-   audience. No montar la clave privada en verificadores.
-5. En Gateway añadir `QUALITY_SERVICE_URL=http://quality-kuberoapp`, sin prefijo
-   API. Mantener sus otros upstreams y `GATEWAY_UPSTREAM` de Web.
-6. Generar una clave de servicio Quality independiente de Auth. Suministrar
-   `QUALITY_SERVICE_PRIVATE_KEY` en Quality y `QUALITY_SERVICE_PUBLIC_KEY` en
-   Auth, Material y Quality mediante configuración segura de runtime.
-7. Configurar en Quality los orígenes HTTPS verificados: `AUTH_INTERNAL_URL`,
-   `MATERIAL_INTERNAL_URL`, `QUALITY_REPORTS_AUTH_URL`,
-   `QUALITY_REPORTS_MATERIAL_URL`, `QUALITY_RATINGS_AUTH_URL`,
-   `QUALITY_RATINGS_MATERIAL_URL`, `QUALITY_FAVORITES_AUTH_URL`,
-   `QUALITY_FAVORITES_MATERIAL_URL` y `QUALITY_REPUTATION_MATERIAL_URL`.
-   Solo entonces habilitar `QUALITY_MODERATION_ENABLED=true` y
-   `QUALITY_WORKER_ENABLED=true`. El Compose inicial los mantiene desactivados;
-   esto no desactiva todos los endpoints Quality ni prueba funcionalidad completa.
-8. Redesplegar servicios y revisar migraciones antes de promover Gateway/Web.
-   No usar `db push`, reset ni borrar volúmenes. Una reversión de imagen no
-   revierte migraciones: evaluar compatibilidad antes de volver al tag previo.
+1. Registrar los tags/digests actuales y respaldar PostgreSQL. Tras el CI en
+   `main`, seleccionar el mismo `sha-<SHA completo>` para los servicios y la
+   imagen nueva de proxy. Revisar migraciones antes de promover Gateway y Web.
+2. En Auth conservar su base y cargar `JWT_PRIVATE_KEY_B64`, `JWT_ISSUER` y
+   `JWT_AUDIENCE`. Configurar `JWT_ACCESS_PUBLIC_KEY` con el PEM público de Auth
+   en Gateway, Catalog, Material y Quality, junto al mismo emisor y audiencia.
+   La clave pública admite saltos reales o `\n`.
+3. Crear `auth-tls` y `material-tls` en la misma fase. Ambas apps usan
+   `ghcr.io/cchelooo/apuntesuct-kubero-quality-tls`, puerto de contenedor `8443`
+   y UID/GID `101`. Cargar su propio archivo de variables de TLS y agregar
+   `TLS_UPSTREAM=http://auth-kuberoapp` o `http://material-kuberoapp`, según
+   corresponda. Restringir el ingress de cada proxy con `127.0.0.1/32` cuando
+   Kubero exija dominio. Desactivar sus healthchecks HTTP del panel y comprobar
+   `GET /tls-health` por HTTPS desde la red del pipeline.
+4. Crear `quality` con `ghcr.io/cchelooo/apuntesuct-kubero-quality-service`,
+   puerto `3004`, una réplica, health `/health` y PostgreSQL persistente propio
+   con base `quality_db`. Configurar `DATABASE_URL` con el host del complemento.
+   Cargar `QUALITY_TLS_CA_B64` de `quality.env`, además de estos orígenes sin
+   prefijos API. El servicio TCP interno de Kubero expone el puerto `80`
+   aunque cada proxy escuche en `8443`.
+
+   | Origen | Variables de Quality |
+   | --- | --- |
+   | `https://auth-tls-kuberoapp:80` | `AUTH_INTERNAL_URL`, `QUALITY_FAVORITES_AUTH_URL`, `QUALITY_REPORTS_AUTH_URL`, `QUALITY_RATINGS_AUTH_URL` |
+   | `https://material-tls-kuberoapp:80` | `MATERIAL_INTERNAL_URL`, `QUALITY_FAVORITES_MATERIAL_URL`, `QUALITY_REPORTS_MATERIAL_URL`, `QUALITY_RATINGS_MATERIAL_URL`, `QUALITY_REPUTATION_MATERIAL_URL` |
+
+5. En Gateway agregar `QUALITY_SERVICE_URL=http://quality-kuberoapp`. Mantener
+   los destinos HTTP internos existentes de Gateway y Search. Tras arrancar
+   Quality, probar favoritos autenticados por el Gateway de la UCT.
+6. Para moderación, generar un segundo par RSA independiente. Configurar
+   `QUALITY_SERVICE_PRIVATE_KEY` en Quality y `QUALITY_SERVICE_PUBLIC_KEY`
+   en Auth y Material, como PEM con saltos reales o `\n`. Activar
+   `QUALITY_MODERATION_ENABLED=true` y `QUALITY_WORKER_ENABLED=true` cuando
+   los dos orígenes HTTPS funcionen. Verificar una decisión hasta `APPLIED`.
+7. Registrar las migraciones ejecutadas y probar regresiones de Catalog, Search,
+   subida y descarga de Material. Una reversión de imagen no revierte
+   migraciones. Evaluar compatibilidad antes de volver al tag previo.
 
 ## Evidencia pendiente para cerrar
 
@@ -75,8 +101,9 @@ JWT ausente/inválido/expirado y rol insuficiente; operación autenticada exitos
 de Quality y persistencia de sus datos; consultas, descargas y subidas de Material;
 Catalog, Search y Web. Un `401` o health verde no acredita una operación exitosa.
 
-No hay todavía evidencia de promoción, migraciones ni pruebas en Kubero para
-esta rama. Los resultados locales/CI deben distinguirse de la validación remota.
+La promoción y las migraciones en Kubero siguen pendientes. El smoke de
+Compose usa un usuario temporal para verificar alta, listado y baja de
+favoritos con JWT real y conexiones HTTPS a Auth y Material.
 
 ## Validación local de esta preparación
 
@@ -138,7 +165,26 @@ No fue necesario reconstruir imágenes ni descargar dependencias en este intento
 El smoke eliminó sus cuentas y fixture; después se retiraron los contenedores,
 volúmenes y claves del entorno temporal. Los stacks existentes no se modificaron.
 
-Pendiente: validar funcionalidad autenticada de Quality con sus dependencias
-HTTPS y completar la promoción/verificación en el Kubero existente. El smoke no
-prueba una operación autenticada exitosa de Quality ni persistencia de datos de
-negocio de Quality/Auth tras recreación, y no acredita el despliegue remoto.
+En esa ejecución quedaron pendientes las operaciones autenticadas de Quality y
+la prueba de persistencia de datos de negocio de Auth y Quality tras recreación.
+
+### Smoke con upstreams HTTPS
+
+El 29-11-2026, el smoke actualizado pasó con los servicios backend recién
+construidos y la imagen local de MinIO. Verificó registro y login RS256, alta,
+lectura y baja de un favorito por Gateway y por Web, con Quality conectado por
+HTTPS a Auth y Material. Desde Quality, ambos healthchecks respondieron `200`
+con el certificado de prueba configurado, y Node rechazó ese mismo certificado
+al retirar la confianza de prueba. Las cuatro migraciones de `quality_db`
+quedaron aplicadas. El recorrido de moderación, su worker y la promoción al
+clúster siguen pendientes.
+
+### Prueba del arranque con variables de Kubero UCT
+
+Pasó el smoke en Docker con una instancia de la imagen del proxy por servicio.
+Auth y Quality arrancaron con la raíz de solo lectura y materializaron sus
+archivos en `/tmp`. Las claves privadas de Auth y de los proxies quedaron con
+permisos `0600`. Quality verificó el nombre y el certificado de los dos
+proxies y completó el ciclo de favoritos por Gateway y Web. Sin la CA de
+prueba, el cliente rechazó la conexión. Queda verificar el enrutamiento por el
+puerto 80 de los Services y ejecutar la prueba de moderación en Kubero UCT.
