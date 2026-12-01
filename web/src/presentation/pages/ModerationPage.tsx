@@ -30,11 +30,13 @@ export function ModerationPage() {
   const queryClient = useQueryClient();
   const [page, setPage] = useState(1);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [trackingByMaterial, setTrackingByMaterial] = useState<
+  const [trackingByRevision, setTrackingByRevision] = useState<
     Record<string, ModerationTracking>
   >({});
   const [appliedDecision, setAppliedDecision] = useState<{
     materialId: string;
+    revision: number;
+    accessToken: string;
     action: ModerationAction;
   } | null>(null);
   const authorized =
@@ -111,6 +113,7 @@ export function ModerationPage() {
       </header>
 
       {appliedDecision &&
+        appliedDecision.accessToken === session.accessToken &&
         (queue.isError ||
           !queue.data?.items.some(
             (material) => material.id === appliedDecision.materialId
@@ -214,16 +217,21 @@ export function ModerationPage() {
                   role={session.user.role}
                   adapter={adapter}
                   initialTracking={
-                    trackingByMaterial[
-                      JSON.stringify([session.accessToken, detail.data.id])
+                    trackingByRevision[
+                      JSON.stringify([
+                        session.accessToken,
+                        detail.data.id,
+                        detail.data.revision,
+                      ])
                     ]
                   }
                   onTrackingChange={(tracking) => {
                     const key = JSON.stringify([
                       session.accessToken,
                       detail.data!.id,
+                      detail.data!.revision,
                     ]);
-                    setTrackingByMaterial((previous) => {
+                    setTrackingByRevision((previous) => {
                       const next = { ...previous };
                       if (tracking) next[key] = tracking;
                       else delete next[key];
@@ -234,11 +242,15 @@ export function ModerationPage() {
                     detail.isError ||
                     detail.isFetching ||
                     detail.data.status !== 'PENDING_REVIEW' ||
-                    appliedDecision?.materialId === detail.data.id
+                    (appliedDecision?.materialId === detail.data.id &&
+                      appliedDecision.revision === detail.data.revision &&
+                      appliedDecision.accessToken === session.accessToken)
                   }
                   onDecisionApplied={(action) => {
                     setAppliedDecision({
                       materialId: detail.data!.id,
+                      revision: detail.data!.revision,
+                      accessToken: session.accessToken,
                       action,
                     });
                     // Todas las páginas cambian de posición al quitar un pendiente.

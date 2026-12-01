@@ -1,5 +1,10 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  onlineManager,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import type {
   AdministrativeRole,
   ModerationAdapter,
@@ -49,8 +54,14 @@ export function ModerationPanel({
   const handledOperationId = useRef<string | null>(null);
   const [reason, setReason] = useState('');
   const decisionMutation = useMutation({
-    mutationFn: (decision: ModerationDecision) =>
-      adapter.submitDecision(decision),
+    // Una decisión requiere un intento explícito; nunca se encola al estar offline.
+    networkMode: 'always',
+    mutationFn: (decision: ModerationDecision) => {
+      if (!onlineManager.isOnline() || navigator.onLine === false) {
+        throw new Error(moderationErrorMessage(0));
+      }
+      return adapter.submitDecision(decision);
+    },
     retry: false,
   });
   const isSubmitting = decisionMutation.isPending;

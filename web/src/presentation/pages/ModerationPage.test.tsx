@@ -698,3 +698,78 @@ it.each([
     ).toBeInTheDocument();
   }
 );
+
+it.each(['direct', 'tracked'] as const)(
+  'permite moderar una revisión reabierta después de APPLIED (%s)',
+  async (mode) => {
+    let revision = 7;
+    const operationId = '33333333-3333-4333-8333-333333333333';
+    const receipt = (state: string) => ({
+      id: operationId,
+      materialId,
+      actorId: pendingMaterial.uploaderId,
+      action: 'APPROVE',
+      expectedRevision: 7,
+      reason: null,
+      createdAt: pendingMaterial.createdAt,
+      updatedAt: pendingMaterial.updatedAt,
+      state,
+      failure: null,
+      result:
+        state === 'APPLIED'
+          ? { materialId, status: 'PUBLISHED', verified: false, revision: 8 }
+          : null,
+    });
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (init?.method === 'POST') {
+        if (JSON.parse(init.body).expectedRevision === 10) return json({}, 409);
+        return mode === 'direct'
+          ? json(receipt('APPLIED'))
+          : json(receipt('PENDING_APPLICATION'), 202);
+      }
+      if (url.includes('/operations/')) return json(receipt('APPLIED'));
+      if (url.endsWith(`/materials/${materialId}`))
+        return json({ ...pendingMaterial, revision });
+      return json({
+        items: [pendingMaterial],
+        page: 1,
+        pageSize: 20,
+        total: 1,
+      });
+    });
+    mount();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Aprobar' }));
+    await screen.findByText('Material aprobado.');
+    expect(screen.getByRole('button', { name: 'Aprobar' })).toBeDisabled();
+    const oldOperationReads = fetchMock.mock.calls.filter(([url]) =>
+      String(url).includes('/operations/')
+    ).length;
+    // APPROVE (8), RETIRE (9), REOPEN (10): mismo ID, nueva revisión pendiente.
+    revision = 10;
+    await user.click(
+      screen.getByRole('button', { name: 'Actualizar detalle' })
+    );
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Aprobar' })).toBeEnabled()
+    );
+    expect(screen.getByRole('button', { name: 'Rechazar' })).toBeEnabled();
+    expect(screen.queryByText('Material aprobado.')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Aprobar' }));
+    await screen.findByText(/El material cambió desde/);
+    const writes = fetchMock.mock.calls.filter(
+      ([, init]) => init?.method === 'POST'
+    );
+    expect(writes).toHaveLength(2);
+    expect(JSON.parse(writes[1][1].body).expectedRevision).toBe(10);
+    expect(writes[1][1].headers['Idempotency-Key']).not.toBe(
+      writes[0][1].headers['Idempotency-Key']
+    );
+    expect(
+      fetchMock.mock.calls.filter(([url]) =>
+        String(url).includes('/operations/')
+      )
+    ).toHaveLength(oldOperationReads);
+  }
+);

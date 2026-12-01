@@ -1,6 +1,10 @@
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import {
+  onlineManager,
+  QueryClient,
+  QueryClientProvider,
+} from '@tanstack/react-query';
 import type { ReactElement } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import type { ModerationAdapter } from '../../../domain/moderation/moderation';
@@ -528,3 +532,51 @@ describe('ModerationPanel', () => {
     ).toBeInTheDocument();
   });
 });
+
+it.each(['APPROVE', 'REJECT'] as const)(
+  'no encola %s sin conexión y exige reintento explícito',
+  async (action) => {
+    const adapter = createAdapter();
+    const user = userEvent.setup();
+    renderWithQueryClient(
+      <ModerationPanel
+        materialId="material-1"
+        accessToken="token"
+        role="MODERATOR"
+        expectedRevision={7}
+        adapter={adapter}
+      />
+    );
+    try {
+      onlineManager.setOnline(false);
+      if (action === 'REJECT')
+        await user.type(
+          screen.getByLabelText('Motivo del rechazo'),
+          'Archivo incorrecto'
+        );
+      await user.click(
+        screen.getByRole('button', {
+          name: action === 'APPROVE' ? 'Aprobar' : 'Rechazar',
+        })
+      );
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'No se pudo conectar'
+      );
+      expect(screen.getByRole('button', { name: 'Aprobar' })).toBeEnabled();
+      expect(adapter.submitDecision).not.toHaveBeenCalled();
+      await act(async () => {
+        onlineManager.setOnline(true);
+      });
+      expect(adapter.submitDecision).not.toHaveBeenCalled();
+      await user.click(
+        screen.getByRole('button', {
+          name: action === 'APPROVE' ? 'Aprobar' : 'Rechazar',
+        })
+      );
+      await screen.findByText('Seguimiento de la decisión en curso.');
+      expect(adapter.submitDecision).toHaveBeenCalledTimes(1);
+    } finally {
+      onlineManager.setOnline(true);
+    }
+  }
+);
