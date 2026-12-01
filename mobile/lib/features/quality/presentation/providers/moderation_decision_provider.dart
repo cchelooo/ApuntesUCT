@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/errors/api_exception.dart';
+import '../../../auth/data/mock_auth_repository.dart';
 import '../../domain/models/moderation_model.dart';
 import '../../domain/models/quality_error.dart';
 import 'moderation_queue_provider.dart';
@@ -74,6 +75,10 @@ class ModerationDecisionState {
 }
 
 /// Gestiona aprobar y rechazar materiales desde la vista de moderación (#411).
+///
+/// Conserva `operationId` e `Idempotency-Key` por `materialId` incluso si el
+/// moderador vuelve a la cola y reabre el material mientras la operación sigue
+/// pendiente, reiniciándose solo cuando cambia la sesión autenticada.
 class ModerationDecisionNotifier extends Notifier<ModerationDecisionState> {
   static const int _maxPollAttempts = 3;
   static final Random _random = Random.secure();
@@ -82,6 +87,7 @@ class ModerationDecisionNotifier extends Notifier<ModerationDecisionState> {
 
   @override
   ModerationDecisionState build() {
+    ref.watch(authStateProvider.select((asyncUser) => asyncUser.value?.id));
     _lastAttempt = null;
     return const ModerationDecisionState();
   }
@@ -380,7 +386,9 @@ class ModerationDecisionNotifier extends Notifier<ModerationDecisionState> {
   }
 }
 
-final moderationDecisionProvider = NotifierProvider.autoDispose
-    .family<ModerationDecisionNotifier, ModerationDecisionState, String>(
-      (_) => ModerationDecisionNotifier(),
-    );
+final moderationDecisionProvider =
+    NotifierProvider.family<
+      ModerationDecisionNotifier,
+      ModerationDecisionState,
+      String
+    >((_) => ModerationDecisionNotifier());

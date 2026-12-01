@@ -793,5 +793,183 @@ void main() {
         );
       },
     );
+
+    testWidgets(
+      'conserva operationId al volver a la cola y reabrir el mismo material mientras la operación sigue pendiente',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(390, 900);
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+          appRouter.go('/login');
+        });
+
+        const matId = '88888888-9999-4000-8111-222222222222';
+        final now = DateTime.utc(2026, 11, 28);
+        var pollCount = 0;
+
+        final modRepo = _FakeQualityModerationRepository();
+        modRepo.onListPendingModeration = (_, _) async => PendingModerationPage(
+          items: const [
+            PendingModerationItem(
+              reviewId: 'rev-nav-1',
+              materialId: matId,
+              title: 'Guía Laboratorio Redes',
+              status: 'PENDING_REVIEW',
+            ),
+          ],
+          page: 1,
+          pageSize: 10,
+          total: 1,
+        );
+        modRepo.onGetPendingMaterialDetail = (_) async =>
+            ModerationMaterialDetail(
+              materialId: matId,
+              title: 'Guía Laboratorio Redes',
+              status: 'PENDING_REVIEW',
+              revision: 2,
+            );
+
+        final qualityRepo = _SpyDecisionQualityRepository();
+        qualityRepo.onSubmitDecision = (materialId, request, _) async =>
+            ModerationOperation(
+              id: 'op-nav-persist-99',
+              materialId: materialId,
+              actorId: 'mod-1',
+              action: request.action,
+              reason: request.reason,
+              expectedRevision: request.expectedRevision,
+              state: ModerationOperationState.pendingApplication,
+              createdAt: now,
+              updatedAt: now,
+            );
+        qualityRepo.onGetOperation = (operationId) async {
+          pollCount++;
+          // Las primeras 3 consultas tras el POST siguen pendientes;
+          // la 4.ª consulta (al volver a abrir el material) confirma APPLIED.
+          if (pollCount <= 3) {
+            return ModerationOperation(
+              id: operationId,
+              materialId: matId,
+              actorId: 'mod-1',
+              action: ModerationAction.approve,
+              reason: 'Material revisado',
+              expectedRevision: 2,
+              state: ModerationOperationState.pendingApplication,
+              createdAt: now,
+              updatedAt: now,
+            );
+          }
+          return ModerationOperation(
+            id: operationId,
+            materialId: matId,
+            actorId: 'mod-1',
+            action: ModerationAction.approve,
+            reason: 'Material revisado',
+            expectedRevision: 2,
+            state: ModerationOperationState.applied,
+            result: const AppliedMaterial(
+              materialId: matId,
+              status: QualityMaterialStatus.published,
+              verified: false,
+              revision: 3,
+            ),
+            createdAt: now,
+            updatedAt: now,
+          );
+        };
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              qualityModerationRepositoryProvider.overrideWithValue(modRepo),
+              qualityRepositoryProvider.overrideWithValue(qualityRepo),
+              authStateProvider.overrideWith(
+                () => _FakeAuthStateNotifier(UserModel.mock(role: 'MODERATOR')),
+              ),
+            ],
+            child: const MyApp(),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // 1. Entra a la cola y abre el material
+        appRouter.go('/moderation');
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Guía Laboratorio Redes'));
+        await tester.pumpAndSettle();
+
+        // 2. Confirma aprobación que queda pendiente
+        await tester.scrollUntilVisible(
+          find.byKey(const Key('moderation_approve_button')),
+          200,
+        );
+        await tester.tap(find.byKey(const Key('moderation_approve_button')));
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.byKey(const Key('moderation_decision_reason_input')),
+          'Material revisado',
+        );
+        await tester.tap(
+          find.byKey(const Key('moderation_decision_confirm_button')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('moderation_check_status_button')),
+          findsOneWidget,
+        );
+        expect(qualityRepo.recordedDecisions, hasLength(1));
+
+        // 3. Vuelve a la cola de moderación
+        await tester.scrollUntilVisible(
+          find.byKey(const Key('moderation_review_back_button')),
+          200,
+        );
+        await tester.tap(
+          find.byKey(const Key('moderation_review_back_button')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byType(ModerationQueueScreen), findsOneWidget);
+        expect(find.text('Guía Laboratorio Redes'), findsOneWidget);
+
+        // 4. Vuelve a abrir el mismo material: debe seguir mostrando solo "Verificar estado"
+        await tester.tap(find.text('Guía Laboratorio Redes'));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(ModerationReviewScreen), findsOneWidget);
+        expect(
+          find.byKey(const Key('moderation_check_status_button')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('moderation_approve_button')),
+          findsNothing,
+        );
+        expect(find.byKey(const Key('moderation_reject_button')), findsNothing);
+
+        // 5. Hace scroll hasta "Verificar estado" y pulsa: consulta el mismo operationId sin repetir POST
+        await tester.scrollUntilVisible(
+          find.byKey(const Key('moderation_check_status_button')),
+          200,
+        );
+        await tester.tap(
+          find.byKey(const Key('moderation_check_status_button')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(qualityRepo.recordedDecisions, hasLength(1));
+        expect(qualityRepo.polledOperationIds, [
+          'op-nav-persist-99',
+          'op-nav-persist-99',
+          'op-nav-persist-99',
+          'op-nav-persist-99',
+        ]);
+        expect(find.text('PUBLICADO'), findsOneWidget);
+      },
+    );
   });
 }

@@ -79,10 +79,7 @@ class _ResilientGatewayNetworkAdapter implements HttpClientAdapter {
           requestOptions: options,
         );
       default:
-        throw DioException(
-          requestOptions: options,
-          type: failure,
-        );
+        throw DioException(requestOptions: options, type: failure);
     }
   }
 
@@ -131,12 +128,10 @@ class _ResilientGatewayNetworkAdapter implements HttpClientAdapter {
   ) async {
     requests.add(options);
 
-    final favMatch = RegExp(
-      r'^/quality/materials/([0-9a-fA-F-]+)/favorite$',
-    ).firstMatch(options.path);
-    final reportMatch = RegExp(
-      r'^/quality/materials/([0-9a-fA-F-]+)/reports$',
-    ).firstMatch(options.path);
+    final favMatch = RegExp(r'^/quality/materials/([0-9a-fA-F-]+)/favorite$')
+        .firstMatch(options.path);
+    final reportMatch = RegExp(r'^/quality/materials/([0-9a-fA-F-]+)/reports$')
+        .firstMatch(options.path);
 
     if (nextNetworkFailure != null) {
       if (applyServerMutationBeforeTimeout &&
@@ -473,13 +468,13 @@ void main() {
           'createdAt': '2026-11-28T15:00:00Z',
           'available': true,
         };
-        adapter
-            .serverFavorites[_ResilientGatewayNetworkAdapter.matPage2Uuid] = {
-          'id': _ResilientGatewayNetworkAdapter.favPage2Uuid,
-          'materialId': _ResilientGatewayNetworkAdapter.matPage2Uuid,
-          'createdAt': '2026-11-28T15:05:00Z',
-          'available': true,
-        };
+        adapter.serverFavorites[_ResilientGatewayNetworkAdapter.matPage2Uuid] =
+            {
+              'id': _ResilientGatewayNetworkAdapter.favPage2Uuid,
+              'materialId': _ResilientGatewayNetworkAdapter.matPage2Uuid,
+              'createdAt': '2026-11-28T15:05:00Z',
+              'available': true,
+            };
 
         final container = await createAuthenticatedContainer(adapter);
         container
@@ -536,10 +531,7 @@ void main() {
           find.byKey(const ValueKey('favorites-load-more-error')),
           findsOneWidget,
         );
-        expect(
-          find.text(stateAfterPage2Error.errorMessage!),
-          findsOneWidget,
-        );
+        expect(find.text(stateAfterPage2Error.errorMessage!), findsOneWidget);
         expect(find.text('Cargar más favoritos'), findsOneWidget);
 
         // 2. Se recupera la conexión y el usuario vuelve a pulsar "Cargar más favoritos" para reintentar la página 2
@@ -554,220 +546,216 @@ void main() {
         );
         expect(find.byType(FavoriteCard), findsNWidgets(2));
         expect(find.text('Arquitectura de Computadores'), findsOneWidget);
-        expect(
-          find.text('Sistemas Distribuidos Avanzados'),
-          findsOneWidget,
-        );
+        expect(find.text('Sistemas Distribuidos Avanzados'), findsOneWidget);
 
         unawaited(container.read(sessionControllerProvider).clear());
         await tester.pumpAndSettle();
       },
     );
 
-    test(
-      'Criterio 2, 3 y 4 en Acciones de Favoritos: Cuando el servidor recibe la solicitud, se corta la conexión y el cambio queda SIN aplicar (incluso con el favorito en página 2), repite PUT/DELETE idempotente sin confirmaciones falsas ni duplicados',
-      () async {
-        final adapter = _ResilientGatewayNetworkAdapter();
-        final container = await createAuthenticatedContainer(adapter);
-        final actionSub1 = container.listen(
-          favoriteActionProvider(_ResilientGatewayNetworkAdapter.matUuid),
-          (_, _) {},
-        );
-        final actionSub2 = container.listen(
-          favoriteActionProvider(_ResilientGatewayNetworkAdapter.matPage2Uuid),
-          (_, _) {},
-        );
-        final listSub = container.listen(favoritesProvider, (_, _) {});
-        addTearDown(() {
-          actionSub1.close();
-          actionSub2.close();
-          listSub.close();
-        });
+    test('Criterio 2, 3 y 4 en Acciones de Favoritos: Cuando el servidor recibe la solicitud, se corta la conexión y el cambio queda SIN aplicar (incluso con el favorito en página 2), repite PUT/DELETE idempotente sin confirmaciones falsas ni duplicados', () async {
+      final adapter = _ResilientGatewayNetworkAdapter();
+      final container = await createAuthenticatedContainer(adapter);
+      final actionSub1 = container.listen(
+        favoriteActionProvider(_ResilientGatewayNetworkAdapter.matUuid),
+        (_, _) {},
+      );
+      final actionSub2 = container.listen(
+        favoriteActionProvider(_ResilientGatewayNetworkAdapter.matPage2Uuid),
+        (_, _) {},
+      );
+      final listSub = container.listen(favoritesProvider, (_, _) {});
+      addTearDown(() {
+        actionSub1.close();
+        actionSub2.close();
+        listSub.close();
+      });
 
-        final notifierMat1 = container.read(
-          favoriteActionProvider(_ResilientGatewayNetworkAdapter.matUuid)
-              .notifier,
-        );
-        final notifierMat2 = container.read(
-          favoriteActionProvider(_ResilientGatewayNetworkAdapter.matPage2Uuid)
-              .notifier,
-        );
+      final notifierMat1 = container.read(
+        favoriteActionProvider(_ResilientGatewayNetworkAdapter.matUuid)
+            .notifier,
+      );
+      final notifierMat2 = container.read(
+        favoriteActionProvider(_ResilientGatewayNetworkAdapter.matPage2Uuid)
+            .notifier,
+      );
 
-        // 1. El servidor recibe el PUT de matUuid pero se corta la conexión (receiveTimeout) y el cambio queda SIN aplicar
-        adapter.nextNetworkFailure = DioExceptionType.receiveTimeout;
-        adapter.applyServerMutationBeforeTimeout = false;
+      // 1. El servidor recibe el PUT de matUuid pero se corta la conexión (receiveTimeout) y el cambio queda SIN aplicar
+      adapter.nextNetworkFailure = DioExceptionType.receiveTimeout;
+      adapter.applyServerMutationBeforeTimeout = false;
 
-        final firstAdd = await notifierMat1.addFavorite(summary: sampleSummary);
-        expect(firstAdd, isFalse);
-        expect(adapter.serverFavorites.containsKey(_ResilientGatewayNetworkAdapter.matUuid), isFalse);
-        expect(
-          container
-              .read(
-                favoriteActionProvider(_ResilientGatewayNetworkAdapter.matUuid),
-              )
-              .isFavorite,
-          isFalse,
-        );
-
-        // Al recuperar la conexión y reintentar, repite el PUT idempotente y lo aplica una sola vez
-        adapter.nextNetworkFailure = null;
-        final retryAdd = await notifierMat1.retry();
-        expect(retryAdd, isTrue);
-        expect(adapter.serverFavorites.length, 1);
-
-        // Agregamos también matPage2Uuid para que quede en la página 2 (con pageSize = 1)
-        expect(await notifierMat2.addFavorite(), isTrue);
-        expect(adapter.serverFavorites.length, 2);
-
-        await container
-            .read(favoritesProvider.notifier)
-            .loadFavorites(page: 1, pageSize: 1);
-        await container.read(favoritesProvider.notifier).loadNextPage();
-        expect(container.read(favoritesProvider).items.length, 2);
-
-        // 2. El usuario intenta eliminar el favorito de la página 2 (matPage2Uuid),
-        // el servidor recibe la solicitud pero la conexión se corta con receiveTimeout y el DELETE queda SIN aplicar
-        adapter.nextNetworkFailure = DioExceptionType.receiveTimeout;
-        adapter.applyServerMutationBeforeTimeout = false;
-
-        final failedDeletePage2 = await notifierMat2.removeFavorite();
-        expect(failedDeletePage2, isFalse);
-        expect(
-          adapter.serverFavorites.containsKey(
-            _ResilientGatewayNetworkAdapter.matPage2Uuid,
-          ),
-          isTrue,
-          reason: 'El cambio quedó sin aplicar en el servidor tras el corte',
-        );
-        expect(
-          container
-              .read(
-                favoriteActionProvider(
-                  _ResilientGatewayNetworkAdapter.matPage2Uuid,
-                ),
-              )
-              .isFavorite,
-          isTrue,
-        );
-
-        // 3. Al recuperar la conexión y reintentar, NO lo da falsamente por eliminado por no estar en la página 1,
-        // sino que repite el DELETE idempotente y efectivamente lo elimina del servidor
-        adapter.nextNetworkFailure = null;
-        final retryDeletePage2 = await notifierMat2.retry();
-        expect(retryDeletePage2, isTrue);
-
-        final deletePage2Requests = adapter.requests
-            .where(
-              (r) =>
-                  r.method == 'DELETE' &&
-                  r.path.contains(_ResilientGatewayNetworkAdapter.matPage2Uuid),
+      final firstAdd = await notifierMat1.addFavorite(summary: sampleSummary);
+      expect(firstAdd, isFalse);
+      expect(
+        adapter.serverFavorites.containsKey(
+          _ResilientGatewayNetworkAdapter.matUuid,
+        ),
+        isFalse,
+      );
+      expect(
+        container
+            .read(
+              favoriteActionProvider(_ResilientGatewayNetworkAdapter.matUuid),
             )
-            .toList();
-        expect(
-          deletePage2Requests.length,
-          2,
-          reason: 'Debe repetir el DELETE idempotente tras el timeout sin aplicar',
-        );
-        expect(
-          adapter.serverFavorites.containsKey(
-            _ResilientGatewayNetworkAdapter.matPage2Uuid,
-          ),
-          isFalse,
-        );
-        expect(
-          container
-              .read(
-                favoriteActionProvider(
-                  _ResilientGatewayNetworkAdapter.matPage2Uuid,
-                ),
-              )
-              .isFavorite,
-          isFalse,
-        );
-      },
-    );
+            .isFavorite,
+        isFalse,
+      );
 
-    test(
-      'Criterio 3 y 4 en Reportes: Si el POST falla por timeout sin aplicarse y ya existía un reporte abierto previo, reintentar con la misma Idempotency-Key NO muestra el reporte anterior como recién enviado',
-      () async {
-        final adapter = _ResilientGatewayNetworkAdapter();
-        // Ya existía un reporte abierto anterior en el servidor para este material
-        adapter.serverReports.add({
-          'id': _ResilientGatewayNetworkAdapter.olderOpenReportUuid,
-          'materialId': _ResilientGatewayNetworkAdapter.matUuid,
-          'userId': _ResilientGatewayNetworkAdapter.userUuid,
-          'reason': 'COPYRIGHT',
-          'details': 'Reporte abierto anterior.',
-          'status': 'OPEN',
-          'resolutionNote': null,
-          'createdAt': '2026-11-20T10:00:00Z',
-          'updatedAt': '2026-11-20T10:00:00Z',
-        });
+      // Al recuperar la conexión y reintentar, repite el PUT idempotente y lo aplica una sola vez
+      adapter.nextNetworkFailure = null;
+      final retryAdd = await notifierMat1.retry();
+      expect(retryAdd, isTrue);
+      expect(adapter.serverFavorites.length, 1);
 
-        final container = await createAuthenticatedContainer(adapter);
-        final sub = container.listen(
-          materialReportProvider(_ResilientGatewayNetworkAdapter.matUuid),
-          (_, _) {},
-        );
-        addTearDown(sub.close);
+      // Agregamos también matPage2Uuid para que quede en la página 2 (con pageSize = 1)
+      expect(await notifierMat2.addFavorite(), isTrue);
+      expect(adapter.serverFavorites.length, 2);
 
-        final notifier = container.read(
-          materialReportProvider(_ResilientGatewayNetworkAdapter.matUuid)
-              .notifier,
-        );
+      await container
+          .read(favoritesProvider.notifier)
+          .loadFavorites(page: 1, pageSize: 1);
+      await container.read(favoritesProvider.notifier).loadNextPage();
+      expect(container.read(favoritesProvider).items.length, 2);
 
-        // 1. El servidor recibe el nuevo POST pero se corta la conexión (receiveTimeout) y el cambio queda SIN aplicar
-        adapter.nextNetworkFailure = DioExceptionType.receiveTimeout;
-        adapter.applyServerMutationBeforeTimeout = false;
+      // 2. El usuario intenta eliminar el favorito de la página 2 (matPage2Uuid),
+      // el servidor recibe la solicitud pero la conexión se corta con receiveTimeout y el DELETE queda SIN aplicar
+      adapter.nextNetworkFailure = DioExceptionType.receiveTimeout;
+      adapter.applyServerMutationBeforeTimeout = false;
 
-        final firstAttempt = await notifier.submit(
-          materialId: _ResilientGatewayNetworkAdapter.matUuid,
-          motive: ReportMotive.brokenResource,
-          details: 'Nuevo intento interrumpido por corte de red.',
-        );
-        expect(firstAttempt, isNull);
-        expect(
-          container
-              .read(
-                materialReportProvider(_ResilientGatewayNetworkAdapter.matUuid),
-              )
-              .isSuccess,
-          isFalse,
-        );
+      final failedDeletePage2 = await notifierMat2.removeFavorite();
+      expect(failedDeletePage2, isFalse);
+      expect(
+        adapter.serverFavorites.containsKey(
+          _ResilientGatewayNetworkAdapter.matPage2Uuid,
+        ),
+        isTrue,
+        reason: 'El cambio quedó sin aplicar en el servidor tras el corte',
+      );
+      expect(
+        container
+            .read(
+              favoriteActionProvider(
+                _ResilientGatewayNetworkAdapter.matPage2Uuid,
+              ),
+            )
+            .isFavorite,
+        isTrue,
+      );
 
-        // 2. Se recupera la conexión y el usuario reintenta:
-        // Mobile repite el POST con su misma Idempotency-Key (NO consulta GET /quality/reports/me
-        // para adoptar el reporte anterior como si fuera el recién enviado) y expone el 409 real del servidor
-        adapter.nextNetworkFailure = null;
-        final secondAttempt = await notifier.submit(
-          materialId: _ResilientGatewayNetworkAdapter.matUuid,
-          motive: ReportMotive.brokenResource,
-          details: 'Nuevo intento interrumpido por corte de red.',
-        );
-        expect(secondAttempt, isNull);
+      // 3. Al recuperar la conexión y reintentar, NO lo da falsamente por eliminado por no estar en la página 1,
+      // sino que repite el DELETE idempotente y efectivamente lo elimina del servidor
+      adapter.nextNetworkFailure = null;
+      final retryDeletePage2 = await notifierMat2.retry();
+      expect(retryDeletePage2, isTrue);
 
-        final postRequests = adapter.requests
-            .where((r) => r.method == 'POST' && r.path.endsWith('/reports'))
-            .toList();
-        expect(postRequests.length, 2);
-        expect(
-          postRequests[1].headers['Idempotency-Key'],
-          equals(postRequests[0].headers['Idempotency-Key']),
-        );
+      final deletePage2Requests = adapter.requests
+          .where(
+            (r) =>
+                r.method == 'DELETE' &&
+                r.path.contains(_ResilientGatewayNetworkAdapter.matPage2Uuid),
+          )
+          .toList();
+      expect(
+        deletePage2Requests.length,
+        2,
+        reason:
+            'Debe repetir el DELETE idempotente tras el timeout sin aplicar',
+      );
+      expect(
+        adapter.serverFavorites.containsKey(
+          _ResilientGatewayNetworkAdapter.matPage2Uuid,
+        ),
+        isFalse,
+      );
+      expect(
+        container
+            .read(
+              favoriteActionProvider(
+                _ResilientGatewayNetworkAdapter.matPage2Uuid,
+              ),
+            )
+            .isFavorite,
+        isFalse,
+      );
+    });
 
-        final stateAfterRetry = container.read(
-          materialReportProvider(_ResilientGatewayNetworkAdapter.matUuid),
-        );
-        expect(
-          stateAfterRetry.isSuccess,
-          isFalse,
-          reason:
-              'No debe confirmar falsamente el reporte abierto anterior como si fuera el recién enviado',
-        );
-        expect(stateAfterRetry.statusCode, 409);
-        expect(stateAfterRetry.errorCode, 'REPORT_ALREADY_OPEN');
-      },
-    );
+    test('Criterio 3 y 4 en Reportes: Si el POST falla por timeout sin aplicarse y ya existía un reporte abierto previo, reintentar con la misma Idempotency-Key NO muestra el reporte anterior como recién enviado', () async {
+      final adapter = _ResilientGatewayNetworkAdapter();
+      // Ya existía un reporte abierto anterior en el servidor para este material
+      adapter.serverReports.add({
+        'id': _ResilientGatewayNetworkAdapter.olderOpenReportUuid,
+        'materialId': _ResilientGatewayNetworkAdapter.matUuid,
+        'userId': _ResilientGatewayNetworkAdapter.userUuid,
+        'reason': 'COPYRIGHT',
+        'details': 'Reporte abierto anterior.',
+        'status': 'OPEN',
+        'resolutionNote': null,
+        'createdAt': '2026-11-20T10:00:00Z',
+        'updatedAt': '2026-11-20T10:00:00Z',
+      });
+
+      final container = await createAuthenticatedContainer(adapter);
+      final sub = container.listen(
+        materialReportProvider(_ResilientGatewayNetworkAdapter.matUuid),
+        (_, _) {},
+      );
+      addTearDown(sub.close);
+
+      final notifier = container.read(
+        materialReportProvider(_ResilientGatewayNetworkAdapter.matUuid)
+            .notifier,
+      );
+
+      // 1. El servidor recibe el nuevo POST pero se corta la conexión (receiveTimeout) y el cambio queda SIN aplicar
+      adapter.nextNetworkFailure = DioExceptionType.receiveTimeout;
+      adapter.applyServerMutationBeforeTimeout = false;
+
+      final firstAttempt = await notifier.submit(
+        materialId: _ResilientGatewayNetworkAdapter.matUuid,
+        motive: ReportMotive.brokenResource,
+        details: 'Nuevo intento interrumpido por corte de red.',
+      );
+      expect(firstAttempt, isNull);
+      expect(
+        container
+            .read(
+              materialReportProvider(_ResilientGatewayNetworkAdapter.matUuid),
+            )
+            .isSuccess,
+        isFalse,
+      );
+
+      // 2. Se recupera la conexión y el usuario reintenta:
+      // Mobile repite el POST con su misma Idempotency-Key (NO consulta GET /quality/reports/me
+      // para adoptar el reporte anterior como si fuera el recién enviado) y expone el 409 real del servidor
+      adapter.nextNetworkFailure = null;
+      final secondAttempt = await notifier.submit(
+        materialId: _ResilientGatewayNetworkAdapter.matUuid,
+        motive: ReportMotive.brokenResource,
+        details: 'Nuevo intento interrumpido por corte de red.',
+      );
+      expect(secondAttempt, isNull);
+
+      final postRequests = adapter.requests
+          .where((r) => r.method == 'POST' && r.path.endsWith('/reports'))
+          .toList();
+      expect(postRequests.length, 2);
+      expect(
+        postRequests[1].headers['Idempotency-Key'],
+        equals(postRequests[0].headers['Idempotency-Key']),
+      );
+
+      final stateAfterRetry = container.read(
+        materialReportProvider(_ResilientGatewayNetworkAdapter.matUuid),
+      );
+      expect(
+        stateAfterRetry.isSuccess,
+        isFalse,
+        reason: 'No debe confirmar falsamente el reporte abierto anterior como si fuera el recién enviado',
+      );
+      expect(stateAfterRetry.statusCode, 409);
+      expect(stateAfterRetry.errorCode, 'REPORT_ALREADY_OPEN');
+    });
 
     testWidgets(
       'Criterio 1, 2, 3 y 4 en Reportes UI: Ante timeout repite el POST con la misma Idempotency-Key tanto si el cambio quedó sin aplicar como si se aplicó antes del corte, sin duplicar reportes',
