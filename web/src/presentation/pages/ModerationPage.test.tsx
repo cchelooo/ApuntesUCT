@@ -361,7 +361,7 @@ it.each([403, 'network'] as const)(
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
       failure === 'network'
-        ? 'Fallo de red'
+        ? 'No se pudo conectar con el servicio de moderación'
         : 'No tienes permisos administrativos'
     );
     expect(
@@ -590,5 +590,111 @@ it.each(['APPROVE', 'REJECT'] as const)(
     expect(writes[0][1].headers['Idempotency-Key']).toBe(
       writes[1][1].headers['Idempotency-Key']
     );
+  }
+);
+
+it.each(['APPROVE', 'REJECT'] as const)(
+  'vuelve a la página anterior al %s el último pendiente de la última página',
+  async (action) => {
+    let applied = false;
+    const first = {
+      ...pendingMaterial,
+      id: '55555555-5555-4555-8555-555555555555',
+      title: 'Primera página',
+    };
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = new URL(String(input));
+      if (init?.method === 'POST') {
+        applied = true;
+        return json({
+          id: 'operation',
+          state: 'APPLIED',
+          result: {
+            materialId,
+            status: action === 'APPROVE' ? 'PUBLISHED' : 'REJECTED',
+            verified: false,
+            revision: 8,
+          },
+          failure: null,
+        });
+      }
+      if (url.pathname.endsWith(`/materials/${materialId}`))
+        return json(pendingMaterial);
+      if (url.pathname.endsWith(`/materials/${first.id}`)) return json(first);
+      const page = Number(url.searchParams.get('page'));
+      return json({
+        items: page === 1 ? [first] : applied ? [] : [pendingMaterial],
+        page,
+        pageSize: 20,
+        total: applied ? 20 : 21,
+      });
+    });
+    mount();
+    const user = userEvent.setup();
+    await screen.findByRole('button', { name: 'Aprobar' });
+    await user.click(screen.getByRole('button', { name: 'Siguiente' }));
+    await screen.findByRole('heading', { name: 'Material pendiente' });
+    expect(screen.getByText('Página 2')).toBeInTheDocument();
+    if (action === 'REJECT')
+      await user.type(
+        screen.getByLabelText('Motivo del rechazo'),
+        'Contenido incorrecto'
+      );
+    await user.click(
+      screen.getByRole('button', {
+        name: action === 'APPROVE' ? 'Aprobar' : 'Rechazar',
+      })
+    );
+    await screen.findByText('Página 1');
+    await screen.findByRole('heading', { name: 'Primera página' });
+    expect(screen.getByRole('button', { name: 'Siguiente' })).toBeDisabled();
+    expect(
+      fetchMock.mock.calls.filter(([url]) => String(url).includes('page=1&'))
+    ).toHaveLength(2);
+    expect(
+      fetchMock.mock.calls.every(([url]) =>
+        String(url).includes('/quality/moderation/')
+      )
+    ).toBe(true);
+  }
+);
+
+it('bloquea decisiones si otro moderador ya publicó el material', async () => {
+  const original = fetchMock.getMockImplementation()!;
+  fetchMock.mockImplementation((input, init) =>
+    String(input).endsWith(`/materials/${materialId}`)
+      ? Promise.resolve(
+          json({ ...pendingMaterial, status: 'PUBLISHED', revision: 8 })
+        )
+      : original(input, init)
+  );
+  mount();
+  expect(await screen.findByRole('button', { name: 'Aprobar' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Rechazar' })).toBeDisabled();
+});
+
+it.each([
+  [401, 'UNAUTHENTICATED', 'Vuelve a iniciar sesión'],
+  [403, 'SELF_REVIEW_FORBIDDEN', 'tus propios materiales'],
+  [404, 'NOT_FOUND', 'ya no está disponible'],
+  [409, 'STALE_REVISION', 'Actualiza el detalle'],
+])(
+  'no confirma decisiones rechazadas con HTTP %s',
+  async (status, code, message) => {
+    const original = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation((input, init) =>
+      init?.method === 'POST'
+        ? Promise.resolve(json({ code }, Number(status)))
+        : original(input, init)
+    );
+    mount();
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Aprobar' })
+    );
+    expect(await screen.findByRole('alert')).toHaveTextContent(String(message));
+    expect(screen.queryByText(/Material aprobado/)).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', { name: 'Material pendiente' })
+    ).toBeInTheDocument();
   }
 );

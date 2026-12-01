@@ -326,3 +326,85 @@ describe('Moderation API contract', () => {
     ).rejects.toMatchObject({ status: 502 });
   });
 });
+
+describe('Errores contractuales de moderación', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  it.each([
+    [401, 'UNAUTHENTICATED', 'Vuelve a iniciar sesión'],
+    [403, 'FORBIDDEN', 'permisos administrativos'],
+    [403, 'SELF_REVIEW_FORBIDDEN', 'tus propios materiales'],
+    [404, 'NOT_FOUND', 'ya no está disponible'],
+    [409, 'STALE_REVISION', 'Actualiza el detalle'],
+    [409, 'INVALID_TRANSITION', 'ya no admite esta decisión'],
+    [409, 'IDEMPOTENCY_CONFLICT', 'decisión anterior'],
+  ])(
+    'traduce HTTP %s / %s en todas las operaciones',
+    async (status, code, message) => {
+      vi.stubEnv('VITE_API_URL', 'https://gateway.test/api/v1');
+      const fetch = vi.fn(
+        async () =>
+          new Response(JSON.stringify({ code }), { status: Number(status) })
+      );
+      vi.stubGlobal('fetch', fetch);
+      const requests = [
+        () => fetchModerationQueue('token', 'ADMIN', 1),
+        () => fetchModerationMaterial('token', 'ADMIN', materialId),
+        () => downloadModerationVersion('token', 'ADMIN', materialId, version),
+        () =>
+          submitModerationDecision({
+            materialId,
+            action: 'APPROVE',
+            expectedRevision: 4,
+            accessToken: 'token',
+            role: 'ADMIN',
+            idempotencyKey: 'key',
+          }),
+        () =>
+          fetchModerationOperation({
+            operationId: 'operation',
+            materialId,
+            action: 'APPROVE',
+            accessToken: 'token',
+            role: 'ADMIN',
+          }),
+      ];
+      for (const request of requests) {
+        await expect(request()).rejects.toMatchObject({
+          status,
+          code,
+          message: expect.stringContaining(String(message)),
+        });
+      }
+      expect(fetch).toHaveBeenCalledTimes(5);
+      expect(
+        fetch.mock.calls.every(([url]: unknown[]) =>
+          String(url).startsWith(
+            'https://gateway.test/api/v1/quality/moderation/'
+          )
+        )
+      ).toBe(true);
+    }
+  );
+
+  it.each([
+    '',
+    '<html>Gateway unavailable</html>',
+    '{"message":["No autorizado"]}',
+  ])('conserva HTTP 401 aunque el cuerpo no sea ErrorDto: %s', async (body) => {
+    vi.stubEnv('VITE_API_URL', 'https://gateway.test/api/v1');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(body, { status: 401 }))
+    );
+    await expect(
+      fetchModerationQueue('token', 'ADMIN', 1)
+    ).rejects.toMatchObject({
+      status: 401,
+      message: expect.stringContaining('Vuelve a iniciar sesión'),
+    });
+  });
+});

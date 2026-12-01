@@ -1,11 +1,13 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
   AdministrativeRole,
   ModerationAdapter,
   ModerationAction,
+  ModerationDecision,
 } from '../../../domain/moderation/moderation';
 import { canModerate } from '../../../domain/moderation/moderation';
+import { moderationErrorMessage } from '../../../infrastructure/quality/moderationApi';
 import { Alert } from '../Alert';
 import { Button } from '../Button';
 
@@ -46,7 +48,12 @@ export function ModerationPanel({
   const pollCount = useRef(0);
   const handledOperationId = useRef<string | null>(null);
   const [reason, setReason] = useState('');
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const decisionMutation = useMutation({
+    mutationFn: (decision: ModerationDecision) =>
+      adapter.submitDecision(decision),
+    retry: false,
+  });
+  const isSubmitting = decisionMutation.isPending;
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [pendingOperation, setPendingOperation] = useState<{
@@ -129,7 +136,15 @@ export function ModerationPanel({
   ]);
 
   const submit = async (action: ModerationAction) => {
-    if (!authorized || actionsDisabled || unresolvedOperation) return;
+    if (
+      !authorized ||
+      actionsDisabled ||
+      isSubmitting ||
+      unresolvedOperation ||
+      !!success ||
+      completedOperation?.state === 'APPLIED'
+    )
+      return;
     setPendingOperation(null);
     onTrackingChange?.(null);
     setError(null);
@@ -153,9 +168,8 @@ export function ModerationPanel({
         key: idempotencyKey ?? crypto.randomUUID(),
       };
     }
-    setIsSubmitting(true);
     try {
-      const receipt = await adapter.submitDecision({
+      const receipt = await decisionMutation.mutateAsync({
         materialId,
         action,
         reason: action === 'REJECT' ? reason.trim() : undefined,
@@ -166,7 +180,14 @@ export function ModerationPanel({
       });
 
       if (receipt.state === 'FAILED') {
-        setError('La decisión fue rechazada definitivamente por el sistema.');
+        setError(
+          receipt.failure
+            ? moderationErrorMessage(
+                receipt.failure.statusCode,
+                receipt.failure.code
+              )
+            : 'La decisión fue rechazada definitivamente por el sistema.'
+        );
       } else if (receipt.state === 'PENDING_APPLICATION') {
         pollCount.current = 0;
         handledOperationId.current = null;
@@ -187,22 +208,20 @@ export function ModerationPanel({
         onDecisionApplied?.(action);
       }
     } catch (caught) {
-      const status =
-        typeof caught === 'object' &&
-        caught !== null &&
-        'status' in caught &&
-        typeof caught.status === 'number'
-          ? caught.status
-          : undefined;
       setError(
-        status === 403
-          ? 'No tienes permisos administrativos para realizar esta acción.'
+        caught instanceof Error &&
+          'status' in caught &&
+          typeof caught.status === 'number'
+          ? moderationErrorMessage(
+              caught.status,
+              'code' in caught && typeof caught.code === 'string'
+                ? caught.code
+                : undefined
+            )
           : caught instanceof Error
             ? caught.message
             : 'No se pudo procesar la decisión de moderación.'
       );
-    } finally {
-      setIsSubmitting(false);
     }
   };
 
@@ -232,8 +251,12 @@ export function ModerationPanel({
         <Alert
           variant="error"
           message={
-            completedOperation.failure?.message ??
-            'La decisión fue rechazada definitivamente por el sistema.'
+            completedOperation.failure
+              ? moderationErrorMessage(
+                  completedOperation.failure.statusCode,
+                  completedOperation.failure.code
+                )
+              : 'La decisión fue rechazada definitivamente por el sistema.'
           }
         />
       )}
@@ -306,7 +329,12 @@ export function ModerationPanel({
         value={reason}
         onChange={(event) => setReason(event.target.value)}
         disabled={
-          !authorized || actionsDisabled || isSubmitting || unresolvedOperation
+          !authorized ||
+          actionsDisabled ||
+          isSubmitting ||
+          unresolvedOperation ||
+          !!success ||
+          completedOperation?.state === 'APPLIED'
         }
         className="mt-1 min-h-24 w-full rounded-xs border px-3 py-2"
       />
@@ -319,7 +347,9 @@ export function ModerationPanel({
             !authorized ||
             actionsDisabled ||
             isSubmitting ||
-            unresolvedOperation
+            unresolvedOperation ||
+            !!success ||
+            completedOperation?.state === 'APPLIED'
           }
         >
           {isSubmitting
@@ -336,7 +366,9 @@ export function ModerationPanel({
             !authorized ||
             actionsDisabled ||
             isSubmitting ||
-            unresolvedOperation
+            unresolvedOperation ||
+            !!success ||
+            completedOperation?.state === 'APPLIED'
           }
         >
           Rechazar

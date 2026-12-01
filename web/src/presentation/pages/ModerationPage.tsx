@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSession } from '../../application/auth/session';
 import {
   canModerate,
@@ -27,6 +27,7 @@ const adapter = {
 
 export function ModerationPage() {
   const { session } = useSession();
+  const queryClient = useQueryClient();
   const [page, setPage] = useState(1);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [trackingByMaterial, setTrackingByMaterial] = useState<
@@ -70,6 +71,15 @@ export function ModerationPage() {
     enabled: authorized && !!selectedMaterial,
     retry: false,
   });
+
+  // Una decisión puede eliminar el último elemento de la última página.
+  const lastPage = queue.data
+    ? Math.max(1, Math.ceil(queue.data.total / queue.data.pageSize))
+    : page;
+  if (!queue.isFetching && !queue.isError && page > lastPage) {
+    setPage(lastPage);
+    setSelectedId(null);
+  }
 
   if (!authorized)
     return (
@@ -220,13 +230,29 @@ export function ModerationPage() {
                       return next;
                     });
                   }}
-                  actionsDisabled={detail.isError || detail.isFetching}
+                  actionsDisabled={
+                    detail.isError ||
+                    detail.isFetching ||
+                    detail.data.status !== 'PENDING_REVIEW' ||
+                    appliedDecision?.materialId === detail.data.id
+                  }
                   onDecisionApplied={(action) => {
                     setAppliedDecision({
                       materialId: detail.data!.id,
                       action,
                     });
-                    void queue.refetch();
+                    // Todas las páginas cambian de posición al quitar un pendiente.
+                    void queryClient.invalidateQueries({
+                      queryKey: ['moderation', session.accessToken],
+                    });
+                    void queryClient.invalidateQueries({
+                      queryKey: [
+                        'moderation-detail',
+                        session.accessToken,
+                        detail.data!.id,
+                      ],
+                      refetchType: 'none',
+                    });
                   }}
                 />
               </>
@@ -243,7 +269,10 @@ export function ModerationPage() {
           type="button"
           className="rounded border border-catalog-line px-3 py-2"
           disabled={page === 1 || queue.isFetching}
-          onClick={() => setPage(page - 1)}
+          onClick={() => {
+            setPage(page - 1);
+            setSelectedId(null);
+          }}
         >
           Anterior
         </button>
@@ -252,6 +281,7 @@ export function ModerationPage() {
           type="button"
           className="rounded border border-catalog-line px-3 py-2"
           disabled={
+            queue.isError ||
             !queue.data ||
             page * queue.data.pageSize >= queue.data.total ||
             queue.isFetching

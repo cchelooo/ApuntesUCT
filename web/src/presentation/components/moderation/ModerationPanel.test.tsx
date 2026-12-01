@@ -260,7 +260,8 @@ describe('ModerationPanel', () => {
         failure: {
           statusCode: 409,
           code: 'STALE_REVISION',
-          message: 'El material cambió; vuelve a consultar el detalle.',
+          message:
+            'El material cambió desde que lo consultaste. Actualiza el detalle antes de decidir nuevamente.',
         },
       })),
     };
@@ -280,7 +281,7 @@ describe('ModerationPanel', () => {
 
     expect(
       await screen.findByText(
-        'El material cambió; vuelve a consultar el detalle.'
+        'El material cambió desde que lo consultaste. Actualiza el detalle antes de decidir nuevamente.'
       )
     ).toBeInTheDocument();
     expect(screen.queryByText('Material aprobado.')).not.toBeInTheDocument();
@@ -295,7 +296,12 @@ describe('ModerationPanel', () => {
         httpStatus: 200,
         state: 'APPLIED' as const,
         operationId: 'operation-2',
-        result: { status: 'REJECTED' },
+        result: {
+          materialId: 'material-1',
+          status: 'REJECTED',
+          verified: false,
+          revision: 8,
+        },
         failure: null,
       })),
       getOperation: vi.fn(async (request) => ({
@@ -397,8 +403,8 @@ describe('ModerationPanel', () => {
       failure: null,
     });
     expect(await screen.findByText('Material aprobado.')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Aprobar' })).toBeEnabled();
-    expect(screen.getByRole('button', { name: 'Rechazar' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Aprobar' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Rechazar' })).toBeDisabled();
   });
 
   it('no confirma el rechazo si el servicio responde con error', async () => {
@@ -436,7 +442,7 @@ describe('ModerationPanel', () => {
     await user.click(screen.getByRole('button', { name: 'Rechazar' }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Servicio de moderación no disponible'
+      'No se pudo completar la solicitud de moderación (HTTP 500)'
     );
     expect(screen.queryByText('Material rechazado.')).not.toBeInTheDocument();
     expect(adapter.submitDecision).toHaveBeenCalledWith(
@@ -488,7 +494,11 @@ describe('ModerationPanel', () => {
         state: 'FAILED' as const,
         operationId: 'operation-4',
         result: null,
-        failure: { code: 'STALE_REVISION' },
+        failure: {
+          statusCode: 409,
+          code: 'STALE_REVISION',
+          message: 'Revisión obsoleta.',
+        },
       })),
       getOperation: vi.fn(async (request) => ({
         operationId: request.operationId,
@@ -513,7 +523,7 @@ describe('ModerationPanel', () => {
     await user.click(screen.getByRole('button', { name: 'Aprobar' }));
     expect(
       await screen.findByText(
-        'La decisión fue rechazada definitivamente por el sistema.'
+        'El material cambió desde que lo consultaste. Actualiza el detalle antes de decidir nuevamente.'
       )
     ).toBeInTheDocument();
   });
