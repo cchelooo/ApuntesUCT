@@ -19,16 +19,10 @@ abstract interface class QualityRepository {
   });
 
   /// Guarda un material en la lista personal de favoritos del usuario activo.
-  Future<Favorite> addFavorite(
-    String materialId, {
-    CancelToken? cancelToken,
-  });
+  Future<Favorite> addFavorite(String materialId, {CancelToken? cancelToken});
 
   /// Elimina un material de los favoritos del usuario activo.
-  Future<void> removeFavorite(
-    String materialId, {
-    CancelToken? cancelToken,
-  });
+  Future<void> removeFavorite(String materialId, {CancelToken? cancelToken});
 
   // ---------------------------------------------------------------------------
   // Calificaciones (Ratings)
@@ -42,10 +36,7 @@ abstract interface class QualityRepository {
 
   /// Consulta la calificación emitida por el usuario autenticado para un material.
   /// Retorna `null` si el usuario no ha calificado dicho material (HTTP 404).
-  Future<Rating?> getMyRating(
-    String materialId, {
-    CancelToken? cancelToken,
-  });
+  Future<Rating?> getMyRating(String materialId, {CancelToken? cancelToken});
 
   /// Crea o actualiza la calificación del usuario autenticado (1 a 5 estrellas).
   Future<Rating> upsertRating(
@@ -55,10 +46,7 @@ abstract interface class QualityRepository {
   });
 
   /// Elimina la calificación emitida por el usuario activo para un material.
-  Future<void> deleteMyRating(
-    String materialId, {
-    CancelToken? cancelToken,
-  });
+  Future<void> deleteMyRating(String materialId, {CancelToken? cancelToken});
 
   // ---------------------------------------------------------------------------
   // Reportes (Reports)
@@ -83,10 +71,7 @@ abstract interface class QualityRepository {
   });
 
   /// Consulta el detalle de un reporte específico por su ID.
-  Future<Report> getReportById(
-    String reportId, {
-    CancelToken? cancelToken,
-  });
+  Future<Report> getReportById(String reportId, {CancelToken? cancelToken});
 
   // ---------------------------------------------------------------------------
   // Moderación (Moderation)

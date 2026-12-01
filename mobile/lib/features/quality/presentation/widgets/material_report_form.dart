@@ -215,9 +215,9 @@ class _MaterialReportFormState extends ConsumerState<MaterialReportForm> {
                         child: Text(
                           effectiveError,
                           style: TextStyle(
-                            color: Theme.of(
-                              context,
-                            ).colorScheme.onErrorContainer,
+                            color: Theme.of(context)
+                                .colorScheme
+                                .onErrorContainer,
                           ),
                         ),
                       ),

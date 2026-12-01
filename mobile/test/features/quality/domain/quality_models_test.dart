@@ -4,41 +4,47 @@ import 'package:apuntesuct_mobile/features/quality/domain/models/quality_models.
 void main() {
   group('Issue #394: Modelos Mobile para las respuestas de Quality', () {
     group('Favoritos (Favorite & FavoritePage)', () {
-      test('Criterio 1 & 4: Parsea FavoriteDto fiel al contrato de OpenAPI', () {
-        final json = {
-          'id': 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d',
-          'materialId': 'b2c3d4e5-f6a7-4b8c-9d0e-1f2a3b4c5d6e',
-          'createdAt': '2026-11-14T12:00:00Z',
-          'available': true,
-        };
+      test(
+        'Criterio 1 & 4: Parsea FavoriteDto fiel al contrato de OpenAPI',
+        () {
+          final json = {
+            'id': 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d',
+            'materialId': 'b2c3d4e5-f6a7-4b8c-9d0e-1f2a3b4c5d6e',
+            'createdAt': '2026-11-14T12:00:00Z',
+            'available': true,
+          };
 
-        final favorite = Favorite.fromJson(json);
+          final favorite = Favorite.fromJson(json);
 
-        expect(favorite.id, 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d');
-        expect(favorite.materialId, 'b2c3d4e5-f6a7-4b8c-9d0e-1f2a3b4c5d6e');
-        expect(favorite.available, isTrue);
-        expect(favorite.createdAt, DateTime.utc(2026, 11, 14, 12, 0, 0));
+          expect(favorite.id, 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d');
+          expect(favorite.materialId, 'b2c3d4e5-f6a7-4b8c-9d0e-1f2a3b4c5d6e');
+          expect(favorite.available, isTrue);
+          expect(favorite.createdAt, DateTime.utc(2026, 11, 14, 12, 0, 0));
 
-        final serialized = favorite.toJson();
-        expect(serialized['id'], favorite.id);
-        expect(serialized['materialId'], favorite.materialId);
-        expect(serialized['available'], isTrue);
-        expect(serialized['createdAt'], '2026-11-14T12:00:00.000Z');
-      });
+          final serialized = favorite.toJson();
+          expect(serialized['id'], favorite.id);
+          expect(serialized['materialId'], favorite.materialId);
+          expect(serialized['available'], isTrue);
+          expect(serialized['createdAt'], '2026-11-14T12:00:00.000Z');
+        },
+      );
 
-      test('Criterio 2: Favorite no reemplaza campos y rechaza UUID inválido', () {
-        final invalidUuidJson = {
-          'id': 'invalid-uuid',
-          'materialId': 'b2c3d4e5-f6a7-4b8c-9d0e-1f2a3b4c5d6e',
-          'createdAt': '2026-11-14T12:00:00Z',
-          'available': false,
-        };
+      test(
+        'Criterio 2: Favorite no reemplaza campos y rechaza UUID inválido',
+        () {
+          final invalidUuidJson = {
+            'id': 'invalid-uuid',
+            'materialId': 'b2c3d4e5-f6a7-4b8c-9d0e-1f2a3b4c5d6e',
+            'createdAt': '2026-11-14T12:00:00Z',
+            'available': false,
+          };
 
-        expect(
-          () => Favorite.fromJson(invalidUuidJson),
-          throwsA(isA<FormatException>()),
-        );
-      });
+          expect(
+            () => Favorite.fromJson(invalidUuidJson),
+            throwsA(isA<FormatException>()),
+          );
+        },
+      );
 
       test('Criterio 3: FavoritePage calcula metadatos y preserva items', () {
         final pageJson = {
@@ -182,23 +188,35 @@ void main() {
     });
 
     group('Reportes (Report, ReportCreate, ReportUpdate, ReportPage)', () {
-      test('Criterio 1: Enums ReportReason y ReportStatus cumplen contrato exacto', () {
-        expect(ReportReason.inappropriateContent.code, 'INAPPROPRIATE_CONTENT');
-        expect(ReportReason.copyright.code, 'COPYRIGHT');
-        expect(ReportReason.incorrectInformation.code, 'INCORRECT_INFORMATION');
-        expect(ReportReason.brokenResource.code, 'BROKEN_RESOURCE');
-        expect(ReportReason.other.code, 'OTHER');
+      test(
+        'Criterio 1: Enums ReportReason y ReportStatus cumplen contrato exacto',
+        () {
+          expect(
+            ReportReason.inappropriateContent.code,
+            'INAPPROPRIATE_CONTENT',
+          );
+          expect(ReportReason.copyright.code, 'COPYRIGHT');
+          expect(
+            ReportReason.incorrectInformation.code,
+            'INCORRECT_INFORMATION',
+          );
+          expect(ReportReason.brokenResource.code, 'BROKEN_RESOURCE');
+          expect(ReportReason.other.code, 'OTHER');
 
-        expect(ReportReason.fromJson('BROKEN_RESOURCE'), ReportReason.brokenResource);
-        expect(ReportReason.fromJson('copyright'), ReportReason.copyright);
+          expect(
+            ReportReason.fromJson('BROKEN_RESOURCE'),
+            ReportReason.brokenResource,
+          );
+          expect(ReportReason.fromJson('copyright'), ReportReason.copyright);
 
-        expect(ReportStatus.open.code, 'OPEN');
-        expect(ReportStatus.inReview.code, 'IN_REVIEW');
-        expect(ReportStatus.resolved.code, 'RESOLVED');
-        expect(ReportStatus.dismissed.code, 'DISMISSED');
+          expect(ReportStatus.open.code, 'OPEN');
+          expect(ReportStatus.inReview.code, 'IN_REVIEW');
+          expect(ReportStatus.resolved.code, 'RESOLVED');
+          expect(ReportStatus.dismissed.code, 'DISMISSED');
 
-        expect(ReportStatus.fromJson('IN_REVIEW'), ReportStatus.inReview);
-      });
+          expect(ReportStatus.fromJson('IN_REVIEW'), ReportStatus.inReview);
+        },
+      );
 
       test('ReportDto parsea respuesta completa con campos opcionales', () {
         final json = {
@@ -218,7 +236,10 @@ void main() {
         expect(report.id, '99999999-8888-4777-8666-555555555555');
         expect(report.reason, ReportReason.brokenResource);
         expect(report.status, ReportStatus.open);
-        expect(report.details, 'El enlace externo ya no permite acceder al documento.');
+        expect(
+          report.details,
+          'El enlace externo ya no permite acceder al documento.',
+        );
         expect(report.resolutionNote, isNull);
 
         final serialized = report.toJson();
@@ -262,7 +283,7 @@ void main() {
               'resolutionNote': 'Atendido por moderador',
               'createdAt': '2026-11-12T10:00:00Z',
               'updatedAt': '2026-11-13T12:00:00Z',
-            }
+            },
           ],
           'page': 1,
           'pageSize': 20,
@@ -283,9 +304,18 @@ void main() {
         expect(QualityMaterialStatus.rejected.code, 'REJECTED');
         expect(QualityMaterialStatus.retired.code, 'RETIRED');
 
-        expect(QualityMaterialStatus.fromJson('RETIRED'), QualityMaterialStatus.retired);
-        expect(QualityMaterialStatus.fromJson('WITHDRAWN'), QualityMaterialStatus.retired);
-        expect(QualityMaterialStatus.fromJson('PENDIENTE'), QualityMaterialStatus.pendingReview);
+        expect(
+          QualityMaterialStatus.fromJson('RETIRED'),
+          QualityMaterialStatus.retired,
+        );
+        expect(
+          QualityMaterialStatus.fromJson('WITHDRAWN'),
+          QualityMaterialStatus.retired,
+        );
+        expect(
+          QualityMaterialStatus.fromJson('PENDIENTE'),
+          QualityMaterialStatus.pendingReview,
+        );
       });
 
       test('ModerationAction reconoce las 6 acciones contractuales', () {
@@ -353,61 +383,71 @@ void main() {
         expect(op.result!.revision, 6);
       });
 
-      test('ModerationMaterialDto parsea snapshot de material con versiones', () {
-        final materialJson = {
-          'id': '22222222-2222-4222-8222-222222222222',
-          'uploaderId': '11111111-1111-4111-8111-111111111111',
-          'title': 'Guía Completa de Álgebra Lineal',
-          'description': 'Ejercicios resueltos y teoremas demostrados.',
-          'materialType': 'DOCUMENT',
-          'externalLink': null,
-          'status': 'PENDING_REVIEW',
-          'verified': false,
-          'revision': 2,
-          'currentVersionId': '44444444-4444-4444-8444-444444444444',
-          'versions': [
-            {
-              'id': '44444444-4444-4444-8444-444444444444',
-              'versionNumber': 1,
-              'originalFilename': 'algebra_v1.pdf',
-              'mimeType': 'application/pdf',
-              'fileSize': '2048000',
-              'createdAt': '2026-11-12T14:00:00Z',
-            }
-          ],
-          'createdAt': '2026-11-12T14:00:00Z',
-          'updatedAt': '2026-11-12T14:00:00Z',
-        };
+      test(
+        'ModerationMaterialDto parsea snapshot de material con versiones',
+        () {
+          final materialJson = {
+            'id': '22222222-2222-4222-8222-222222222222',
+            'uploaderId': '11111111-1111-4111-8111-111111111111',
+            'title': 'Guía Completa de Álgebra Lineal',
+            'description': 'Ejercicios resueltos y teoremas demostrados.',
+            'materialType': 'DOCUMENT',
+            'externalLink': null,
+            'status': 'PENDING_REVIEW',
+            'verified': false,
+            'revision': 2,
+            'currentVersionId': '44444444-4444-4444-8444-444444444444',
+            'versions': [
+              {
+                'id': '44444444-4444-4444-8444-444444444444',
+                'versionNumber': 1,
+                'originalFilename': 'algebra_v1.pdf',
+                'mimeType': 'application/pdf',
+                'fileSize': '2048000',
+                'createdAt': '2026-11-12T14:00:00Z',
+              },
+            ],
+            'createdAt': '2026-11-12T14:00:00Z',
+            'updatedAt': '2026-11-12T14:00:00Z',
+          };
 
-        final material = ModerationMaterial.fromJson(materialJson);
+          final material = ModerationMaterial.fromJson(materialJson);
 
-        expect(material.id, '22222222-2222-4222-8222-222222222222');
-        expect(material.status, QualityMaterialStatus.pendingReview);
-        expect(material.verified, isFalse);
-        expect(material.revision, 2);
-        expect(material.versions.length, 1);
-        expect(material.versions.first.originalFilename, 'algebra_v1.pdf');
-        expect(material.versions.first.fileSize, '2048000');
-      });
+          expect(material.id, '22222222-2222-4222-8222-222222222222');
+          expect(material.status, QualityMaterialStatus.pendingReview);
+          expect(material.verified, isFalse);
+          expect(material.revision, 2);
+          expect(material.versions.length, 1);
+          expect(material.versions.first.originalFilename, 'algebra_v1.pdf');
+          expect(material.versions.first.fileSize, '2048000');
+        },
+      );
     });
 
     group('Errores de Quality (QualityError)', () {
-      test('Criterio 1: ErrorDto parsea el ejemplo exacto de STALE_REVISION', () {
-        final errorJson = {
-          'statusCode': 409,
-          'code': 'STALE_REVISION',
-          'message': 'El material cambió. Vuelve a consultar antes de decidir.',
-          'requestId': '11111111-1111-4111-8111-111111111111',
-        };
+      test(
+        'Criterio 1: ErrorDto parsea el ejemplo exacto de STALE_REVISION',
+        () {
+          final errorJson = {
+            'statusCode': 409,
+            'code': 'STALE_REVISION',
+            'message':
+                'El material cambió. Vuelve a consultar antes de decidir.',
+            'requestId': '11111111-1111-4111-8111-111111111111',
+          };
 
-        final error = QualityError.fromJson(errorJson);
+          final error = QualityError.fromJson(errorJson);
 
-        expect(error.statusCode, 409);
-        expect(error.code, 'STALE_REVISION');
-        expect(error.message, 'El material cambió. Vuelve a consultar antes de decidir.');
-        expect(error.requestId, '11111111-1111-4111-8111-111111111111');
-        expect(error.field, isNull);
-      });
+          expect(error.statusCode, 409);
+          expect(error.code, 'STALE_REVISION');
+          expect(
+            error.message,
+            'El material cambió. Vuelve a consultar antes de decidir.',
+          );
+          expect(error.requestId, '11111111-1111-4111-8111-111111111111');
+          expect(error.field, isNull);
+        },
+      );
 
       test('QualityError parsea error con campo field específico', () {
         final errorJson = {

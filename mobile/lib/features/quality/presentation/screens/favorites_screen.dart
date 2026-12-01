@@ -111,9 +111,7 @@ class _FavoritesScreenState extends ConsumerState<FavoritesScreen> {
             _PreparationNoticeBanner(
               noticeText: FavoritesFixtures.preparationNotice,
             ),
-          Expanded(
-            child: _buildBody(context, state),
-          ),
+          Expanded(child: _buildBody(context, state)),
         ],
       ),
     );
@@ -123,15 +121,12 @@ class _FavoritesScreenState extends ConsumerState<FavoritesScreen> {
     switch (state.status) {
       case FavoritesStatus.initial:
       case FavoritesStatus.loading:
-        return const LoadingState(
-          message: 'Cargando favoritos guardados...',
-        );
+        return const LoadingState(message: 'Cargando favoritos guardados...');
 
       case FavoritesStatus.error:
         return ErrorState(
           title: 'No pudimos cargar tus favoritos',
-          message: state.errorMessage ??
-              'Ocurrió un error inesperado al consultar tus materiales guardados.',
+          message: state.errorMessage ?? 'Ocurrió un error inesperado al consultar tus materiales guardados.',
           icon: Icons.bookmark_remove_rounded,
           onRetry: () => ref.read(favoritesProvider.notifier).retry(),
         );
@@ -144,8 +139,7 @@ class _FavoritesScreenState extends ConsumerState<FavoritesScreen> {
               children: [
                 const EmptyState(
                   title: 'Sin favoritos guardados',
-                  subtitle:
-                      'Los materiales que marques como favoritos aparecerán aquí para que accedas a ellos rápidamente.',
+                  subtitle: 'Los materiales que marques como favoritos aparecerán aquí para que accedas a ellos rápidamente.',
                   icon: Icons.bookmark_border_rounded,
                 ),
                 const SizedBox(height: 16),
@@ -167,8 +161,7 @@ class _FavoritesScreenState extends ConsumerState<FavoritesScreen> {
         if (state.items.isEmpty) {
           return const EmptyState(
             title: 'Sin favoritos guardados',
-            subtitle:
-                'Los materiales que marques como favoritos aparecerán aquí para que accedas a ellos rápidamente.',
+            subtitle: 'Los materiales que marques como favoritos aparecerán aquí para que accedas a ellos rápidamente.',
             icon: Icons.bookmark_border_rounded,
           );
         }
@@ -220,9 +213,9 @@ class _FavoritesScreenState extends ConsumerState<FavoritesScreen> {
                               Icon(
                                 Icons.error_outline_rounded,
                                 size: 18,
-                                color: Theme.of(
-                                  context,
-                                ).colorScheme.onErrorContainer,
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onErrorContainer,
                               ),
                               const SizedBox(width: 8),
                               Flexible(
@@ -230,9 +223,9 @@ class _FavoritesScreenState extends ConsumerState<FavoritesScreen> {
                                   state.errorMessage!,
                                   style: Theme.of(context).textTheme.bodySmall
                                       ?.copyWith(
-                                        color: Theme.of(
-                                          context,
-                                        ).colorScheme.onErrorContainer,
+                                        color: Theme.of(context)
+                                            .colorScheme
+                                            .onErrorContainer,
                                       ),
                                 ),
                               ),

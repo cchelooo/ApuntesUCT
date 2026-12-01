@@ -137,9 +137,7 @@ void main() {
 
         await tester.tap(find.byType(DropdownButtonFormField<ReportMotive>));
         await tester.pumpAndSettle();
-        await tester.tap(
-          find.text('Contenido inapropiado u ofensivo').last,
-        );
+        await tester.tap(find.text('Contenido inapropiado u ofensivo').last);
         await tester.pumpAndSettle();
 
         await tester.enterText(
@@ -320,9 +318,7 @@ void main() {
           'IDEMPOTENCY_CONFLICT',
         );
         expect(
-          find.text(
-            'La clave de idempotencia ya fue usada con otro payload.',
-          ),
+          find.text('La clave de idempotencia ya fue usada con otro payload.'),
           findsOneWidget,
         );
 
