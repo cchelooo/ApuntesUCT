@@ -12,7 +12,10 @@ import {
   fetchModerationQueue,
   submitModerationDecision,
 } from '../../infrastructure/quality/moderationApi';
-import { ModerationPanel } from '../components/moderation/ModerationPanel';
+import {
+  ModerationPanel,
+  type ModerationTracking,
+} from '../components/moderation/ModerationPanel';
 import { Alert } from '../components/Alert';
 import { Button } from '../components/Button';
 import { ModerationMaterialDetail } from '../components/moderation/ModerationMaterialDetail';
@@ -26,6 +29,9 @@ export function ModerationPage() {
   const { session } = useSession();
   const [page, setPage] = useState(1);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [trackingByMaterial, setTrackingByMaterial] = useState<
+    Record<string, ModerationTracking>
+  >({});
   const [appliedDecision, setAppliedDecision] = useState<{
     materialId: string;
     action: ModerationAction;
@@ -191,12 +197,29 @@ export function ModerationPage() {
                   }
                 />
                 <ModerationPanel
-                  key={`${detail.data.id}:${detail.data.revision}`}
+                  key={`${session.accessToken}:${detail.data.id}:${detail.data.revision}`}
                   materialId={detail.data.id}
                   expectedRevision={detail.data.revision}
                   accessToken={session.accessToken}
                   role={session.user.role}
                   adapter={adapter}
+                  initialTracking={
+                    trackingByMaterial[
+                      JSON.stringify([session.accessToken, detail.data.id])
+                    ]
+                  }
+                  onTrackingChange={(tracking) => {
+                    const key = JSON.stringify([
+                      session.accessToken,
+                      detail.data!.id,
+                    ]);
+                    setTrackingByMaterial((previous) => {
+                      const next = { ...previous };
+                      if (tracking) next[key] = tracking;
+                      else delete next[key];
+                      return next;
+                    });
+                  }}
                   actionsDisabled={detail.isError || detail.isFetching}
                   onDecisionApplied={(action) => {
                     setAppliedDecision({

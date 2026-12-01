@@ -9,6 +9,12 @@ import { canModerate } from '../../../domain/moderation/moderation';
 import { Alert } from '../Alert';
 import { Button } from '../Button';
 
+export interface ModerationTracking {
+  operationId: string;
+  action: ModerationAction;
+  isFollowing: boolean;
+}
+
 interface ModerationPanelProps {
   materialId: string;
   accessToken?: string;
@@ -18,6 +24,8 @@ interface ModerationPanelProps {
   idempotencyKey?: string;
   onDecisionApplied?: (action: ModerationAction) => void;
   actionsDisabled?: boolean;
+  initialTracking?: ModerationTracking;
+  onTrackingChange?: (tracking: ModerationTracking | null) => void;
 }
 
 export function ModerationPanel({
@@ -29,6 +37,8 @@ export function ModerationPanel({
   idempotencyKey,
   onDecisionApplied,
   actionsDisabled = false,
+  initialTracking,
+  onTrackingChange,
 }: ModerationPanelProps) {
   const reasonId = useId();
   const queryClient = useQueryClient();
@@ -42,8 +52,10 @@ export function ModerationPanel({
   const [pendingOperation, setPendingOperation] = useState<{
     operationId: string;
     action: ModerationAction;
-  } | null>(null);
-  const [isFollowing, setIsFollowing] = useState(true);
+  } | null>(initialTracking ?? null);
+  const [isFollowing, setIsFollowing] = useState(
+    initialTracking?.isFollowing ?? true
+  );
   const authorized =
     canModerate(role) &&
     typeof accessToken === 'string' &&
@@ -119,6 +131,7 @@ export function ModerationPanel({
   const submit = async (action: ModerationAction) => {
     if (!authorized || actionsDisabled || unresolvedOperation) return;
     setPendingOperation(null);
+    onTrackingChange?.(null);
     setError(null);
     setSuccess(null);
 
@@ -162,6 +175,11 @@ export function ModerationPanel({
           action,
         });
         setIsFollowing(true);
+        onTrackingChange?.({
+          operationId: receipt.operationId,
+          action,
+          isFollowing: true,
+        });
       } else {
         setSuccess(
           action === 'APPROVE' ? 'Material aprobado.' : 'Material rechazado.'
@@ -238,6 +256,10 @@ export function ModerationPanel({
               variant="secondary"
               onClick={() => {
                 setIsFollowing(false);
+                onTrackingChange?.({
+                  ...pendingOperation!,
+                  isFollowing: false,
+                });
                 setSuccess(null);
                 void queryClient.cancelQueries({
                   queryKey: operationQueryKey,
@@ -254,6 +276,7 @@ export function ModerationPanel({
               onClick={() => {
                 setError(null);
                 setIsFollowing(true);
+                onTrackingChange?.({ ...pendingOperation!, isFollowing: true });
                 void operationQuery.refetch();
               }}
             >

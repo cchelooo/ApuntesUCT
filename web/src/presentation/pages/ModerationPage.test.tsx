@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -102,6 +102,100 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
 });
+
+it.each([false, true])(
+  'recupera la operación al volver al material (seguimiento detenido: %s)',
+  async (paused) => {
+    const user = userEvent.setup();
+    const other = {
+      ...pendingMaterial,
+      id: '55555555-5555-4555-8555-555555555555',
+      title: 'Otro material',
+    };
+    const operationId = '33333333-3333-4333-8333-333333333333';
+    let returning = false;
+    let applied = false;
+    let finish!: (response: Response) => void;
+    const operationBody = {
+      id: operationId,
+      materialId,
+      actorId: pendingMaterial.uploaderId,
+      action: 'APPROVE',
+      reason: null,
+      expectedRevision: 7,
+      createdAt: pendingMaterial.createdAt,
+      updatedAt: pendingMaterial.updatedAt,
+      state: 'PENDING_APPLICATION',
+      result: null,
+      failure: null,
+    };
+    fetchMock.mockImplementation((input, init) => {
+      const url = String(input);
+      if (init?.method === 'POST')
+        return Promise.resolve(json(operationBody, 202));
+      if (url.endsWith(`/operations/${operationId}`)) {
+        if (returning)
+          return new Promise<Response>((resolve) => {
+            finish = resolve;
+          });
+        return Promise.resolve(json(operationBody));
+      }
+      if (url.endsWith(`/materials/${materialId}`))
+        return Promise.resolve(json(pendingMaterial));
+      if (url.endsWith(`/materials/${other.id}`))
+        return Promise.resolve(json(other));
+      return Promise.resolve(
+        json({
+          items: applied ? [other] : [pendingMaterial, other],
+          page: 1,
+          pageSize: 20,
+          total: applied ? 1 : 2,
+        })
+      );
+    });
+    mount();
+    await user.click(await screen.findByRole('button', { name: 'Aprobar' }));
+    await screen.findByText('Seguimiento de la decisión en curso.');
+    if (paused)
+      await user.click(
+        screen.getByRole('button', { name: 'Detener seguimiento' })
+      );
+    await user.click(screen.getByRole('button', { name: /Otro material/ }));
+    await screen.findByRole('button', { name: 'Aprobar' });
+    returning = true;
+    await user.click(
+      screen.getByRole('button', { name: /Material pendiente/ })
+    );
+    expect(
+      await screen.findByRole('button', { name: 'Decisión en curso...' })
+    ).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Rechazar' })).toBeDisabled();
+    if (paused) {
+      expect(finish).toBeUndefined();
+      await user.click(
+        screen.getByRole('button', { name: 'Reanudar seguimiento' })
+      );
+    }
+    await waitFor(() => expect(finish).toBeTypeOf('function'));
+    applied = true;
+    finish(
+      json({
+        ...operationBody,
+        state: 'APPLIED',
+        result: {
+          materialId,
+          status: 'PUBLISHED',
+          verified: false,
+          revision: 8,
+        },
+      })
+    );
+    await screen.findByText('Material aprobado y retirado de los pendientes.');
+    expect(
+      fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')
+    ).toHaveLength(1);
+  }
+);
 
 it('impide consultar y moderar a STUDENT', async () => {
   mount('STUDENT');
