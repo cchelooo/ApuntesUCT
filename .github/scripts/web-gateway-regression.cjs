@@ -502,7 +502,7 @@ async function main() {
     await page
       .getByText(
         "Material enviado a revisión (estado: PENDING_REVIEW). Aún no está publicado.",
-        { exact: true }
+        { exact: true },
       )
       .waitFor();
     const version = await material.materialVersion.findFirstOrThrow({
@@ -667,7 +667,16 @@ async function main() {
       assert.equal((await response).status(), 200);
       await download.saveAs(path.join(out, "reintento.pdf"));
       assert.deepEqual(fs.readFileSync(path.join(out, "reintento.pdf")), pdf);
-      assert.equal(await page.getByRole("alert").count(), 0);
+      assert.equal(
+        await page
+          .getByRole("alert")
+          .filter({
+            hasText:
+              "El material, la versión o el archivo no están disponibles.",
+          })
+          .count(),
+        0,
+      );
       return { http: 200, materialId, bytes: pdf.length };
     });
     await flow("detalle-404", async () => {

@@ -18,6 +18,31 @@ function unavailable(): never {
     'Quality no está disponible para el orden solicitado.',
   );
 }
+async function readResponseText(response: Response, signal: AbortSignal): Promise<string> {
+  const reader = response.body?.getReader();
+  if (!reader) return '';
+
+  let rejectOnAbort: (() => void) | undefined;
+  const timedOut = new Promise<never>((_, reject) => {
+    rejectOnAbort = () => reject(new Error('Quality Service response timed out.'));
+    if (signal.aborted) rejectOnAbort();
+    else signal.addEventListener('abort', rejectOnAbort, { once: true });
+  });
+  const decoder = new TextDecoder();
+  let text = '';
+
+  try {
+    while (true) {
+      const { done, value } = await Promise.race([reader.read(), timedOut]);
+      if (done) return text + decoder.decode();
+      text += decoder.decode(value, { stream: true });
+    }
+  } finally {
+    if (rejectOnAbort) signal.removeEventListener('abort', rejectOnAbort);
+    if (signal.aborted) await reader.cancel().catch(() => undefined);
+    reader.releaseLock();
+  }
+}
 @Injectable()
 export class QualityHttpAdapter extends QualityPort {
   async signals(): Promise<Map<string, QualitySignal>> {
@@ -37,12 +62,13 @@ export class QualityHttpAdapter extends QualityPort {
       (process.env.NODE_ENV === 'production' && origin.protocol !== 'https:')
     )
       unavailable();
+    const timeoutSignal = AbortSignal.timeout(10000);
     let response: Response;
     try {
       response = await fetch(`${origin.origin}/api/v1/quality/search/signals`, {
         redirect: 'error',
         headers: { accept: 'application/json' },
-        signal: AbortSignal.timeout(10000),
+        signal: timeoutSignal,
       });
     } catch {
       unavailable();
@@ -55,7 +81,7 @@ export class QualityHttpAdapter extends QualityPort {
     }
     let text: string;
     try {
-      text = await response.text();
+      text = await readResponseText(response, timeoutSignal);
     } catch {
       unavailable();
     }
