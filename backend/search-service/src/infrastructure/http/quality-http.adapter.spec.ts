@@ -13,6 +13,15 @@ const item = {
 };
 describe('Quality HTTP', () => {
   const previous = process.env.QUALITY_SERVICE_URL;
+  const previousTimeout = process.env.QUALITY_TIMEOUT_MS;
+  beforeAll(() => {
+    // Un plazo corto mantiene la prueba rápida sin cambiar el valor de producción.
+    process.env.QUALITY_TIMEOUT_MS = '250';
+  });
+  afterAll(() => {
+    if (previousTimeout === undefined) delete process.env.QUALITY_TIMEOUT_MS;
+    else process.env.QUALITY_TIMEOUT_MS = previousTimeout;
+  });
   afterEach(() => {
     if (previous === undefined) delete process.env.QUALITY_SERVICE_URL;
     else process.env.QUALITY_SERVICE_URL = previous;

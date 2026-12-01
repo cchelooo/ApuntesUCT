@@ -4,6 +4,15 @@ import { QualityPort, QualitySignal } from '../../application/ports/quality.port
 import { DependencyError } from '../../application/errors/dependency.error';
 import { isRecord, isIsoDateString } from './payload-validators';
 const service = 'Quality Service';
+const DEFAULT_TIMEOUT_MS = 10000;
+
+function resolveTimeoutMs(): number {
+  const raw = process.env.QUALITY_TIMEOUT_MS?.trim();
+  if (!raw) return DEFAULT_TIMEOUT_MS;
+  const parsed = Number(raw);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : DEFAULT_TIMEOUT_MS;
+}
+
 function invalid(): never {
   throw new DependencyError(
     service,
@@ -20,6 +29,41 @@ function unavailable(): never {
 }
 @Injectable()
 export class QualityHttpAdapter extends QualityPort {
+  /**
+   * El plazo cubre encabezados y cuerpo. Se usa un temporizador ref para que
+   * Jest y un socket inactivo no retrasen el aborto (AbortSignal.timeout usa
+   * un temporizador unref y puede no dispararse si el bucle queda ocioso).
+   */
+  private async requestSignals(url: string): Promise<string> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), resolveTimeoutMs());
+    try {
+      let response: Response;
+      try {
+        response = await fetch(url, {
+          redirect: 'error',
+          headers: { accept: 'application/json' },
+          signal: controller.signal,
+        });
+      } catch {
+        unavailable();
+      }
+      if (response.status !== 200) {
+        await response.body?.cancel().catch(() => undefined);
+        if (response.status === 502) invalid();
+        if (response.status >= 500) unavailable();
+        invalid();
+      }
+      try {
+        return await response.text();
+      } catch {
+        unavailable();
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async signals(): Promise<Map<string, QualitySignal>> {
     let origin: URL;
     try {
@@ -37,28 +81,7 @@ export class QualityHttpAdapter extends QualityPort {
       (process.env.NODE_ENV === 'production' && origin.protocol !== 'https:')
     )
       unavailable();
-    let response: Response;
-    try {
-      response = await fetch(`${origin.origin}/api/v1/quality/search/signals`, {
-        redirect: 'error',
-        headers: { accept: 'application/json' },
-        signal: AbortSignal.timeout(10000),
-      });
-    } catch {
-      unavailable();
-    }
-    if (response.status !== 200) {
-      await response.body?.cancel().catch(() => undefined);
-      if (response.status === 502) invalid();
-      if (response.status >= 500) unavailable();
-      invalid();
-    }
-    let text: string;
-    try {
-      text = await response.text();
-    } catch {
-      unavailable();
-    }
+    const text = await this.requestSignals(`${origin.origin}/api/v1/quality/search/signals`);
     let data: unknown;
     try {
       data = JSON.parse(text);
