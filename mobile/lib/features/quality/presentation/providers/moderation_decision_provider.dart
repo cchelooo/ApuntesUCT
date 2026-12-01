@@ -76,20 +76,32 @@ class ModerationDecisionState {
 
 /// Gestiona aprobar y rechazar materiales desde la vista de moderación (#411).
 ///
-/// Conserva `operationId` e `Idempotency-Key` por `materialId` incluso si el
-/// moderador vuelve a la cola y reabre el material mientras la operación sigue
-/// pendiente, reiniciándose solo cuando cambia la sesión autenticada.
+/// - Conserva `operationId` e `Idempotency-Key` por `materialId` si el moderador
+///   vuelve a la cola y reabre el material mientras la operación sigue pendiente.
+/// - Escucha cambios reales de cuenta en `authStateProvider` para invalidar la
+///   época de sesión (`_sessionGeneration`) y descartar respuestas tardías en
+///   vuelo de una cuenta anterior sin resetear el estado por la carga inicial.
 class ModerationDecisionNotifier extends Notifier<ModerationDecisionState> {
   static const int _maxPollAttempts = 3;
   static final Random _random = Random.secure();
 
   _DecisionAttemptContext? _lastAttempt;
+  int _sessionGeneration = 0;
 
   @override
   ModerationDecisionState build() {
-    ref.watch(authStateProvider.select((asyncUser) => asyncUser.value?.id));
-    _lastAttempt = null;
+    ref.listen(authStateProvider, (previous, next) {
+      if (previous == null || !previous.hasValue || !next.hasValue) return;
+      if (previous.value?.id == next.value?.id) return;
+      _sessionGeneration++;
+      _lastAttempt = null;
+      state = const ModerationDecisionState();
+    });
     return const ModerationDecisionState();
+  }
+
+  bool _isStaleSession(int requestSession) {
+    return !ref.mounted || _sessionGeneration != requestSession;
   }
 
   /// Envía una decisión (`APPROVE` o `REJECT`) cuando no hay operación pendiente.
@@ -125,6 +137,7 @@ class ModerationDecisionNotifier extends Notifier<ModerationDecisionState> {
       return null;
     }
 
+    final requestSession = _sessionGeneration;
     final previousAttempt = _lastAttempt;
     final attempt =
         (previousAttempt != null &&
@@ -164,6 +177,9 @@ class ModerationDecisionNotifier extends Notifier<ModerationDecisionState> {
         ),
         idempotencyKey: trackedAttempt.idempotencyKey,
       );
+
+      if (_isStaleSession(requestSession)) return null;
+
       trackedAttempt = trackedAttempt.copyWith(operationId: operation.id);
       _lastAttempt = trackedAttempt;
 
@@ -171,9 +187,15 @@ class ModerationDecisionNotifier extends Notifier<ModerationDecisionState> {
         materialId: materialId,
         initialOperation: operation,
         trackedAttempt: trackedAttempt,
+        requestSession: requestSession,
       );
     } catch (error) {
-      return _handleExecutionError(error: error, materialId: materialId);
+      if (_isStaleSession(requestSession)) return null;
+      return _handleExecutionError(
+        error: error,
+        materialId: materialId,
+        requestSession: requestSession,
+      );
     }
   }
 
@@ -186,6 +208,7 @@ class ModerationDecisionNotifier extends Notifier<ModerationDecisionState> {
     final operationId = state.pendingOperationId ?? _lastAttempt?.operationId;
     if (operationId == null || operationId.isEmpty) return null;
 
+    final requestSession = _sessionGeneration;
     final trackedAttempt =
         _lastAttempt ??
         _DecisionAttemptContext(
@@ -209,6 +232,9 @@ class ModerationDecisionNotifier extends Notifier<ModerationDecisionState> {
 
     try {
       final operation = await repo.getModerationOperation(operationId);
+
+      if (_isStaleSession(requestSession)) return null;
+
       final updatedAttempt = trackedAttempt.copyWith(operationId: operation.id);
       _lastAttempt = updatedAttempt;
 
@@ -216,9 +242,15 @@ class ModerationDecisionNotifier extends Notifier<ModerationDecisionState> {
         materialId: materialId,
         initialOperation: operation,
         trackedAttempt: updatedAttempt,
+        requestSession: requestSession,
       );
     } catch (error) {
-      return _handleExecutionError(error: error, materialId: materialId);
+      if (_isStaleSession(requestSession)) return null;
+      return _handleExecutionError(
+        error: error,
+        materialId: materialId,
+        requestSession: requestSession,
+      );
     }
   }
 
@@ -226,6 +258,7 @@ class ModerationDecisionNotifier extends Notifier<ModerationDecisionState> {
     required String materialId,
     required ModerationOperation initialOperation,
     required _DecisionAttemptContext trackedAttempt,
+    required int requestSession,
   }) async {
     final repo = ref.read(qualityRepositoryProvider);
     var operation = initialOperation;
@@ -236,9 +269,13 @@ class ModerationDecisionNotifier extends Notifier<ModerationDecisionState> {
         attempts < _maxPollAttempts) {
       attempts++;
       operation = await repo.getModerationOperation(operation.id);
+      if (_isStaleSession(requestSession)) return null;
+
       currentAttempt = currentAttempt.copyWith(operationId: operation.id);
       _lastAttempt = currentAttempt;
     }
+
+    if (_isStaleSession(requestSession)) return null;
 
     if (operation.state == ModerationOperationState.failed) {
       final failure = operation.failure;
@@ -247,70 +284,67 @@ class ModerationDecisionNotifier extends Notifier<ModerationDecisionState> {
           failure?.code.toUpperCase() == 'STALE_REVISION';
       _lastAttempt = null;
       _refreshQueueAndDetail(materialId);
-      if (ref.mounted) {
-        state = ModerationDecisionState(
-          errorMessage: isConflict
-              ? 'Otro moderador ya resolvió este material. Se actualizó su estado.'
-              : (failure?.message ??
-                    'La operación falló. Puedes revisar nuevamente y decidir.'),
-          isStaleConflict: isConflict,
-        );
-      }
+      state = ModerationDecisionState(
+        errorMessage: isConflict
+            ? 'Otro moderador ya resolvió este material. Se actualizó su estado.'
+            : (failure?.message ??
+                  'La operación falló. Puedes revisar nuevamente y decidir.'),
+        isStaleConflict: isConflict,
+      );
       return null;
     }
 
     if (operation.state != ModerationOperationState.applied) {
-      if (ref.mounted) {
-        state = ModerationDecisionState(
-          errorMessage:
-              'La operación sigue pendiente de aplicación (${operation.id}). Pulsa "Verificar estado" para consultar su progreso.',
-          pendingOperationId: currentAttempt.operationId,
-          pendingAction: currentAttempt.action,
-          pendingIdempotencyKey: currentAttempt.idempotencyKey,
-        );
-      }
+      state = ModerationDecisionState(
+        errorMessage:
+            'La operación sigue pendiente de aplicación (${operation.id}). Pulsa "Verificar estado" para consultar su progreso.',
+        pendingOperationId: currentAttempt.operationId,
+        pendingAction: currentAttempt.action,
+        pendingIdempotencyKey: currentAttempt.idempotencyKey,
+      );
       return null;
     }
 
     final applied = operation.result;
     if (applied == null) {
       _lastAttempt = null;
-      if (ref.mounted) {
-        state = const ModerationDecisionState(
-          errorMessage: 'Respuesta inválida de Quality: la operación figura aplicada pero no incluye el estado resultante del material.',
-        );
-      }
+      state = const ModerationDecisionState(
+        errorMessage: 'Respuesta inválida de Quality: la operación figura aplicada pero no incluye el estado resultante del material.',
+      );
       return null;
     }
 
     _lastAttempt = null;
     _refreshQueueAndDetail(materialId);
 
-    if (ref.mounted) {
-      state = ModerationDecisionState(resolvedMaterial: applied);
-    }
+    if (_isStaleSession(requestSession)) return null;
+
+    state = ModerationDecisionState(resolvedMaterial: applied);
     return applied;
   }
 
   AppliedMaterial? _handleExecutionError({
     required Object error,
     required String materialId,
+    required int requestSession,
   }) {
+    if (_isStaleSession(requestSession)) return null;
+
     final isStale = _isStaleRevisionError(error);
     if (isStale) {
       _lastAttempt = null;
       _refreshQueueAndDetail(materialId);
     }
-    if (ref.mounted) {
-      final keptOperationId = isStale ? null : _lastAttempt?.operationId;
-      state = ModerationDecisionState(
-        errorMessage: _mapErrorMessage(error, isStale: isStale),
-        isStaleConflict: isStale,
-        pendingOperationId: keptOperationId,
-        pendingAction: keptOperationId != null ? _lastAttempt?.action : null,
-        pendingIdempotencyKey: isStale ? null : _lastAttempt?.idempotencyKey,
-      );
-    }
+    if (_isStaleSession(requestSession)) return null;
+
+    final keptOperationId = isStale ? null : _lastAttempt?.operationId;
+    state = ModerationDecisionState(
+      errorMessage: _mapErrorMessage(error, isStale: isStale),
+      isStaleConflict: isStale,
+      pendingOperationId: keptOperationId,
+      pendingAction: keptOperationId != null ? _lastAttempt?.action : null,
+      pendingIdempotencyKey: isStale ? null : _lastAttempt?.idempotencyKey,
+    );
     return null;
   }
 

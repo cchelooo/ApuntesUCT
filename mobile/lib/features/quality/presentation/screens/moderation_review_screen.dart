@@ -204,6 +204,21 @@ class _ModerationReviewScreenState
     }
   }
 
+  /// Determina si la resolución en memoria sigue vigente respecto al snapshot recibido.
+  bool _isResolvedSnapshotCurrent(
+    ModerationMaterialDetail baseDetail,
+    AppliedMaterial? resolved,
+  ) {
+    if (resolved == null) return false;
+    // Si el servidor volvió a colocar el material en PENDING_REVIEW con una
+    // revisión distinta o posterior (ej. reabierto o nueva versión subida),
+    // prevalece el estado actual de revisión del servidor.
+    if (baseDetail.isPendingReview && baseDetail.revision > resolved.revision) {
+      return false;
+    }
+    return resolved.revision >= baseDetail.revision;
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -212,9 +227,13 @@ class _ModerationReviewScreenState
       moderationDecisionProvider(widget.detail.materialId),
     );
     final resolved = decisionState.resolvedMaterial;
-    final detail = resolved != null
+    final applyLocalResolution = _isResolvedSnapshotCurrent(
+      widget.detail,
+      resolved,
+    );
+    final detail = applyLocalResolution
         ? widget.detail.copyWith(
-            status: resolved.status.code,
+            status: resolved!.status.code,
             verified: resolved.verified,
             revision: resolved.revision,
           )
@@ -409,6 +428,7 @@ class _ModerationReviewScreenState
               context,
               detail: detail,
               decisionState: decisionState,
+              showResolvedBanner: applyLocalResolution,
             ),
             const SizedBox(height: 16),
             OutlinedButton.icon(
@@ -471,6 +491,7 @@ class _ModerationReviewScreenState
     BuildContext context, {
     required ModerationMaterialDetail detail,
     required ModerationDecisionState decisionState,
+    required bool showResolvedBanner,
   }) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
@@ -558,7 +579,7 @@ class _ModerationReviewScreenState
                 ),
               ),
             ],
-            if (decisionState.isResolved) ...[
+            if (showResolvedBanner) ...[
               const SizedBox(height: 12),
               Container(
                 key: const Key('moderation_decision_success_banner'),

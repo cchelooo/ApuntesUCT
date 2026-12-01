@@ -141,6 +141,10 @@ class _FakeAuthStateNotifier extends AuthStateNotifier {
 
   @override
   Future<UserModel?> build() async => _user;
+
+  void setUser(UserModel? user) {
+    state = AsyncValue.data(user);
+  }
 }
 
 void main() {
@@ -969,6 +973,174 @@ void main() {
           'op-nav-persist-99',
         ]);
         expect(find.text('PUBLICADO'), findsOneWidget);
+      },
+    );
+
+    test('regresión cambio de cuenta en vuelo: una respuesta tardía de la cuenta A NO contamina la sesión de la cuenta B', () async {
+      const matId = '99999999-0000-4111-8222-333333333333';
+      final now = DateTime.utc(2026, 11, 28);
+      final inFlightCompleter = Completer<ModerationOperation>();
+
+      final authNotifier = _FakeAuthStateNotifier(
+        const UserModel(
+          id: 'mod-account-A',
+          name: 'Moderador A',
+          email: 'moda@uct.cl',
+          role: 'MODERATOR',
+          active: true,
+        ),
+      );
+      final qualityRepo = _SpyDecisionQualityRepository();
+      qualityRepo.onSubmitDecision = (_, _, _) => inFlightCompleter.future;
+
+      final container = ProviderContainer(
+        overrides: [
+          qualityRepositoryProvider.overrideWithValue(qualityRepo),
+          authStateProvider.overrideWith(() => authNotifier),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await container.read(authStateProvider.future);
+      final notifier = container.read(
+        moderationDecisionProvider(matId).notifier,
+      );
+
+      // Cuenta A inicia aprobación que queda en vuelo
+      final futureDecision = notifier.submitDecision(
+        materialId: matId,
+        action: ModerationAction.approve,
+        expectedRevision: 1,
+        reason: 'Aprobado por A',
+      );
+      expect(
+        container.read(moderationDecisionProvider(matId)).isSubmitting,
+        isTrue,
+      );
+
+      // Cambia la cuenta activa a B mientras la respuesta de A aún no llega
+      authNotifier.setUser(
+        const UserModel(
+          id: 'mod-account-B',
+          name: 'Moderador B',
+          email: 'modb@uct.cl',
+          role: 'MODERATOR',
+          active: true,
+        ),
+      );
+      await container.read(authStateProvider.future);
+
+      // Llega tardíamente la respuesta de la cuenta A
+      inFlightCompleter.complete(
+        ModerationOperation(
+          id: 'op-stale-account-a',
+          materialId: matId,
+          actorId: 'mod-account-A',
+          action: ModerationAction.approve,
+          reason: 'Aprobado por A',
+          expectedRevision: 1,
+          state: ModerationOperationState.applied,
+          result: const AppliedMaterial(
+            materialId: matId,
+            status: QualityMaterialStatus.published,
+            verified: false,
+            revision: 2,
+          ),
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+      final result = await futureDecision;
+
+      expect(result, isNull);
+      final stateB = container.read(moderationDecisionProvider(matId));
+      expect(stateB.resolvedMaterial, isNull);
+      expect(stateB.pendingOperationId, isNull);
+      expect(stateB.isSubmitting, isFalse);
+    });
+
+    testWidgets(
+      'regresión material reabierto: si el material vuelve a PENDING_REVIEW en servidor, muestra EN REVISIÓN y habilita Aprobar y Rechazar de nuevo',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(390, 900);
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        const matId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+        final qualityRepo = _SpyDecisionQualityRepository();
+
+        final initialDetail = ModerationMaterialDetail(
+          materialId: matId,
+          title: 'Taller de Sistemas Operativos',
+          status: 'PENDING_REVIEW',
+          revision: 1,
+        );
+
+        final container = ProviderContainer(
+          overrides: [qualityRepositoryProvider.overrideWithValue(qualityRepo)],
+        );
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              home: ModerationReviewScreen(detail: initialDetail),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // 1. Moderador aprueba inicialmente -> pasa a PUBLICADO (revisión 2)
+        await tester.scrollUntilVisible(
+          find.byKey(const Key('moderation_approve_button')),
+          200,
+        );
+        await tester.tap(find.byKey(const Key('moderation_approve_button')));
+        await tester.pumpAndSettle();
+
+        await tester.tap(
+          find.byKey(const Key('moderation_decision_confirm_button')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('PUBLICADO'), findsOneWidget);
+        expect(
+          find.byKey(const Key('moderation_approve_button')),
+          findsNothing,
+        );
+
+        // 2. El material vuelve a revisión en el backend (status PENDING_REVIEW, revisión 3)
+        final reopenedDetail = ModerationMaterialDetail(
+          materialId: matId,
+          title: 'Taller de Sistemas Operativos',
+          status: 'PENDING_REVIEW',
+          revision: 3,
+        );
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              home: ModerationReviewScreen(detail: reopenedDetail),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('EN REVISIÓN'), findsOneWidget);
+        expect(find.text('PUBLICADO'), findsNothing);
+        expect(
+          find.byKey(const Key('moderation_approve_button')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('moderation_reject_button')),
+          findsOneWidget,
+        );
       },
     );
   });
