@@ -62,3 +62,15 @@ No existe una transacción distribuida ni snapshot entre solicitudes de páginas
 No hay fallback silencioso a createdAt, valores cero inventados ni cache antiguo. Search y las dos proyecciones usan Cache-Control:no-store para sus respuestas exitosas; Quality también lo establece en errores. HTTP Quality tiene timeout total de 10 segundos, incluyendo cuerpo, para permitir el reintento interno. Quality→Material tiene 1500 ms por solicitud; a lo sumo 4 llamadas y 2 agregaciones. No se hacen llamadas por resultado/autor. Los nuevos clientes rechazan redirects, credenciales/rutas/query en el origen y HTTP en producción.
 
 El límite de 10000 coincide con el recorrido Search ya existente. Superarlo requiere un diseño futuro de índices/snapshots paginados, no un ranking de una muestra parcial. No hay tablas, migraciones, dependencias npm nuevas ni caché.
+
+### Presupuesto de espera en Gateway
+
+El proxy de Search espera 15 segundos; Search limita la lectura completa de Quality
+(cabeceras y cuerpo) a 10 segundos. El margen permite devolver el 503 de Search
+antes del corte del Gateway. Los demás proxies conservan 5 segundos.
+Una respuesta válida de Quality que tarda más de 5 segundos puede completarse.
+El timeout propio del Gateway sigue siendo 502 si Search no responde dentro de
+15 segundos: es un límite de transporte, no un cambio de clasificación de errores.
+Este margen no garantiza búsquedas arbitrariamente lentas en Material/Catalog;
+sus consultas previas también consumen el presupuesto del proxy.
+La integración prueba estos casos con el Gateway real, sin simular sus temporizadores.

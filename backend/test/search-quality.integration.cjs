@@ -477,6 +477,57 @@ test(
           }
         },
       );
+      await t.test(
+        'Quality lento vía Gateway: éxito tras 5 s y timeout 503 en cabeceras/cuerpo',
+        async () => {
+          const original = process.env.QUALITY_SERVICE_URL;
+          const valid = (await signalList()).body;
+          for (const mode of ['slow-success', 'timeout-headers', 'timeout-body']) {
+            let received = false;
+            let headersSent = false;
+            const timers = new Set();
+            const server = createServer((_req, res) => {
+              received = true;
+              if (mode === 'timeout-headers') return;
+              if (mode === 'timeout-body') {
+                res.writeHead(200, { 'Content-Type': 'application/json' });
+                res.flushHeaders();
+                headersSent = true;
+                res.write('{');
+                return;
+              }
+              const timer = setTimeout(() => {
+                timers.delete(timer);
+                res.writeHead(200, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify(valid));
+              }, 5500);
+              timers.add(timer);
+            });
+            server.listen(0, '127.0.0.1');
+            await once(server, 'listening');
+            try {
+              process.env.QUALITY_SERVICE_URL = `http://127.0.0.1:${server.address().port}`;
+              const started = performance.now();
+              // search() usa base del Gateway real, no el puerto de Search.
+              const result = await search({ q: 'algebra', sortBy: 'rating' });
+              const elapsed = performance.now() - started;
+              assert.ok(received);
+              assert.equal(result.status, mode === 'slow-success' ? 200 : 503,
+                JSON.stringify(result.body));
+              assert.ok(elapsed >= (mode === 'slow-success' ? 5400 : 9500));
+              if (mode === 'slow-success') assert.ok(result.body.results.length > 0);
+              else assert.ok(!('results' in result.body));
+              if (mode === 'timeout-body') assert.ok(headersSent);
+            } finally {
+              if (original === undefined) delete process.env.QUALITY_SERVICE_URL;
+              else process.env.QUALITY_SERVICE_URL = original;
+              for (const timer of timers) clearTimeout(timer);
+              server.closeAllConnections();
+              await new Promise((resolve) => server.close(resolve));
+            }
+          }
+        },
+      );
       await t.test('Swagger conserva filtros y documenta seis opciones', async () => {
         const spec = await (await fetch((await searchApp.getUrl()) + '/api/docs-json')).json();
         const op = spec.paths['/api/v1/search'].get;

@@ -116,12 +116,12 @@ describe('ProxyModule', () => {
       ['Material', 'MATERIAL_SERVICE_URL', 'http://127.0.0.1:3003'],
       ['Search', 'SEARCH_SERVICE_URL', 'http://127.0.0.1:3005'],
       ['Quality', 'QUALITY_SERVICE_URL', 'http://127.0.0.1:3004'],
-    ])('%s fija timeout de 5 s, y changeOrigin', (_label, urlKey, expected) => {
+    ])('%s fija su timeout y changeOrigin', (_label, urlKey, expected) => {
       const { options } = configure();
       const option = options.find((item) => item.target === expected);
 
       expect(option).toBeDefined();
-      expect(option?.proxyTimeout).toBe(5000);
+      expect(option?.proxyTimeout).toBe(urlKey === 'SEARCH_SERVICE_URL' ? 15000 : 5000);
       expect(option?.changeOrigin).toBe(true);
     });
 
