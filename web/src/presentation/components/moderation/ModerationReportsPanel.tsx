@@ -1,4 +1,9 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  onlineManager,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import { useRef, useState } from 'react';
 import { canModerate } from '../../../domain/moderation/moderation';
 import type {
@@ -10,6 +15,7 @@ import type {
 } from '../../../domain/quality/moderationReport';
 import {
   fetchModerationReports,
+  ReportRequestError,
   updateModerationReport,
 } from '../../../infrastructure/quality/reportApi';
 import { Alert } from '../Alert';
@@ -58,6 +64,14 @@ function getErrorMessage(error: unknown): string {
     error.status === 403
   ) {
     return 'No tienes permisos administrativos para gestionar este reporte.';
+  }
+  if (
+    typeof error === 'object' &&
+    error !== null &&
+    'status' in error &&
+    error.status === 0
+  ) {
+    return 'No se pudo conectar con Quality Service. Verifica tu conexión e inténtalo nuevamente.';
   }
   if (error instanceof TypeError) {
     return 'No se pudo conectar con Quality Service. Verifica tu conexión e inténtalo nuevamente.';
@@ -111,8 +125,17 @@ export function ModerationReportsPanel({
     retry: false,
   });
   const updateMutation = useMutation({
-    mutationFn: (update: ModerationReportUpdate) =>
-      updateModerationReport(update),
+    networkMode: 'always',
+    mutationFn: (update: ModerationReportUpdate) => {
+      if (!onlineManager.isOnline() || navigator.onLine === false) {
+        throw new ReportRequestError(
+          0,
+          'No se pudo conectar con Quality Service. Verifica tu conexión e inténtalo nuevamente.'
+        );
+      }
+      return updateModerationReport(update);
+    },
+    retry: false,
     onSuccess: (updatedReport, update) => {
       const currentKeyPrefix = ['moderation-reports', accessToken];
       queryClient.setQueryData<ModerationReportPage>(queryKey, (current) => {

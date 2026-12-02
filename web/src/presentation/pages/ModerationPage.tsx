@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSession } from '../../application/auth/session';
 import {
   canModerate,
@@ -13,14 +13,18 @@ import {
   fetchModerationQueue,
   submitModerationDecision,
 } from '../../infrastructure/quality/moderationApi';
-import {
-  ModerationPanel,
-  type ModerationTracking,
-} from '../components/moderation/ModerationPanel';
+import { ModerationPanel } from '../components/moderation/ModerationPanel';
 import { Alert } from '../components/Alert';
 import { Button } from '../components/Button';
 import { ModerationMaterialDetail } from '../components/moderation/ModerationMaterialDetail';
 import { ModerationReportsPanel } from '../components/moderation/ModerationReportsPanel';
+
+interface RetainedPanel {
+  materialId: string;
+  materialTitle: string;
+  revision: number;
+  accessToken: string;
+}
 
 const adapter = {
   submitDecision: submitModerationDecision,
@@ -46,15 +50,18 @@ function decisionConfirmation(action: ModerationAction): string {
 
 export function ModerationPage() {
   const { session } = useSession();
+  const queryClient = useQueryClient();
   const [page, setPage] = useState(1);
   const [queueStatus, setQueueStatus] =
     useState<ModerationQueueStatus>('PENDING_REVIEW');
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [trackingByMaterial, setTrackingByMaterial] = useState<
-    Record<string, ModerationTracking>
+  const [retainedPanels, setRetainedPanels] = useState<
+    Record<string, RetainedPanel>
   >({});
   const [appliedDecision, setAppliedDecision] = useState<{
     materialId: string;
+    revision: number;
+    accessToken: string;
     action: ModerationAction;
   } | null>(null);
   const authorized =
@@ -93,6 +100,51 @@ export function ModerationPage() {
     retry: false,
   });
 
+  // Una decisión puede eliminar el último elemento de la última página.
+  const lastPage = queue.data
+    ? Math.max(1, Math.ceil(queue.data.total / queue.data.pageSize))
+    : page;
+  if (!queue.isFetching && !queue.isError && page > lastPage) {
+    setPage(lastPage);
+    setSelectedId(null);
+  }
+
+  const decisionApplied = (
+    materialId: string,
+    revision: number,
+    accessToken: string,
+    action: ModerationAction
+  ) => {
+    setAppliedDecision({
+      materialId: materialId,
+      revision: revision,
+      accessToken: accessToken,
+      action,
+    });
+    setRetainedPanels((previous) => {
+      const entries = Object.entries(previous);
+      const nextEntries = entries.filter(
+        ([, entry]) =>
+          !(
+            entry.accessToken === accessToken &&
+            entry.materialId === materialId &&
+            entry.revision < revision
+          )
+      );
+      return nextEntries.length === entries.length
+        ? previous
+        : Object.fromEntries(nextEntries);
+    });
+    // Todas las páginas cambian de posición al quitar un pendiente.
+    void queryClient.invalidateQueries({
+      queryKey: ['moderation', accessToken],
+    });
+    void queryClient.invalidateQueries({
+      queryKey: ['moderation-detail', accessToken, materialId],
+      refetchType: 'none',
+    });
+  };
+
   if (!authorized)
     return (
       <Alert
@@ -100,6 +152,26 @@ export function ModerationPage() {
         message="Solo usuarios activos con rol MODERATOR o ADMIN pueden moderar materiales."
       />
     );
+
+  const activeDetail =
+    !queue.isError && selectedMaterial ? detail.data : undefined;
+  const activeKey = activeDetail
+    ? JSON.stringify([
+        session.accessToken,
+        activeDetail.id,
+        activeDetail.revision,
+      ])
+    : null;
+  const panels = { ...retainedPanels };
+  if (activeDetail && activeKey) {
+    panels[activeKey] = {
+      materialId: activeDetail.id,
+      materialTitle: activeDetail.title,
+      revision: activeDetail.revision,
+      accessToken: session.accessToken,
+    };
+  }
+
   return (
     <section className="mx-auto max-w-6xl space-y-6 p-6">
       <header className="flex flex-wrap items-center justify-between gap-3">
@@ -151,16 +223,17 @@ export function ModerationPage() {
         </div>
       </header>
 
-      {appliedDecision && (
-        <Alert
-          variant={queue.isError ? 'warning' : 'success'}
-          message={`${decisionConfirmation(appliedDecision.action)}${
-            queue.isError
-              ? ' No se pudo actualizar la lista; vuelve a intentarlo.'
-              : ''
-          }`}
-        />
-      )}
+      {appliedDecision &&
+        appliedDecision.accessToken === session.accessToken && (
+          <Alert
+            variant={queue.isError ? 'warning' : 'success'}
+            message={`${decisionConfirmation(appliedDecision.action)}${
+              queue.isError
+                ? ' No se pudo actualizar la lista; vuelve a intentarlo.'
+                : ''
+            }`}
+          />
+        )}
 
       {queue.isPending && (
         <p role="status">
@@ -179,8 +252,8 @@ export function ModerationPage() {
         </p>
       )}
 
-      {!queue.isError && selectedMaterial && (
-        <div className="grid items-start gap-6 lg:grid-cols-[minmax(15rem,0.8fr)_minmax(0,2fr)]">
+      <div className="grid items-start gap-6 lg:grid-cols-[minmax(15rem,0.8fr)_minmax(0,2fr)]">
+        {!queue.isError && selectedMaterial && (
           <nav
             aria-label={
               queueStatus === 'PENDING_REVIEW'
@@ -214,90 +287,107 @@ export function ModerationPage() {
               </button>
             ))}
           </nav>
+        )}
 
-          <div className="space-y-5">
-            {detail.isPending && (
-              <p role="status">Cargando detalle del material…</p>
-            )}
-            {detail.isError && (
-              <div className="space-y-3">
-                <Alert variant="error" message={detail.error.message} />
+        <div
+          className={
+            !queue.isError && selectedMaterial
+              ? 'space-y-5'
+              : 'space-y-5 lg:col-span-2'
+          }
+        >
+          {!queue.isError && selectedMaterial && detail.isPending && (
+            <p role="status">Cargando detalle del material…</p>
+          )}
+          {!queue.isError && selectedMaterial && detail.isError && (
+            <div className="space-y-3">
+              <Alert variant="error" message={detail.error.message} />
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={detail.isFetching}
+                onClick={() => void detail.refetch()}
+              >
+                {detail.isFetching ? 'Reintentando…' : 'Reintentar detalle'}
+              </Button>
+            </div>
+          )}
+          {activeDetail && (
+            <>
+              {!detail.isError && (
                 <Button
                   type="button"
                   variant="secondary"
                   disabled={detail.isFetching}
                   onClick={() => void detail.refetch()}
                 >
-                  {detail.isFetching ? 'Reintentando…' : 'Reintentar detalle'}
+                  {detail.isFetching
+                    ? 'Actualizando detalle…'
+                    : 'Actualizar detalle'}
                 </Button>
-              </div>
-            )}
-            {detail.data && (
-              <>
-                {!detail.isError && (
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    disabled={detail.isFetching}
-                    onClick={() => void detail.refetch()}
-                  >
-                    {detail.isFetching
-                      ? 'Actualizando detalle…'
-                      : 'Actualizar detalle'}
-                  </Button>
-                )}
-                <ModerationMaterialDetail
-                  material={detail.data}
-                  actionsDisabled={detail.isError || detail.isFetching}
-                  downloadVersion={(version) =>
-                    downloadModerationVersion(
-                      session.accessToken,
-                      session.user.role,
-                      detail.data!.id,
-                      version
-                    )
-                  }
-                />
-                <ModerationPanel
-                  key={`${session.accessToken}:${detail.data.id}:${detail.data.revision}`}
-                  materialId={detail.data.id}
-                  expectedRevision={detail.data.revision}
-                  materialStatus={detail.data.status}
-                  verified={detail.data.verified}
-                  accessToken={session.accessToken}
-                  role={session.user.role}
-                  adapter={adapter}
-                  initialTracking={
-                    trackingByMaterial[
-                      JSON.stringify([session.accessToken, detail.data.id])
-                    ]
-                  }
-                  onTrackingChange={(tracking) => {
-                    const key = JSON.stringify([
-                      session.accessToken,
-                      detail.data!.id,
-                    ]);
-                    setTrackingByMaterial((previous) => {
-                      const next = { ...previous };
-                      if (tracking) next[key] = tracking;
-                      else delete next[key];
-                      return next;
-                    });
-                  }}
-                  actionsDisabled={detail.isError || detail.isFetching}
-                  onDecisionApplied={(action) => {
-                    setAppliedDecision({
-                      materialId: detail.data!.id,
-                      action,
-                    });
-                    void queue.refetch();
-                  }}
-                />
-              </>
-            )}
-          </div>
+              )}
+              <ModerationMaterialDetail
+                material={activeDetail}
+                actionsDisabled={detail.isError || detail.isFetching}
+                downloadVersion={(version) =>
+                  downloadModerationVersion(
+                    session.accessToken,
+                    session.user.role,
+                    activeDetail.id,
+                    version
+                  )
+                }
+              />
+            </>
+          )}
+          {/* Una lista estable conserva las instancias desde el inicio del POST. */}
+          {Object.entries(panels)
+            .filter(([, entry]) => entry.accessToken === session.accessToken)
+            .map(([key, entry]) => (
+              <ModerationPanel
+                key={key}
+                materialId={entry.materialId}
+                materialTitle={entry.materialTitle}
+                materialStatus={
+                  key === activeKey ? activeDetail?.status : undefined
+                }
+                verified={
+                  key === activeKey ? activeDetail?.verified : undefined
+                }
+                expectedRevision={entry.revision}
+                accessToken={entry.accessToken}
+                role={session.user.role}
+                adapter={adapter}
+                trackingOnly={key !== activeKey}
+                onDecisionStarted={() => {
+                  setRetainedPanels((previous) =>
+                    previous[key] ? previous : { ...previous, [key]: entry }
+                  );
+                }}
+                actionsDisabled={
+                  key !== activeKey ||
+                  detail.isError ||
+                  detail.isFetching ||
+                  (queueStatus === 'PENDING_REVIEW' &&
+                    activeDetail?.status !== 'PENDING_REVIEW') ||
+                  (queueStatus === 'PUBLISHED' &&
+                    activeDetail?.status !== 'PUBLISHED') ||
+                  (appliedDecision?.materialId === entry.materialId &&
+                    appliedDecision.revision === entry.revision &&
+                    appliedDecision.accessToken === entry.accessToken)
+                }
+                onDecisionApplied={(action) =>
+                  decisionApplied(
+                    entry.materialId,
+                    entry.revision,
+                    entry.accessToken,
+                    action
+                  )
+                }
+              />
+            ))}
         </div>
-      )}
+      </div>
 
       <nav
         aria-label="Páginas de moderación"
@@ -320,6 +410,7 @@ export function ModerationPage() {
           type="button"
           className="rounded border border-catalog-line px-3 py-2"
           disabled={
+            queue.isError ||
             !queue.data ||
             page * queue.data.pageSize >= queue.data.total ||
             queue.isFetching

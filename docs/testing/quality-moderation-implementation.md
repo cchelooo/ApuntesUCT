@@ -32,7 +32,7 @@ npm run test:moderation
 
 La prueba genera claves temporales, crea usuarios/materiales propios, aplica migraciones en esquemas únicos `moderation_test_*`, inicia cinco servidores HTTP en puertos libres (Auth, Material, Quality, Search y Gateway) y elimina sus esquemas al finalizar. No requiere un moderador creado manualmente. No usa tokens mock. Los JWT se firman con claves de prueba.
 
-Usa PostgreSQL y HTTP reales. El almacenamiento de archivos se sustituye por un adaptador en memoria; esta prueba no acredita integración con MinIO. El worker se ejecuta de forma controlada para provocar y comprobar carreras y fallos. La recuperación crea otra instancia del worker sobre la misma outbox; no simula un reinicio del sistema operativo.
+Usa PostgreSQL y HTTP reales. Por defecto, el almacenamiento de archivos se sustituye por un adaptador en memoria. Para incluir MinIO real, activa `MODERATION_TEST_MINIO=1` y configura `MINIO_ENDPOINT`, `MINIO_PORT`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY` y `MINIO_USE_SSL`. La prueba crea un bucket privado único, utiliza `MinioStorageAdapter`, verifica que el acceso anónimo esté denegado y elimina sus objetos y bucket al terminar. El worker se ejecuta de forma controlada para provocar y comprobar carreras y fallos. La recuperación crea otra instancia del worker sobre la misma outbox; no simula un reinicio del sistema operativo.
 
 Resultado esperado: todas las pruebas pasan, incluyendo:
 
@@ -189,3 +189,15 @@ Obtén primero el snapshot de ese otro material y genera una clave nueva. Para p
 Verifica el resultado automático y adjunta al PR los logs/resumen, commit probado y configuración de prueba sin secretos. El perfil de servicio nuevo y la integración con Auth deben revisarse como parte de este PR. No marcar el registro histórico de acuerdos de S3-04 como completado inventando aprobaciones.
 
 El flujo implementado cubre los criterios de aprobación/rechazo. La aceptación final requiere los checks del repositorio y la revisión del equipo; no queda acreditada por copiar archivos ni por este documento.
+
+
+## Validación de la integración Web #462 — 2026-12-01
+
+En la rama `feat/462-conectar-moderacion-quality` se ejecutó:
+
+- `npm run test:moderation`: generación Prisma, compilación de los cinco servicios y 19 pruebas aprobadas con almacenamiento en memoria (suite previa a la ampliación).
+- `MODERATION_TEST_MINIO=1 node --test test/quality-moderation.integration.cjs`: 20 pruebas aprobadas, sin fallos ni omisiones, con PostgreSQL y MinIO reales. Incluye el nuevo caso de paginación y decisiones del flujo Web.
+
+La segunda ejecución utilizó las bases locales de desarrollo con esquemas desechables y un contenedor MinIO temporal dedicado. El caso nuevo comprueba páginas distintas, acceso privado para MODERATOR y ADMIN, bloqueo de STUDENT, detalle y descarga públicos con 404 mientras el material está pendiente, aceptación 202, consulta de operación hasta APPLIED y reducción del total de pendientes tras aprobar o rechazar.
+
+Esta evidencia corresponde a integración HTTP de los servicios. La interfaz React se valida por separado con sus pruebas de componentes; no se ejecutó un navegador real. Auth valida JWT reales emitidos por su servicio de tokens; no se recorre el formulario de login. El worker avanza de forma controlada y el puerto de catálogo de Search se sustituye por un adaptador vacío, como en la suite original.

@@ -1,5 +1,9 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import {
+  onlineManager,
+  QueryClient,
+  QueryClientProvider,
+} from '@tanstack/react-query';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ModerationReportsPanel } from './ModerationReportsPanel';
@@ -228,6 +232,142 @@ describe('ModerationReportsPanel', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'No se pudo conectar con Quality Service.'
     );
+  });
+
+  it('no encola la resolución offline y requiere un nuevo clic al reconectar', async () => {
+    const user = userEvent.setup();
+    let currentReport = report;
+    fetchMock.mockImplementation(
+      (_input: RequestInfo | URL, init?: RequestInit) => {
+        if (init?.method === 'PATCH') {
+          currentReport = {
+            ...report,
+            status: 'RESOLVED',
+            resolutionNote: 'Enlace comprobado.',
+            updatedAt: '2026-11-18T10:05:00.000Z',
+          };
+          return Promise.resolve(json(currentReport));
+        }
+        return Promise.resolve(
+          json({
+            items: [currentReport],
+            page: 1,
+            pageSize: 20,
+            total: 1,
+          })
+        );
+      }
+    );
+    mount();
+
+    await screen.findByText('Estado: Abierto');
+    await user.type(
+      screen.getByRole('textbox', {
+        name: 'Nota de resolución (obligatoria para cerrar)',
+      }),
+      'Enlace comprobado.'
+    );
+
+    try {
+      act(() => onlineManager.setOnline(false));
+      await user.click(
+        screen.getByRole('button', { name: 'Resolver reporte' })
+      );
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'No se pudo conectar con Quality Service.'
+      );
+      expect(
+        fetchMock.mock.calls.filter(([, init]) => init?.method === 'PATCH')
+      ).toHaveLength(0);
+      expect(screen.getByText('Estado: Abierto')).toBeInTheDocument();
+      expect(screen.queryByText('Reporte resuelto.')).not.toBeInTheDocument();
+
+      await act(async () => {
+        onlineManager.setOnline(true);
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      });
+      expect(
+        fetchMock.mock.calls.filter(([, init]) => init?.method === 'PATCH')
+      ).toHaveLength(0);
+      expect(screen.getByText('Estado: Abierto')).toBeInTheDocument();
+
+      await user.click(
+        screen.getByRole('button', { name: 'Resolver reporte' })
+      );
+      expect(await screen.findByText('Reporte resuelto.')).toBeInTheDocument();
+      expect(await screen.findByText('Estado: Resuelto')).toBeInTheDocument();
+      expect(
+        fetchMock.mock.calls.filter(([, init]) => init?.method === 'PATCH')
+      ).toHaveLength(1);
+    } finally {
+      onlineManager.setOnline(true);
+    }
+  });
+
+  it('no reintenta automáticamente tras un error de transporte', async () => {
+    const user = userEvent.setup();
+    let failPatch = true;
+    let currentReport = report;
+    fetchMock.mockImplementation(
+      (_input: RequestInfo | URL, init?: RequestInit) => {
+        if (init?.method === 'PATCH') {
+          if (failPatch)
+            return Promise.reject(new TypeError('Failed to fetch'));
+          currentReport = {
+            ...report,
+            status: 'RESOLVED',
+            resolutionNote: 'Enlace comprobado.',
+            updatedAt: '2026-11-18T10:05:00.000Z',
+          };
+          return Promise.resolve(json(currentReport));
+        }
+        return Promise.resolve(
+          json({
+            items: [currentReport],
+            page: 1,
+            pageSize: 20,
+            total: 1,
+          })
+        );
+      }
+    );
+    mount();
+
+    await screen.findByText('Estado: Abierto');
+    await user.type(
+      screen.getByRole('textbox', {
+        name: 'Nota de resolución (obligatoria para cerrar)',
+      }),
+      'Enlace comprobado.'
+    );
+    await user.click(screen.getByRole('button', { name: 'Resolver reporte' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'No se pudo conectar con Quality Service.'
+    );
+    expect(
+      fetchMock.mock.calls.filter(([, init]) => init?.method === 'PATCH')
+    ).toHaveLength(1);
+    expect(screen.getByText('Estado: Abierto')).toBeInTheDocument();
+    expect(screen.queryByText('Reporte resuelto.')).not.toBeInTheDocument();
+
+    await act(async () => {
+      onlineManager.setOnline(false);
+      onlineManager.setOnline(true);
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    });
+    expect(
+      fetchMock.mock.calls.filter(([, init]) => init?.method === 'PATCH')
+    ).toHaveLength(1);
+
+    failPatch = false;
+    await user.click(screen.getByRole('button', { name: 'Resolver reporte' }));
+    expect(await screen.findByText('Reporte resuelto.')).toBeInTheDocument();
+    expect(await screen.findByText('Estado: Resuelto')).toBeInTheDocument();
+    expect(
+      fetchMock.mock.calls.filter(([, init]) => init?.method === 'PATCH')
+    ).toHaveLength(2);
   });
 
   it('no cambia el estado ni confirma éxito cuando la resolución responde 403', async () => {

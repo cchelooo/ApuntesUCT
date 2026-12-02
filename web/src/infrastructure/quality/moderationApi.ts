@@ -16,12 +16,66 @@ import type {
 
 export class ModerationRequestError extends Error {
   status: number;
+  code?: string;
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, code?: string) {
     super(message);
     this.name = 'ModerationRequestError';
     this.status = status;
+    this.code = code;
   }
+}
+
+export function moderationErrorMessage(status: number, code?: string): string {
+  if (status === 0)
+    return 'No se pudo conectar con el servicio de moderación. Revisa tu conexión e inténtalo nuevamente.';
+  if (status === 401)
+    return 'Tu sesión venció o no es válida. Vuelve a iniciar sesión.';
+  if (status === 403)
+    return code === 'SELF_REVIEW_FORBIDDEN'
+      ? 'No puedes moderar tus propios materiales.'
+      : 'No tienes permisos administrativos para realizar esta acción.';
+  if (status === 404)
+    return 'El material, archivo u operación ya no está disponible. Actualiza los pendientes.';
+  if (status === 409) {
+    if (code === 'IDEMPOTENCY_CONFLICT')
+      return 'La solicitud entra en conflicto con una decisión anterior. Actualiza el detalle antes de continuar.';
+    if (code === 'INVALID_TRANSITION')
+      return 'El material ya no admite esta decisión. Actualiza los pendientes.';
+    return 'El material cambió desde que lo consultaste. Actualiza el detalle antes de decidir nuevamente.';
+  }
+  return `No se pudo completar la solicitud de moderación (HTTP ${status}). Inténtalo nuevamente.`;
+}
+
+async function moderationFetch(
+  url: string,
+  init: RequestInit
+): Promise<Response> {
+  try {
+    return await fetch(url, init);
+  } catch (error) {
+    if (init.signal?.aborted) throw error;
+    throw new ModerationRequestError(0, moderationErrorMessage(0));
+  }
+}
+
+async function responseError(
+  response: Response
+): Promise<ModerationRequestError> {
+  // Gateway también puede responder con un cuerpo vacío o un error sin code.
+  let body: unknown;
+  try {
+    body = await response.json();
+  } catch {
+    body = null;
+  }
+  const code =
+    isRecord(body) && typeof body.code === 'string' ? body.code : undefined;
+  return new ModerationRequestError(
+    response.status,
+    moderationErrorMessage(response.status, code),
+    code
+  );
 }
 
 function isOperationState(value: unknown): value is ModerationOperationState {
@@ -166,7 +220,7 @@ export async function submitModerationDecision(
     throw new ModerationRequestError(400, 'Esta acción requiere un motivo.');
   }
 
-  const response = await fetch(
+  const response = await moderationFetch(
     `${getApiBaseUrl()}/quality/moderation/materials/${encodeURIComponent(decision.materialId)}/decisions`,
     {
       method: 'POST',
@@ -184,14 +238,7 @@ export async function submitModerationDecision(
   );
 
   if (!response.ok) {
-    throw new ModerationRequestError(
-      response.status,
-      response.status === 401
-        ? 'Tu sesión expiró o no es válida. Inicia sesión nuevamente.'
-        : response.status === 403
-          ? 'No tienes permisos administrativos para moderar este material.'
-          : `La decisión de moderación falló (HTTP ${response.status}).`
-    );
+    throw await responseError(response);
   }
 
   const body: unknown = await response.json();
@@ -227,8 +274,14 @@ export async function submitModerationDecision(
     httpStatus: response.status,
     state: body.state,
     operationId: body.id,
-    result: body.result,
-    failure: body.failure,
+    result: isModerationResult(
+      body.result,
+      decision.materialId,
+      decision.action
+    )
+      ? body.result
+      : null,
+    failure: isModerationFailure(body.failure) ? body.failure : null,
   };
 }
 
@@ -237,7 +290,7 @@ export async function fetchModerationOperation(
   signal?: AbortSignal
 ): Promise<ModerationOperation> {
   assertCanModerate(request.role);
-  const response = await fetch(
+  const response = await moderationFetch(
     `${getApiBaseUrl()}/quality/moderation/operations/${encodeURIComponent(request.operationId)}`,
     {
       headers: { Authorization: `Bearer ${request.accessToken}` },
@@ -245,14 +298,7 @@ export async function fetchModerationOperation(
     }
   );
   if (!response.ok) {
-    throw new ModerationRequestError(
-      response.status,
-      response.status === 401
-        ? 'Tu sesión expiró o no es válida. Inicia sesión nuevamente.'
-        : response.status === 403
-          ? 'No tienes permisos administrativos para consultar el estado de la decisión.'
-          : `No fue posible consultar el estado de la decisión (HTTP ${response.status}).`
-    );
+    throw await responseError(response);
   }
 
   const body: unknown = await response.json();
@@ -333,22 +379,14 @@ export async function fetchModerationQueue(
       'Tu sesión expiró o no es válida. Inicia sesión nuevamente.'
     );
   }
-  const response = await fetch(
+  const response = await moderationFetch(
     `${getApiBaseUrl()}/quality/moderation/materials?${new URLSearchParams({ page: String(page), pageSize: '20', status })}`,
     {
       headers: { Authorization: `Bearer ${accessToken}` },
       signal,
     }
   );
-  if (!response.ok)
-    throw new ModerationRequestError(
-      response.status,
-      response.status === 401
-        ? 'Tu sesión expiró o no es válida. Inicia sesión nuevamente.'
-        : response.status === 403
-          ? 'No tienes permisos administrativos para consultar la moderación.'
-          : `No fue posible cargar los materiales para moderación (HTTP ${response.status}).`
-    );
+  if (!response.ok) throw await responseError(response);
   const body: unknown = await response.json();
   if (!isModerationMaterialPage(body)) {
     throw new ModerationRequestError(
@@ -372,7 +410,7 @@ export async function fetchModerationMaterial(
       'Tu sesión expiró o no es válida. Inicia sesión nuevamente.'
     );
   }
-  const response = await fetch(
+  const response = await moderationFetch(
     `${getApiBaseUrl()}/quality/moderation/materials/${encodeURIComponent(materialId)}`,
     {
       headers: { Authorization: `Bearer ${accessToken}` },
@@ -380,14 +418,7 @@ export async function fetchModerationMaterial(
     }
   );
   if (!response.ok) {
-    throw new ModerationRequestError(
-      response.status,
-      response.status === 401
-        ? 'Tu sesión expiró o no es válida. Inicia sesión nuevamente.'
-        : response.status === 403
-          ? 'No tienes permisos administrativos para consultar este material.'
-          : `No fue posible consultar el material (HTTP ${response.status}).`
-    );
+    throw await responseError(response);
   }
   const body: unknown = await response.json();
   if (!isModerationMaterial(body)) {
@@ -412,19 +443,12 @@ export async function downloadModerationVersion(
       'Tu sesión expiró o no es válida. Inicia sesión nuevamente.'
     );
   }
-  const response = await fetch(
+  const response = await moderationFetch(
     `${getApiBaseUrl()}/quality/moderation/materials/${encodeURIComponent(materialId)}/versions/${encodeURIComponent(version.id)}/download`,
     { headers: { Authorization: `Bearer ${accessToken}` } }
   );
   if (!response.ok) {
-    throw new ModerationRequestError(
-      response.status,
-      response.status === 401
-        ? 'Tu sesión expiró o no es válida. Inicia sesión nuevamente.'
-        : response.status === 403
-          ? 'No tienes permisos administrativos para descargar este archivo.'
-          : `No fue posible descargar el archivo (HTTP ${response.status}).`
-    );
+    throw await responseError(response);
   }
   return {
     blob: await response.blob(),

@@ -20,8 +20,8 @@ export interface ModerationDecisionReceipt {
   httpStatus: number;
   state: ModerationOperationState;
   operationId: string;
-  result: unknown | null;
-  failure: unknown | null;
+  result: ModerationOperation['result'];
+  failure: ModerationOperation['failure'];
 }
 
 export interface ModerationVersion {

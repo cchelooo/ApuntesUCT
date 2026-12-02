@@ -1,6 +1,10 @@
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import {
+  onlineManager,
+  QueryClient,
+  QueryClientProvider,
+} from '@tanstack/react-query';
 import type { ReactElement } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import type { ModerationAdapter } from '../../../domain/moderation/moderation';
@@ -262,7 +266,8 @@ describe('ModerationPanel', () => {
         failure: {
           statusCode: 409,
           code: 'STALE_REVISION',
-          message: 'El material cambió; vuelve a consultar el detalle.',
+          message:
+            'El material cambió desde que lo consultaste. Actualiza el detalle antes de decidir nuevamente.',
         },
       })),
     };
@@ -282,7 +287,7 @@ describe('ModerationPanel', () => {
 
     expect(
       await screen.findByText(
-        'El material cambió; vuelve a consultar el detalle.'
+        'El material cambió desde que lo consultaste. Actualiza el detalle antes de decidir nuevamente.'
       )
     ).toBeInTheDocument();
     expect(screen.queryByText('Material aprobado.')).not.toBeInTheDocument();
@@ -297,7 +302,12 @@ describe('ModerationPanel', () => {
         httpStatus: 200,
         state: 'APPLIED' as const,
         operationId: 'operation-2',
-        result: { status: 'REJECTED' },
+        result: {
+          materialId: 'material-1',
+          status: 'REJECTED',
+          verified: false,
+          revision: 8,
+        },
         failure: null,
       })),
       getOperation: vi.fn(async (request) => ({
@@ -475,7 +485,7 @@ describe('ModerationPanel', () => {
   });
 
   it.each([
-    [401, 'Tu sesión expiró o no es válida'],
+    [401, 'Tu sesión venció o no es válida'],
     [403, 'No tienes permisos administrativos para realizar esta acción'],
   ])('no confirma verificación ante HTTP %s', async (status, message) => {
     const user = userEvent.setup();
@@ -551,7 +561,7 @@ describe('ModerationPanel', () => {
     );
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'No se pudo conectar con Quality Service.'
+      'No se pudo conectar con el servicio de moderación.'
     );
     expect(screen.queryByText('Material verificado.')).not.toBeInTheDocument();
   });
@@ -612,8 +622,8 @@ describe('ModerationPanel', () => {
       failure: null,
     });
     expect(await screen.findByText('Material aprobado.')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Aprobar' })).toBeEnabled();
-    expect(screen.getByRole('button', { name: 'Rechazar' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Aprobar' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Rechazar' })).toBeDisabled();
   });
 
   it('no confirma el rechazo si el servicio responde con error', async () => {
@@ -651,7 +661,7 @@ describe('ModerationPanel', () => {
     await user.click(screen.getByRole('button', { name: 'Rechazar' }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Servicio de moderación no disponible'
+      'No se pudo completar la solicitud de moderación (HTTP 500)'
     );
     expect(screen.queryByText('Material rechazado.')).not.toBeInTheDocument();
     expect(adapter.submitDecision).toHaveBeenCalledWith(
@@ -703,7 +713,11 @@ describe('ModerationPanel', () => {
         state: 'FAILED' as const,
         operationId: 'operation-4',
         result: null,
-        failure: { code: 'STALE_REVISION' },
+        failure: {
+          statusCode: 409,
+          code: 'STALE_REVISION',
+          message: 'Revisión obsoleta.',
+        },
       })),
       getOperation: vi.fn(async (request) => ({
         operationId: request.operationId,
@@ -728,8 +742,56 @@ describe('ModerationPanel', () => {
     await user.click(screen.getByRole('button', { name: 'Aprobar' }));
     expect(
       await screen.findByText(
-        'La decisión fue rechazada definitivamente por el sistema.'
+        'El material cambió desde que lo consultaste. Actualiza el detalle antes de decidir nuevamente.'
       )
     ).toBeInTheDocument();
   });
 });
+
+it.each(['APPROVE', 'REJECT'] as const)(
+  'no encola %s sin conexión y exige reintento explícito',
+  async (action) => {
+    const adapter = createAdapter();
+    const user = userEvent.setup();
+    renderWithQueryClient(
+      <ModerationPanel
+        materialId="material-1"
+        accessToken="token"
+        role="MODERATOR"
+        expectedRevision={7}
+        adapter={adapter}
+      />
+    );
+    try {
+      onlineManager.setOnline(false);
+      if (action === 'REJECT')
+        await user.type(
+          screen.getByLabelText('Motivo del rechazo'),
+          'Archivo incorrecto'
+        );
+      await user.click(
+        screen.getByRole('button', {
+          name: action === 'APPROVE' ? 'Aprobar' : 'Rechazar',
+        })
+      );
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'No se pudo conectar'
+      );
+      expect(screen.getByRole('button', { name: 'Aprobar' })).toBeEnabled();
+      expect(adapter.submitDecision).not.toHaveBeenCalled();
+      await act(async () => {
+        onlineManager.setOnline(true);
+      });
+      expect(adapter.submitDecision).not.toHaveBeenCalled();
+      await user.click(
+        screen.getByRole('button', {
+          name: action === 'APPROVE' ? 'Aprobar' : 'Rechazar',
+        })
+      );
+      await screen.findByText('Seguimiento de la decisión en curso.');
+      expect(adapter.submitDecision).toHaveBeenCalledTimes(1);
+    } finally {
+      onlineManager.setOnline(true);
+    }
+  }
+);
