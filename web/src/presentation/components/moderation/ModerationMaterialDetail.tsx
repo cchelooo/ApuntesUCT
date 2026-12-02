@@ -1,8 +1,10 @@
+import { useCallback, useState } from 'react';
 import type {
   ModerationFileDownload,
   ModerationMaterial,
   ModerationVersion,
 } from '../../../domain/moderation/moderation';
+import { PdfPreview } from '../material/PdfPreview';
 import { ModerationVersionDownloadButton } from './ModerationVersionDownloadButton';
 
 interface ModerationMaterialDetailProps {
@@ -10,7 +12,13 @@ interface ModerationMaterialDetailProps {
   downloadVersion: (
     version: ModerationVersion
   ) => Promise<ModerationFileDownload>;
+  previewVersion: (
+    materialId: string,
+    version: ModerationVersion,
+    signal: AbortSignal
+  ) => Promise<Blob>;
   actionsDisabled?: boolean;
+  previewDisabled?: boolean;
 }
 
 function formatDate(value: string): string {
@@ -29,11 +37,46 @@ function isHttpLink(value: string): boolean {
   }
 }
 
+function ModerationPdfPreview({
+  materialId,
+  version,
+  previewVersion,
+}: {
+  materialId: string;
+  version: ModerationVersion;
+  previewVersion: ModerationMaterialDetailProps['previewVersion'];
+}) {
+  const loadPdf = useCallback(
+    (signal: AbortSignal) => previewVersion(materialId, version, signal),
+    [materialId, version, previewVersion]
+  );
+
+  return (
+    <PdfPreview
+      resourceKey={`${materialId}:${version.id}`}
+      title={`Previsualización PDF v${version.versionNumber}`}
+      loadPdf={loadPdf}
+      downloadFallback={
+        <p className="text-sm">
+          Puedes utilizar el botón de descarga del archivo.
+        </p>
+      }
+    />
+  );
+}
+
 export function ModerationMaterialDetail({
   material,
   downloadVersion,
+  previewVersion,
   actionsDisabled = false,
+  previewDisabled = false,
 }: ModerationMaterialDetailProps) {
+  const [selectedVersionId, setSelectedVersionId] = useState<string | null>(
+    null
+  );
+  const isPreviewDisabled = actionsDisabled || previewDisabled;
+
   return (
     <section
       aria-label="Detalle del material pendiente"
@@ -103,25 +146,57 @@ export function ModerationMaterialDetail({
             {material.versions.map((version) => (
               <li
                 key={version.id}
-                className="flex flex-col justify-between gap-3 rounded border border-catalog-line p-3 sm:flex-row sm:items-center"
+                className="space-y-3 rounded border border-catalog-line p-3"
               >
-                <div>
-                  <p className="font-medium">
-                    v{version.versionNumber} · {version.originalFilename}
-                    {version.id === material.currentVersionId
-                      ? ' (actual)'
-                      : ''}
-                  </p>
-                  <p className="text-xs text-catalog-ink/70">
-                    {version.mimeType} · {version.fileSize} bytes ·{' '}
-                    {formatDate(version.createdAt)}
-                  </p>
+                <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+                  <div>
+                    <p className="font-medium">
+                      v{version.versionNumber} · {version.originalFilename}
+                      {version.id === material.currentVersionId
+                        ? ' (actual)'
+                        : ''}
+                    </p>
+                    <p className="text-xs text-catalog-ink/70">
+                      {version.mimeType} · {version.fileSize} bytes ·{' '}
+                      {formatDate(version.createdAt)}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {version.mimeType === 'application/pdf' && (
+                      <button
+                        type="button"
+                        disabled={isPreviewDisabled}
+                        aria-expanded={
+                          !isPreviewDisabled && selectedVersionId === version.id
+                        }
+                        className="rounded border border-catalog-line px-3 py-2 disabled:opacity-50"
+                        onClick={() =>
+                          setSelectedVersionId((previous) =>
+                            previous === version.id ? null : version.id
+                          )
+                        }
+                      >
+                        {selectedVersionId === version.id && !isPreviewDisabled
+                          ? 'Cerrar previsualización'
+                          : 'Previsualizar PDF'}
+                      </button>
+                    )}
+                    <ModerationVersionDownloadButton
+                      version={version}
+                      download={downloadVersion}
+                      disabled={actionsDisabled}
+                    />
+                  </div>
                 </div>
-                <ModerationVersionDownloadButton
-                  version={version}
-                  download={downloadVersion}
-                  disabled={actionsDisabled}
-                />
+                {!isPreviewDisabled &&
+                  version.mimeType === 'application/pdf' &&
+                  selectedVersionId === version.id && (
+                    <ModerationPdfPreview
+                      materialId={material.id}
+                      version={version}
+                      previewVersion={previewVersion}
+                    />
+                  )}
               </li>
             ))}
           </ul>

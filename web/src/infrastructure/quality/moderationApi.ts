@@ -10,6 +10,7 @@ import type {
   ModerationOperation,
   ModerationOperationRequest,
   ModerationOperationState,
+  ModerationQueueStatus,
   ModerationVersion,
 } from '../../domain/moderation/moderation';
 
@@ -84,7 +85,14 @@ function isOperationState(value: unknown): value is ModerationOperationState {
 }
 
 function isModerationAction(value: unknown): value is ModerationAction {
-  return value === 'APPROVE' || value === 'REJECT';
+  return (
+    value === 'APPROVE' ||
+    value === 'REJECT' ||
+    value === 'VERIFY' ||
+    value === 'REVOKE_VERIFICATION' ||
+    value === 'RETIRE' ||
+    value === 'REOPEN'
+  );
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -149,11 +157,19 @@ function isModerationResult(
   materialId: string,
   action: ModerationOperationRequest['action']
 ): value is NonNullable<ModerationOperation['result']> {
+  const expectedResult = {
+    APPROVE: { status: 'PUBLISHED', verified: false },
+    REJECT: { status: 'REJECTED', verified: false },
+    VERIFY: { status: 'PUBLISHED', verified: true },
+    REVOKE_VERIFICATION: { status: 'PUBLISHED', verified: false },
+    RETIRE: { status: 'RETIRED', verified: false },
+    REOPEN: { status: 'PENDING_REVIEW', verified: false },
+  }[action];
   return (
     isRecord(value) &&
     value.materialId === materialId &&
-    value.status === (action === 'APPROVE' ? 'PUBLISHED' : 'REJECTED') &&
-    typeof value.verified === 'boolean' &&
+    value.status === expectedResult.status &&
+    value.verified === expectedResult.verified &&
     Number.isInteger(value.revision) &&
     Number(value.revision) >= 1
   );
@@ -189,6 +205,20 @@ export async function submitModerationDecision(
   decision: ModerationDecision
 ): Promise<ModerationDecisionReceipt> {
   assertCanModerate(decision.role);
+  if (!decision.accessToken.trim()) {
+    throw new ModerationRequestError(
+      401,
+      'Tu sesión expiró o no es válida. Inicia sesión nuevamente.'
+    );
+  }
+  if (
+    ['REJECT', 'RETIRE', 'REOPEN', 'REVOKE_VERIFICATION'].includes(
+      decision.action
+    ) &&
+    !decision.reason?.trim()
+  ) {
+    throw new ModerationRequestError(400, 'Esta acción requiere un motivo.');
+  }
 
   const response = await moderationFetch(
     `${getApiBaseUrl()}/quality/moderation/materials/${encodeURIComponent(decision.materialId)}/decisions`,
@@ -339,11 +369,18 @@ export async function fetchModerationQueue(
   accessToken: string,
   role: string,
   page: number,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  status: ModerationQueueStatus = 'PENDING_REVIEW'
 ): Promise<ModerationMaterialPage> {
   assertCanModerate(role);
+  if (!accessToken.trim()) {
+    throw new ModerationRequestError(
+      401,
+      'Tu sesión expiró o no es válida. Inicia sesión nuevamente.'
+    );
+  }
   const response = await moderationFetch(
-    `${getApiBaseUrl()}/quality/moderation/materials?${new URLSearchParams({ page: String(page), pageSize: '20', status: 'PENDING_REVIEW' })}`,
+    `${getApiBaseUrl()}/quality/moderation/materials?${new URLSearchParams({ page: String(page), pageSize: '20', status })}`,
     {
       headers: { Authorization: `Bearer ${accessToken}` },
       signal,
@@ -367,6 +404,12 @@ export async function fetchModerationMaterial(
   signal?: AbortSignal
 ): Promise<ModerationMaterial> {
   assertCanModerate(role);
+  if (!accessToken.trim()) {
+    throw new ModerationRequestError(
+      401,
+      'Tu sesión expiró o no es válida. Inicia sesión nuevamente.'
+    );
+  }
   const response = await moderationFetch(
     `${getApiBaseUrl()}/quality/moderation/materials/${encodeURIComponent(materialId)}`,
     {
@@ -394,6 +437,12 @@ export async function downloadModerationVersion(
   version: ModerationVersion
 ): Promise<ModerationFileDownload> {
   assertCanModerate(role);
+  if (!accessToken.trim()) {
+    throw new ModerationRequestError(
+      401,
+      'Tu sesión expiró o no es válida. Inicia sesión nuevamente.'
+    );
+  }
   const response = await moderationFetch(
     `${getApiBaseUrl()}/quality/moderation/materials/${encodeURIComponent(materialId)}/versions/${encodeURIComponent(version.id)}/download`,
     { headers: { Authorization: `Bearer ${accessToken}` } }
@@ -408,4 +457,57 @@ export async function downloadModerationVersion(
       version.originalFilename
     ),
   };
+}
+
+export async function previewModerationVersion(
+  accessToken: string,
+  role: string,
+  materialId: string,
+  version: ModerationVersion,
+  signal?: AbortSignal
+): Promise<Blob> {
+  assertCanModerate(role);
+
+  if (!accessToken.trim()) {
+    throw new ModerationRequestError(401, moderationErrorMessage(401));
+  }
+
+  if (version.mimeType !== 'application/pdf') {
+    throw new ModerationRequestError(
+      415,
+      'El archivo seleccionado no es un PDF.'
+    );
+  }
+
+  const query = new URLSearchParams({
+    versionId: version.id,
+  });
+
+  const response = await moderationFetch(
+    `${getApiBaseUrl()}/materials/admin/${encodeURIComponent(materialId)}/preview?${query}`,
+    {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        Accept: 'application/pdf',
+      },
+      cache: 'no-store',
+      signal,
+    }
+  );
+
+  if (!response.ok) {
+    throw await responseError(response);
+  }
+
+  const blob = await response.blob();
+
+  if (blob.type !== 'application/pdf') {
+    throw new ModerationRequestError(
+      502,
+      'El servicio no devolvió un archivo PDF válido.'
+    );
+  }
+
+  return blob;
 }

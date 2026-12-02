@@ -131,12 +131,15 @@ describe('MaterialReport', () => {
     expect(await screen.findByRole('status')).toHaveTextContent(
       'Reporte confirmado en la demostración local; no fue enviado al equipo.'
     );
-    expect(submitReport).toHaveBeenCalledWith({
-      materialId: 'material-1',
-      reason: 'incorrect-content',
-      details: 'El año del material no coincide.',
-      accessToken: 'session-token',
-    });
+    expect(submitReport).toHaveBeenCalledWith(
+      {
+        materialId: 'material-1',
+        reason: 'incorrect-content',
+        details: 'El año del material no coincide.',
+        accessToken: 'session-token',
+      },
+      expect.any(AbortSignal)
+    );
     expect(screen.getByRole('dialog')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Cerrar' }));
@@ -148,7 +151,9 @@ describe('MaterialReport', () => {
 
   it('mantiene el formulario abierto y no confirma si el envío falla', async () => {
     const user = userEvent.setup();
-    const submitReport = vi.fn().mockRejectedValue(new Error('fallo de red'));
+    const submitReport = vi
+      .fn()
+      .mockRejectedValue(new TypeError('Failed to fetch'));
 
     render(
       <MaterialReport
@@ -166,10 +171,129 @@ describe('MaterialReport', () => {
     await user.click(screen.getByRole('button', { name: 'Enviar reporte' }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'No se pudo enviar el reporte.'
+      'problema de conexión o transporte'
     );
     expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Cancelar' })).toBeEnabled();
+    expect(
+      screen.getByRole('button', { name: 'Enviar reporte' })
+    ).toBeEnabled();
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+
+  it('no envía sin conexión, permite cancelar y no envía al reconectar', async () => {
+    const user = userEvent.setup();
+    const submitReport = vi.fn();
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+
+    render(
+      <MaterialReport
+        materialId="material-1"
+        accessToken="session-token"
+        adapter={createAdapter(submitReport)}
+      />
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Reportar problema' }));
+    await user.selectOptions(
+      screen.getByRole('combobox', { name: 'Motivo del reporte' }),
+      'spam'
+    );
+    await user.click(screen.getByRole('button', { name: 'Enviar reporte' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'problema de conexión o transporte'
+    );
+    expect(screen.getByRole('button', { name: 'Cancelar' })).toBeEnabled();
+    expect(
+      screen.getByRole('button', { name: 'Enviar reporte' })
+    ).toBeEnabled();
+    expect(submitReport).not.toHaveBeenCalled();
+
+    online.mockReturnValue(true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(submitReport).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Cancelar' }));
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(submitReport).not.toHaveBeenCalled();
+  });
+
+  it('requiere un nuevo clic tras recuperar la conexión para reintentar', async () => {
+    const user = userEvent.setup();
+    const submitReport = vi.fn(async () => ({ source: 'api' as const }));
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+
+    render(
+      <MaterialReport
+        materialId="material-1"
+        accessToken="session-token"
+        adapter={createAdapter(submitReport)}
+      />
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Reportar problema' }));
+    await user.selectOptions(
+      screen.getByRole('combobox', { name: 'Motivo del reporte' }),
+      'broken-link'
+    );
+    await user.click(screen.getByRole('button', { name: 'Enviar reporte' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'problema de conexión o transporte'
+    );
+    expect(submitReport).not.toHaveBeenCalled();
+
+    online.mockReturnValue(true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(submitReport).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('button', { name: 'Enviar reporte' }));
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'El reporte fue enviado correctamente.'
+    );
+    expect(submitReport).toHaveBeenCalledTimes(1);
+  });
+
+  it('aborta y desbloquea el formulario si se pierde conexión durante el envío', async () => {
+    const user = userEvent.setup();
+    let submittedSignal: AbortSignal | undefined;
+    const submitReport = vi.fn(
+      (_operation, signal?: AbortSignal) =>
+        new Promise<never>((_resolve, reject) => {
+          submittedSignal = signal;
+          signal?.addEventListener(
+            'abort',
+            () => reject(new DOMException('Aborted', 'AbortError')),
+            { once: true }
+          );
+        })
+    );
+
+    render(
+      <MaterialReport
+        materialId="material-1"
+        accessToken="session-token"
+        adapter={createAdapter(submitReport)}
+      />
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Reportar problema' }));
+    await user.selectOptions(
+      screen.getByRole('combobox', { name: 'Motivo del reporte' }),
+      'spam'
+    );
+    await user.click(screen.getByRole('button', { name: 'Enviar reporte' }));
+    expect(screen.getByRole('button', { name: 'Enviando…' })).toBeDisabled();
+
+    window.dispatchEvent(new Event('offline'));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'problema de conexión o transporte'
+    );
+    expect(submittedSignal?.aborted).toBe(true);
+    expect(screen.getByRole('button', { name: 'Cancelar' })).toBeEnabled();
+    await user.click(screen.getByRole('button', { name: 'Cancelar' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
   it('cierra con Escape sin enviar y devuelve el foco al control', async () => {
