@@ -140,6 +140,7 @@ const connections = [
     'QUALITY_REPORTS_MATERIAL_URL',
     'QUALITY_RATINGS_MATERIAL_URL',
     'QUALITY_REPUTATION_MATERIAL_URL',
+    'QUALITY_SEARCH_MATERIAL_URL',
   ].map((variable) => ({
     variable,
     label: `Material TLS (${variable})`,

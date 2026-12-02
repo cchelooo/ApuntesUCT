@@ -292,7 +292,9 @@ alcance Quality por **HTTPS**: en producción el adaptador rechaza una URL `http
 Apuntar `QUALITY_SERVICE_URL` al proxy TLS interno `quality-tls` (con el mismo
 certificado y CA que los proxies de Auth/Material) y cargar la CA interna en
 `QUALITY_TLS_CA_B64`; el entrypoint la expone como `NODE_EXTRA_CA_CERTS`. Search
-no necesita su propia DB.
+no necesita su propia DB. Quality, a su vez, necesita `QUALITY_SEARCH_MATERIAL_URL`
+(por HTTPS, vía `material-tls`) para servir `/api/v1/quality/search/signals`; sin
+esa variable el orden por calidad responde 503.
 
 **Gateway** (orígenes sin `/api/v1`):
 

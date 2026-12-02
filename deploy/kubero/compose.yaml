@@ -186,9 +186,10 @@ services:
       JWT_AUDIENCE: ${JWT_AUDIENCE:?Configura JWT_AUDIENCE}
       QUALITY_FAVORITES_AUTH_URL: https://auth-tls:8443
       QUALITY_FAVORITES_MATERIAL_URL: https://material-tls:8443
+      QUALITY_SEARCH_MATERIAL_URL: https://material-tls:8443
       QUALITY_MODERATION_ENABLED: 'false'
       QUALITY_WORKER_ENABLED: 'false'
-      VERIFY_REQUIRED: QUALITY_FAVORITES_AUTH_URL,QUALITY_FAVORITES_MATERIAL_URL
+      VERIFY_REQUIRED: QUALITY_FAVORITES_AUTH_URL,QUALITY_FAVORITES_MATERIAL_URL,QUALITY_SEARCH_MATERIAL_URL
     secrets: [auth_jwt_public_key]
     depends_on:
       db-quality: {condition: service_healthy}

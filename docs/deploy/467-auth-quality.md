@@ -84,7 +84,7 @@ días por defecto.
    | Origen | Variables de Quality |
    | --- | --- |
    | `https://auth-tls-kuberoapp:80` | `AUTH_INTERNAL_URL`, `QUALITY_FAVORITES_AUTH_URL`, `QUALITY_REPORTS_AUTH_URL`, `QUALITY_RATINGS_AUTH_URL` |
-   | `https://material-tls-kuberoapp:80` | `MATERIAL_INTERNAL_URL`, `QUALITY_FAVORITES_MATERIAL_URL`, `QUALITY_REPORTS_MATERIAL_URL`, `QUALITY_RATINGS_MATERIAL_URL`, `QUALITY_REPUTATION_MATERIAL_URL` |
+   | `https://material-tls-kuberoapp:80` | `MATERIAL_INTERNAL_URL`, `QUALITY_FAVORITES_MATERIAL_URL`, `QUALITY_REPORTS_MATERIAL_URL`, `QUALITY_RATINGS_MATERIAL_URL`, `QUALITY_REPUTATION_MATERIAL_URL`, `QUALITY_SEARCH_MATERIAL_URL` |
 
 5. En Gateway agregar `QUALITY_SERVICE_URL=http://quality-kuberoapp`. Mantener
    los destinos HTTP internos existentes de Gateway y Search. Tras arrancar

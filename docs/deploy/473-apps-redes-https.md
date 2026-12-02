@@ -83,6 +83,7 @@ PostgreSQL sí usan 5432.
 | Search | Quality TLS | `QUALITY_SERVICE_URL=https://quality-tls-kuberoapp:80` |
 | Quality | Auth TLS | `https://auth-tls-kuberoapp:80` |
 | Quality | Material TLS | `https://material-tls-kuberoapp:80` |
+| Quality | Material TLS (señales) | `QUALITY_SEARCH_MATERIAL_URL=https://material-tls-kuberoapp:80` |
 | Web | Gateway | `GATEWAY_UPSTREAM=http://gateway-kuberoapp` |
 
 El orden por calidad de Search (`sortBy=rating|verified|reputation`) exige
@@ -200,9 +201,10 @@ AUTH_INTERNAL_URL=https://auth-tls-kuberoapp:80
 MATERIAL_INTERNAL_URL=https://material-tls-kuberoapp:80
 QUALITY_FAVORITES_AUTH_URL=https://auth-tls-kuberoapp:80
 QUALITY_FAVORITES_MATERIAL_URL=https://material-tls-kuberoapp:80
+QUALITY_SEARCH_MATERIAL_URL=https://material-tls-kuberoapp:80
 QUALITY_MODERATION_ENABLED=true
 QUALITY_WORKER_ENABLED=true
-VERIFY_REQUIRED=QUALITY_FAVORITES_AUTH_URL,QUALITY_FAVORITES_MATERIAL_URL
+VERIFY_REQUIRED=QUALITY_FAVORITES_AUTH_URL,QUALITY_FAVORITES_MATERIAL_URL,QUALITY_SEARCH_MATERIAL_URL
 
 # Gateway
 VERIFY_REQUIRED=AUTH_SERVICE_URL,CATALOG_SERVICE_URL,MATERIAL_SERVICE_URL,SEARCH_SERVICE_URL,QUALITY_SERVICE_URL
