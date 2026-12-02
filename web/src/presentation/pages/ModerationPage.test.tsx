@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -864,3 +864,392 @@ it.each(['PUBLISHED', 'PENDING_REVIEW'] as const)(
     ).toHaveLength(1);
   }
 );
+it.each([false, true])(
+  'conserva el POST al cambiar de material antes del 202 (respuesta en B: %s)',
+  async (respondInOther) => {
+    const user = userEvent.setup();
+    const other = {
+      ...pendingMaterial,
+      id: '55555555-5555-4555-8555-555555555555',
+      title: 'Otro material',
+    };
+    const operationId = '33333333-3333-4333-8333-333333333333';
+    const operation = {
+      id: operationId,
+      materialId,
+      actorId: pendingMaterial.uploaderId,
+      action: 'APPROVE',
+      reason: null,
+      expectedRevision: 7,
+      createdAt: pendingMaterial.createdAt,
+      updatedAt: pendingMaterial.updatedAt,
+      state: 'PENDING_APPLICATION',
+      result: null,
+      failure: null,
+    };
+    let resolvePost!: (response: Response) => void;
+    const posts = () =>
+      fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST');
+    fetchMock.mockImplementation((input, init) => {
+      const url = String(input);
+      if (init?.method === 'POST') {
+        return new Promise<Response>((resolve) => {
+          resolvePost = resolve;
+        });
+      }
+      if (url.endsWith(`/operations/${operationId}`))
+        return Promise.resolve(json(operation));
+      if (url.endsWith(`/materials/${materialId}`))
+        return Promise.resolve(json(pendingMaterial));
+      if (url.endsWith(`/materials/${other.id}`))
+        return Promise.resolve(json(other));
+      return Promise.resolve(
+        json({
+          items: [pendingMaterial, other],
+          page: 1,
+          pageSize: 20,
+          total: 2,
+        })
+      );
+    });
+    mount();
+    await user.click(await screen.findByRole('button', { name: 'Aprobar' }));
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    const key = posts()[0][1].headers['Idempotency-Key'];
+    await user.click(screen.getByRole('button', { name: /Otro material/ }));
+    expect(
+      await screen.findByRole('button', { name: 'Aprobar' })
+    ).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Rechazar' })).toBeEnabled();
+    if (respondInOther) {
+      resolvePost(json(operation, 202));
+      await screen.findByText('Seguimiento de la decisión en curso.');
+    }
+    await user.click(
+      screen.getByRole('button', { name: /Material pendiente/ })
+    );
+    const blocked = await screen.findByRole('button', {
+      name: respondInOther ? 'Decisión en curso...' : 'Procesando...',
+    });
+    expect(blocked).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Rechazar' })).toBeDisabled();
+    await user.click(blocked);
+    await user.click(screen.getByRole('button', { name: 'Rechazar' }));
+    expect(posts()).toHaveLength(1);
+    if (!respondInOther) resolvePost(json(operation, 202));
+    expect(
+      await screen.findByRole('button', { name: 'Decisión en curso...' })
+    ).toBeDisabled();
+    await screen.findByText('Seguimiento de la decisión en curso.');
+    expect(posts()).toHaveLength(1);
+    expect(posts()[0][1].headers['Idempotency-Key']).toBe(key);
+  }
+);
+
+it('conserva la clave de una decisión fallida al cambiar de material y reintentar', async () => {
+  const user = userEvent.setup();
+  const other = {
+    ...pendingMaterial,
+    id: '55555555-5555-4555-8555-555555555555',
+    title: 'Otro material',
+  };
+  fetchMock.mockImplementation(async (input, init) => {
+    const url = String(input);
+    if (init?.method === 'POST') return json({}, 500);
+    if (url.endsWith(`/materials/${materialId}`)) return json(pendingMaterial);
+    if (url.endsWith(`/materials/${other.id}`)) return json(other);
+    return json({
+      items: [pendingMaterial, other],
+      page: 1,
+      pageSize: 20,
+      total: 2,
+    });
+  });
+  mount();
+  await user.click(await screen.findByRole('button', { name: 'Aprobar' }));
+  await screen.findByText(/HTTP 500/);
+  await user.click(screen.getByRole('button', { name: /Otro material/ }));
+  await screen.findByRole('heading', { name: 'Otro material' });
+  await user.click(screen.getByRole('button', { name: /Material pendiente/ }));
+  await user.click(await screen.findByRole('button', { name: 'Aprobar' }));
+  await screen.findByText(/HTTP 500/);
+  const writes = fetchMock.mock.calls.filter(
+    ([, init]) => init?.method === 'POST'
+  );
+  expect(writes).toHaveLength(2);
+  expect(writes[1][1].headers['Idempotency-Key']).toBe(
+    writes[0][1].headers['Idempotency-Key']
+  );
+});
+
+it('identifica y permite descartar un FAILED antiguo antes de aprobar la nueva revisión', async () => {
+  const user = userEvent.setup();
+  const operationId = '33333333-3333-4333-8333-333333333333';
+  const other = {
+    ...pendingMaterial,
+    id: '55555555-5555-4555-8555-555555555555',
+    title: 'Otro material',
+  };
+  let revision = 7;
+  let resolveOld!: (response: Response) => void;
+  const operation = {
+    id: operationId,
+    materialId,
+    actorId: pendingMaterial.uploaderId,
+    action: 'APPROVE',
+    reason: null,
+    expectedRevision: 7,
+    createdAt: pendingMaterial.createdAt,
+    updatedAt: pendingMaterial.updatedAt,
+    state: 'PENDING_APPLICATION',
+    result: null,
+    failure: null,
+  };
+  fetchMock.mockImplementation(async (input, init) => {
+    const url = String(input);
+    if (init?.method === 'POST') {
+      if (JSON.parse(init.body).expectedRevision === 7)
+        return json(operation, 202);
+      return json({
+        ...operation,
+        id: '66666666-6666-4666-8666-666666666666',
+        expectedRevision: 10,
+        state: 'APPLIED',
+        result: {
+          materialId,
+          status: 'PUBLISHED',
+          revision: 11,
+          verified: false,
+        },
+      });
+    }
+    if (url.endsWith(`/operations/${operationId}`)) {
+      return new Promise<Response>((resolve) => {
+        resolveOld = resolve;
+      });
+    }
+    if (url.endsWith(`/materials/${materialId}`))
+      return json({ ...pendingMaterial, revision });
+    if (url.endsWith(`/materials/${other.id}`)) return json(other);
+    return json({
+      items: [pendingMaterial, other],
+      page: 1,
+      pageSize: 20,
+      total: 2,
+    });
+  });
+  mount();
+  await user.click(await screen.findByRole('button', { name: 'Aprobar' }));
+  await waitFor(() => expect(resolveOld).toBeTypeOf('function'));
+  revision = 10;
+  await user.click(screen.getByRole('button', { name: 'Actualizar detalle' }));
+  await screen.findByRole('button', { name: 'Aprobar' });
+  resolveOld(
+    json({
+      ...operation,
+      state: 'FAILED',
+      failure: {
+        statusCode: 409,
+        code: 'STALE_REVISION',
+        message: 'Revisión antigua',
+      },
+    })
+  );
+  const old = await screen.findByRole('region', {
+    name: 'Moderación de Material pendiente · revisión 7',
+  });
+  expect(await within(old).findByRole('alert')).toHaveTextContent(
+    /El material cambió desde/
+  );
+  expect(
+    within(old).getByText('Material pendiente · revisión 7')
+  ).toBeInTheDocument();
+  await user.click(within(old).getByRole('button', { name: 'Cerrar aviso' }));
+  expect(
+    screen.queryByRole('region', {
+      name: 'Moderación de Material pendiente · revisión 7',
+    })
+  ).not.toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Aprobar' }));
+  expect(await screen.findByText('Material aprobado.')).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: /Otro material/ }));
+  expect(await screen.findByRole('button', { name: 'Aprobar' })).toBeEnabled();
+  await user.click(screen.getByRole('button', { name: /Material pendiente/ }));
+  expect(await screen.findByText('Material aprobado.')).toBeInTheDocument();
+  expect(
+    screen.queryByRole('region', {
+      name: 'Moderación de Material pendiente · revisión 7',
+    })
+  ).not.toBeInTheDocument();
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  const writes = fetchMock.mock.calls.filter(
+    ([, init]) => init?.method === 'POST'
+  );
+  expect(writes).toHaveLength(2);
+  expect(JSON.parse(writes[1][1].body).expectedRevision).toBe(10);
+  expect(writes[1][1].headers['Idempotency-Key']).not.toBe(
+    writes[0][1].headers['Idempotency-Key']
+  );
+});
+
+it('oculta automáticamente el FAILED de una revisión anterior al aprobar la nueva sin cerrar el aviso', async () => {
+  const user = userEvent.setup();
+  const operationId = '33333333-3333-4333-8333-333333333333';
+  let revision = 7;
+  let retired = false;
+  let resolveOld!: (response: Response) => void;
+  const operation = {
+    id: operationId,
+    materialId,
+    actorId: pendingMaterial.uploaderId,
+    action: 'APPROVE',
+    reason: null,
+    expectedRevision: 7,
+    createdAt: pendingMaterial.createdAt,
+    updatedAt: pendingMaterial.updatedAt,
+    state: 'PENDING_APPLICATION',
+    result: null,
+    failure: null,
+  };
+  fetchMock.mockImplementation(async (input, init) => {
+    const url = String(input);
+    if (init?.method === 'POST') {
+      if (JSON.parse(init.body).expectedRevision === 7)
+        return json(operation, 202);
+      retired = true;
+      return json({
+        ...operation,
+        id: '66666666-6666-4666-8666-666666666666',
+        expectedRevision: 10,
+        state: 'APPLIED',
+        result: {
+          materialId,
+          status: 'PUBLISHED',
+          revision: 11,
+          verified: false,
+        },
+      });
+    }
+    if (url.endsWith(`/operations/${operationId}`)) {
+      return new Promise<Response>((resolve) => {
+        resolveOld = resolve;
+      });
+    }
+    if (url.endsWith(`/materials/${materialId}`))
+      return json({ ...pendingMaterial, revision });
+    return json({
+      items: retired ? [] : [{ ...pendingMaterial, revision }],
+      page: 1,
+      pageSize: 20,
+      total: retired ? 0 : 1,
+    });
+  });
+  mount();
+  await user.click(await screen.findByRole('button', { name: 'Aprobar' }));
+  await waitFor(() => expect(resolveOld).toBeTypeOf('function'));
+  revision = 10;
+  await user.click(screen.getByRole('button', { name: 'Actualizar detalle' }));
+  await screen.findByRole('button', { name: 'Aprobar' });
+  resolveOld(
+    json({
+      ...operation,
+      state: 'FAILED',
+      failure: {
+        statusCode: 409,
+        code: 'STALE_REVISION',
+        message: 'Revisión antigua',
+      },
+    })
+  );
+  const old = await screen.findByRole('region', {
+    name: 'Moderación de Material pendiente · revisión 7',
+  });
+  expect(await within(old).findByRole('alert')).toHaveTextContent(
+    /El material cambió desde/
+  );
+  await user.click(screen.getByRole('button', { name: 'Aprobar' }));
+  expect(
+    await screen.findByText('Material aprobado y retirado de los pendientes.')
+  ).toBeInTheDocument();
+  expect(
+    screen.queryByRole('region', {
+      name: 'Moderación de Material pendiente · revisión 7',
+    })
+  ).not.toBeInTheDocument();
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+});
+
+it('renueva la Idempotency-Key al reintentar en la misma revisión tras 202 terminado en FAILED', async () => {
+  const user = userEvent.setup();
+  let attempt = 0;
+  fetchMock.mockImplementation(async (input, init) => {
+    const url = String(input);
+    if (init?.method === 'POST') {
+      attempt += 1;
+      return json(
+        {
+          id: `33333333-3333-4333-8333-33333333333${attempt}`,
+          materialId,
+          actorId: pendingMaterial.uploaderId,
+          action: 'APPROVE',
+          reason: null,
+          expectedRevision: 7,
+          createdAt: pendingMaterial.createdAt,
+          updatedAt: pendingMaterial.updatedAt,
+          state: 'PENDING_APPLICATION',
+          result: null,
+          failure: null,
+        },
+        202
+      );
+    }
+    if (url.includes('/operations/')) {
+      const id = url.split('/').pop()!;
+      return json({
+        id,
+        materialId,
+        actorId: pendingMaterial.uploaderId,
+        action: 'APPROVE',
+        reason: null,
+        expectedRevision: 7,
+        createdAt: pendingMaterial.createdAt,
+        updatedAt: pendingMaterial.updatedAt,
+        state: id.endsWith('1') ? 'FAILED' : 'APPLIED',
+        result: id.endsWith('1')
+          ? null
+          : {
+              materialId,
+              status: 'PUBLISHED',
+              revision: 8,
+              verified: false,
+            },
+        failure: id.endsWith('1')
+          ? {
+              statusCode: 500,
+              code: 'INTERNAL_ERROR',
+              message: 'Error temporal',
+            }
+          : null,
+      });
+    }
+    if (url.endsWith(`/materials/${materialId}`)) return json(pendingMaterial);
+    return json({
+      items: [pendingMaterial],
+      page: 1,
+      pageSize: 20,
+      total: 1,
+    });
+  });
+  mount();
+  await user.click(await screen.findByRole('button', { name: 'Aprobar' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent(/HTTP 500/);
+  await user.click(screen.getByRole('button', { name: 'Aprobar' }));
+  expect(await screen.findByText('Material aprobado.')).toBeInTheDocument();
+  const writes = fetchMock.mock.calls.filter(
+    ([, init]) => init?.method === 'POST'
+  );
+  expect(writes).toHaveLength(2);
+  expect(writes[1][1].headers['Idempotency-Key']).not.toBe(
+    writes[0][1].headers['Idempotency-Key']
+  );
+});
