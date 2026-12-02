@@ -25,7 +25,10 @@ export class SearchController {
       'year y type son independientes: no requieren profesor ni niveles académicos anteriores. ' +
       '\n\nOrden predeterminado: createdAt DESC, id DESC. Se permiten createdAt, title, year, rating, verified y reputation, con asc o desc. ' +
       'Nulos al final; desempate siempre por id DESC. Se filtra y ordena antes de calcular el total y paginar. ' +
-      'context incluye solo las asignaturas de la página devuelta. Los nuevos órdenes requieren señales completas de Quality: caída/timeout devuelve 503 y respuesta inválida 502. No hay fallback silencioso; los órdenes anteriores no consultan Quality. ' +
+      'context incluye solo las asignaturas de la página devuelta. Los nuevos órdenes requieren señales completas de Quality: caída/timeout devuelve 503 y respuesta inválida 502. No hay fallback silencioso en órdenes de calidad. ' +
+      'Todos los órdenes incluyen ratingCount, ratingAverage y authorReputation opcionales cuando Quality entrega señales con el mismo updatedAt que Material. ' +
+      'ratingCount es entero >= 0; ratingAverage es null sin valoraciones o un número entre 1 y 5; authorReputation está entre 0 y 100. ' +
+      'Los órdenes clásicos consultan un único lote con plazo de 1500 ms: ante fallo, señales ausentes o desactualizadas omiten las métricas y conservan resultados, orden y paginación. ' +
       '\n\nLímite: toda consulta con texto, filtros o un orden distinto de createdAt DESC recorre hasta ' +
       '10.000 materiales publicados (100 páginas de 100). Si Material informa más de 10.000, devuelve 503, ' +
       'aunque las coincidencias pudieran ser pocas. No se entregan resultados parciales. El listado sin texto ' +

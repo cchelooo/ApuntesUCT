@@ -1,4 +1,4 @@
-﻿import { Test } from '@nestjs/testing';
+import { Test } from '@nestjs/testing';
 import { CatalogPort } from '../../application/ports/catalog.port';
 import { MaterialPort } from '../../application/ports/material.port';
 import { SearchModule } from '../../search.module';
@@ -79,9 +79,7 @@ describe('Search Swagger', () => {
         'year',
       ]);
 
-      const byName = new Map(
-        parameters.map((parameter) => [parameter.name, parameter]),
-      );
+      const byName = new Map(parameters.map((parameter) => [parameter.name, parameter]));
       expect(byName.get('page')).toMatchObject({
         in: 'query',
         required: false,
@@ -103,13 +101,30 @@ describe('Search Swagger', () => {
         },
       });
 
-      expect(Object.keys(responses).sort()).toEqual(
-        ['200', '400', '502', '503'].sort(),
-      );
+      expect(Object.keys(responses).sort()).toEqual(['200', '400', '502', '503'].sort());
       expect(responses['200']?.content?.['application/json']?.schema).toEqual({
         $ref: '#/components/schemas/SearchResponseDto',
       });
       expect(document.components?.schemas?.SearchResponseDto).toBeDefined();
+      const result = document.components?.schemas?.SearchResultDto as {
+        properties: Record<string, unknown>;
+        required: string[];
+      };
+      expect(result.properties.ratingCount).toEqual({ type: 'integer', minimum: 0 });
+      expect(result.properties.ratingAverage).toEqual({
+        type: 'number',
+        nullable: true,
+        minimum: 1,
+        maximum: 5,
+      });
+      expect(result.properties.authorReputation).toEqual({
+        type: 'number',
+        minimum: 0,
+        maximum: 100,
+      });
+      for (const field of ['ratingCount', 'ratingAverage', 'authorReputation']) {
+        expect(result.required).not.toContain(field);
+      }
     } finally {
       await app.close();
     }
