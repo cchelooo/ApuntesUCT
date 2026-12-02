@@ -36,7 +36,10 @@ export interface ReportOperation {
 export interface QualityInteractionsAdapter {
   setFavorite(operation: FavoriteOperation): Promise<QualityOperationReceipt>;
   submitRating(operation: RatingOperation): Promise<QualityOperationReceipt>;
-  submitReport(operation: ReportOperation): Promise<QualityOperationReceipt>;
+  submitReport(
+    operation: ReportOperation,
+    signal?: AbortSignal
+  ): Promise<QualityOperationReceipt>;
 }
 
 export function hasValidAccessToken(

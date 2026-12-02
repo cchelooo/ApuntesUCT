@@ -6,7 +6,11 @@ import {
   within,
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import {
+  onlineManager,
+  QueryClient,
+  QueryClientProvider,
+} from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SessionContext } from '../../application/auth/session';
@@ -590,6 +594,7 @@ describe('versionado de materiales', () => {
 
 describe('reportes y PDF desde el detalle real', () => {
   beforeEach(() => {
+    onlineManager.setOnline(true);
     fetchMock.mockReset();
     vi.stubGlobal('fetch', fetchMock);
     vi.stubEnv('VITE_API_URL', GATEWAY);
@@ -597,6 +602,7 @@ describe('reportes y PDF desde el detalle real', () => {
     URL.revokeObjectURL = vi.fn();
   });
   afterEach(() => {
+    onlineManager.setOnline(true);
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
@@ -723,6 +729,65 @@ describe('reportes y PDF desde el detalle real', () => {
       ).toBeEnabled();
     }
   );
+
+  it('no encola un reporte offline y solo lo envía tras un reintento explícito', async () => {
+    fetchMock.mockImplementation(
+      (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = new URL(String(input)).pathname;
+        const quality = qualityResponse(input, init);
+        if (quality) return Promise.resolve(quality);
+        if (path.endsWith('/reports'))
+          return Promise.resolve(
+            json(
+              { id: '77777777-7777-4777-8777-777777777777', status: 'OPEN' },
+              201
+            )
+          );
+        if (path.endsWith(MATERIAL_ID))
+          return Promise.resolve(json(contract()));
+        return Promise.resolve(json([]));
+      }
+    );
+    renderRoute(`/material/${MATERIAL_ID}`, authorSession);
+    await screen.findByRole('heading', { name: 'Certamen 1' });
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Reportar problema' })
+    );
+    await userEvent.selectOptions(
+      screen.getByLabelText('Motivo del reporte'),
+      'broken-link'
+    );
+
+    onlineManager.setOnline(false);
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Enviar reporte' })
+    );
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'problema de conexión o transporte'
+    );
+    expect(
+      screen.getByRole('button', { name: 'Enviar reporte' })
+    ).toBeEnabled();
+    expect(
+      fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')
+    ).toHaveLength(0);
+
+    onlineManager.setOnline(true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(
+      fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')
+    ).toHaveLength(0);
+
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Enviar reporte' })
+    );
+    expect(
+      await screen.findByText('El reporte fue enviado correctamente.')
+    ).toBeInTheDocument();
+    expect(
+      fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')
+    ).toHaveLength(1);
+  });
 
   it.each([200, 401, 403, 404, 500])(
     'previsualiza mediante HTTP %s y ofrece descarga cuando falla',

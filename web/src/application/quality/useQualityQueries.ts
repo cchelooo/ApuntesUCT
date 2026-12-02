@@ -1,6 +1,14 @@
 import { useMemo } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { QualityInteractionsAdapter } from '../../domain/quality/qualityInteractions';
+import {
+  onlineManager,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
+import type {
+  QualityInteractionsAdapter,
+  ReportOperation,
+} from '../../domain/quality/qualityInteractions';
 import {
   fetchMaterialFavorite,
   fetchMyRating,
@@ -68,7 +76,22 @@ export function useQualityInteractionsAdapter(): QualityInteractionsAdapter {
     retry: false,
   });
   const reportMutation = useMutation({
-    mutationFn: reportAdapter.submitReport,
+    networkMode: 'always',
+    mutationFn: ({
+      operation,
+      signal,
+    }: {
+      operation: ReportOperation;
+      signal?: AbortSignal;
+    }) => {
+      if (
+        !onlineManager.isOnline() ||
+        (typeof navigator !== 'undefined' && navigator.onLine === false)
+      ) {
+        throw new TypeError('Sin conexión para enviar el reporte.');
+      }
+      return reportAdapter.submitReport(operation, signal);
+    },
     retry: false,
   });
   const { mutateAsync: mutateFavorite } = favoriteMutation;
@@ -100,7 +123,7 @@ export function useQualityInteractionsAdapter(): QualityInteractionsAdapter {
         });
         return { source: 'api' };
       },
-      submitReport: (operation) => mutateReport(operation),
+      submitReport: (operation, signal) => mutateReport({ operation, signal }),
     }),
     [mutateFavorite, mutateRating, mutateReport, queryClient]
   );

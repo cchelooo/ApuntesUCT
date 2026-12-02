@@ -36,7 +36,8 @@ export class ReportRequestError extends Error {
 }
 
 export async function createMaterialReport(
-  input: CreateReportInput
+  input: CreateReportInput,
+  signal?: AbortSignal
 ): Promise<CreateReportReceipt> {
   if (!input.accessToken.trim()) {
     throw new ReportRequestError(401, 'Se requiere una sesión autenticada.');
@@ -61,6 +62,7 @@ export async function createMaterialReport(
         reason: input.reason,
         ...(input.details ? { details: input.details } : {}),
       }),
+      signal,
     }
   );
 
@@ -101,16 +103,19 @@ const contractReasons: Record<ReportReason, ReportReasonContract> = {
 export function createReportAdapter() {
   let previous: { fingerprint: string; key: string } | undefined;
   return {
-    async submitReport(operation: ReportOperation) {
+    async submitReport(operation: ReportOperation, signal?: AbortSignal) {
       const fingerprint = JSON.stringify(operation);
       if (previous?.fingerprint !== fingerprint) {
         previous = { fingerprint, key: crypto.randomUUID() };
       }
-      await createMaterialReport({
-        ...operation,
-        reason: contractReasons[operation.reason],
-        idempotencyKey: previous.key,
-      });
+      await createMaterialReport(
+        {
+          ...operation,
+          reason: contractReasons[operation.reason],
+          idempotencyKey: previous.key,
+        },
+        signal
+      );
       return { source: 'api' as const };
     },
   };
