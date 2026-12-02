@@ -106,7 +106,7 @@ class _ModerationDecisionDialogState extends State<ModerationDecisionDialog> {
         'El material "${widget.materialTitle}" conservará su estado PUBLICADO y obtendrá el sello de VERIFICADO en Quality.',
         'Nota de verificación (opcional)',
         'Comentario opcional sobre la revisión académica o técnica',
-        'Confirmar verificación',
+        'Verificar',
       ),
       ModerationAction.revokeVerification => (
         'Revocar verificación de material',
@@ -125,35 +125,34 @@ class _ModerationDecisionDialogState extends State<ModerationDecisionDialog> {
     };
 
     return AlertDialog(
+      scrollable: true,
       title: Text(dialogTitle),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(description, style: theme.textTheme.bodyMedium),
-            const SizedBox(height: 16),
-            TextField(
-              key: const Key('moderation_decision_reason_input'),
-              controller: _reasonController,
-              maxLines: 3,
-              maxLength: 500,
-              decoration: InputDecoration(
-                labelText: fieldLabel,
-                hintText: fieldHint,
-                border: const OutlineInputBorder(),
-                errorText: _validationError,
-              ),
-              onChanged: (_) {
-                if (_validationError != null && _canConfirm) {
-                  setState(() => _validationError = null);
-                } else {
-                  setState(() {});
-                }
-              },
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(description, style: theme.textTheme.bodyMedium),
+          const SizedBox(height: 16),
+          TextField(
+            key: const Key('moderation_decision_reason_input'),
+            controller: _reasonController,
+            maxLines: 3,
+            maxLength: 500,
+            decoration: InputDecoration(
+              labelText: fieldLabel,
+              hintText: fieldHint,
+              border: const OutlineInputBorder(),
+              errorText: _validationError,
             ),
-          ],
-        ),
+            onChanged: (_) {
+              if (_validationError != null && _canConfirm) {
+                setState(() => _validationError = null);
+              } else {
+                setState(() {});
+              }
+            },
+          ),
+        ],
       ),
       actions: [
         TextButton(

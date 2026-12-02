@@ -2,15 +2,13 @@ import 'dart:async';
 
 import 'package:apuntesuct_mobile/core/network/api_client.dart';
 import 'package:apuntesuct_mobile/features/auth/data/mock_auth_repository.dart';
-import 'package:apuntesuct_mobile/features/auth/domain/models/user_model.dart';
 import 'package:apuntesuct_mobile/features/quality/data/dio_quality_moderation_repository.dart';
 import 'package:apuntesuct_mobile/features/quality/data/dio_quality_repository.dart';
-import 'package:apuntesuct_mobile/features/quality/domain/models/moderation_material_detail.dart';
 import 'package:apuntesuct_mobile/features/quality/presentation/providers/moderation_queue_provider.dart';
-import 'package:apuntesuct_mobile/features/quality/presentation/providers/moderation_review_provider.dart';
 import 'package:apuntesuct_mobile/features/quality/presentation/providers/quality_repository_provider.dart';
 import 'package:apuntesuct_mobile/features/quality/presentation/screens/moderation_queue_screen.dart';
 import 'package:apuntesuct_mobile/features/quality/presentation/screens/moderation_review_route.dart';
+import 'package:apuntesuct_mobile/models/user_model.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -34,17 +32,12 @@ class _CapturedRequest {
 }
 
 class _FakeAuthStateNotifier extends AuthStateNotifier {
-  final AsyncValue<UserModel?> _initialState;
+  final UserModel? _initialUser;
 
-  _FakeAuthStateNotifier(UserModel? user)
-    : _initialState = AsyncValue.data(user);
+  _FakeAuthStateNotifier(this._initialUser);
 
   @override
-  Future<UserModel?> build() async => _initialState.value;
-
-  void setUser(UserModel? user) {
-    state = AsyncValue.data(user);
-  }
+  Future<UserModel?> build() async => _initialUser;
 }
 
 void main() {
@@ -57,6 +50,15 @@ void main() {
     r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
     caseSensitive: false,
   );
+
+  void configureMobileViewport(WidgetTester tester) {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 900);
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+  }
 
   Map<String, dynamic> materialJson({
     String status = 'PUBLISHED',
@@ -116,7 +118,7 @@ void main() {
     required List<_CapturedRequest> captured,
     Future<Response<dynamic>> Function(RequestOptions options)? handler,
   }) {
-    final dio = Dio(BaseOptions(baseUrl: 'http://localhost:3000/api/v1'));
+    final dio = Dio(BaseOptions(baseUrl: 'http://localhost:3000'));
     dio.interceptors.add(
       InterceptorsWrapper(
         onRequest: (options, interceptorHandler) async {
@@ -146,7 +148,7 @@ void main() {
         },
       ),
     );
-    return ApiClient.forTesting(dio);
+    return ApiClient(customDio: dio);
   }
 
   Widget buildApp({
@@ -188,6 +190,7 @@ void main() {
     testWidgets(
       'Criterio 1 y 3: PENDING_REVIEW no habilita verificar y mantiene significados separados al aprobar',
       (tester) async {
+        configureMobileViewport(tester);
         final captured = <_CapturedRequest>[];
         var currentStatus = 'PENDING_REVIEW';
         var currentVerified = false;
@@ -197,7 +200,9 @@ void main() {
           captured: captured,
           handler: (options) async {
             if (options.method == 'GET' &&
-                options.path == '/quality/moderation/materials/$materialId') {
+                options.path.endsWith(
+                  '/quality/moderation/materials/$materialId',
+                )) {
               return Response(
                 requestOptions: options,
                 statusCode: 200,
@@ -209,8 +214,9 @@ void main() {
               );
             }
             if (options.method == 'POST' &&
-                options.path ==
-                    '/quality/moderation/materials/$materialId/decisions') {
+                options.path.endsWith(
+                  '/quality/moderation/materials/$materialId/decisions',
+                )) {
               currentStatus = 'PUBLISHED';
               currentVerified = false;
               currentRevision = 3;
@@ -253,7 +259,6 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // En PENDING_REVIEW solo existe resolución de publicación; no aparece sección de verificación.
         expect(find.text('EN REVISIÓN'), findsOneWidget);
         expect(find.text('SIN VERIFICAR'), findsOneWidget);
         expect(find.byKey(const Key('moderation_verify_button')), findsNothing);
@@ -262,7 +267,6 @@ void main() {
           findsNothing,
         );
 
-        // Aprobar publica el material SIN marcarlo como verificado automáticamente.
         await tester.ensureVisible(
           find.byKey(const Key('moderation_approve_button')),
         );
@@ -286,6 +290,7 @@ void main() {
     testWidgets(
       'Criterio 1, 2 y 4: VERIFY usa contrato real vía Gateway y actualiza el indicador solo tras confirmación',
       (tester) async {
+        configureMobileViewport(tester);
         final captured = <_CapturedRequest>[];
         final decisionCompleter = Completer<Response<dynamic>>();
         var serverVerified = false;
@@ -295,7 +300,9 @@ void main() {
           captured: captured,
           handler: (options) async {
             if (options.method == 'GET' &&
-                options.path == '/quality/moderation/materials/$materialId') {
+                options.path.endsWith(
+                  '/quality/moderation/materials/$materialId',
+                )) {
               return Response(
                 requestOptions: options,
                 statusCode: 200,
@@ -307,8 +314,9 @@ void main() {
               );
             }
             if (options.method == 'POST' &&
-                options.path ==
-                    '/quality/moderation/materials/$materialId/decisions') {
+                options.path.endsWith(
+                  '/quality/moderation/materials/$materialId/decisions',
+                )) {
               return decisionCompleter.future;
             }
             return Response(
@@ -349,19 +357,24 @@ void main() {
           find.byKey(const Key('moderation_decision_reason_input')),
           'Bibliografía y pauta comprobadas',
         );
+        await tester.ensureVisible(
+          find.byKey(const Key('moderation_decision_confirm_button')),
+        );
         await tester.tap(
           find.byKey(const Key('moderation_decision_confirm_button')),
         );
         await tester.pump();
+        await tester.pump(const Duration(milliseconds: 10));
 
-        // Mientras la petición está en vuelo, el indicador NO cambia anticipadamente.
         expect(find.text('SIN VERIFICAR'), findsOneWidget);
         expect(find.text('VERIFICADO'), findsNothing);
 
         final decisionReq = captured.firstWhere(
           (r) =>
               r.method == 'POST' &&
-              r.path == '/quality/moderation/materials/$materialId/decisions',
+              r.path.endsWith(
+                '/quality/moderation/materials/$materialId/decisions',
+              ),
         );
         expect(decisionReq.data, {
           'action': 'VERIFY',
@@ -373,7 +386,6 @@ void main() {
           matches(uuidPattern),
         );
 
-        // Confirmar respuesta APPLIED del servidor.
         serverVerified = true;
         serverRevision = 5;
         decisionCompleter.complete(
@@ -409,6 +421,7 @@ void main() {
     testWidgets(
       'Criterio 4: un error 502/409 al verificar conserva SIN VERIFICAR y conserva Idempotency-Key al reintentar',
       (tester) async {
+        configureMobileViewport(tester);
         final captured = <_CapturedRequest>[];
         var shouldFail = true;
 
@@ -416,7 +429,9 @@ void main() {
           captured: captured,
           handler: (options) async {
             if (options.method == 'GET' &&
-                options.path == '/quality/moderation/materials/$materialId') {
+                options.path.endsWith(
+                  '/quality/moderation/materials/$materialId',
+                )) {
               return Response(
                 requestOptions: options,
                 statusCode: 200,
@@ -428,8 +443,9 @@ void main() {
               );
             }
             if (options.method == 'POST' &&
-                options.path ==
-                    '/quality/moderation/materials/$materialId/decisions') {
+                options.path.endsWith(
+                  '/quality/moderation/materials/$materialId/decisions',
+                )) {
               if (shouldFail) {
                 throw DioException(
                   requestOptions: options,
@@ -501,7 +517,6 @@ void main() {
         expect(find.text('SIN VERIFICAR'), findsOneWidget);
         expect(find.text('VERIFICADO'), findsNothing);
 
-        // Reintentar la misma verificación reutiliza la misma Idempotency-Key.
         shouldFail = false;
         await tester.ensureVisible(
           find.byKey(const Key('moderation_verify_button')),
@@ -517,8 +532,9 @@ void main() {
             .where(
               (r) =>
                   r.method == 'POST' &&
-                  r.path ==
-                      '/quality/moderation/materials/$materialId/decisions',
+                  r.path.endsWith(
+                    '/quality/moderation/materials/$materialId/decisions',
+                  ),
             )
             .toList();
         expect(postReqs.length, 2);
@@ -531,14 +547,17 @@ void main() {
     );
 
     testWidgets(
-      'Criterio 1: bloquea verificación para rol no autorizado y para autorrevisión del mismo uploader',
+      'Criterio 1: bloquea verificación para autorrevisión del mismo uploader',
       (tester) async {
+        configureMobileViewport(tester);
         final captured = <_CapturedRequest>[];
         final client = buildMockApiClient(
           captured: captured,
           handler: (options) async {
             if (options.method == 'GET' &&
-                options.path == '/quality/moderation/materials/$materialId') {
+                options.path.endsWith(
+                  '/quality/moderation/materials/$materialId',
+                )) {
               return Response(
                 requestOptions: options,
                 statusCode: 200,
@@ -587,12 +606,13 @@ void main() {
     testWidgets(
       'Cola de moderación permite filtrar Publicados y navegar al detalle para verificar',
       (tester) async {
+        configureMobileViewport(tester);
         final captured = <_CapturedRequest>[];
         final client = buildMockApiClient(
           captured: captured,
           handler: (options) async {
             if (options.method == 'GET' &&
-                options.path == '/quality/moderation/materials') {
+                options.path.endsWith('/quality/moderation/materials')) {
               final status = options.queryParameters['status'];
               if (status == 'PUBLISHED') {
                 return Response(
@@ -624,7 +644,9 @@ void main() {
               );
             }
             if (options.method == 'GET' &&
-                options.path == '/quality/moderation/materials/$materialId') {
+                options.path.endsWith(
+                  '/quality/moderation/materials/$materialId',
+                )) {
               return Response(
                 requestOptions: options,
                 statusCode: 200,

@@ -260,7 +260,9 @@ class _ModerationReviewScreenState
         : widget.detail;
 
     final currentUser = ref.watch(authStateProvider).asData?.value;
-    final isRoleAuthorized = ref.watch(canAccessModerationProvider);
+    final effectiveRole = ref.watch(moderationUserRoleProvider);
+    final isRoleAuthorized =
+        effectiveRole == null || isModeratorRole(effectiveRole);
     final isSelfMaterial =
         currentUser != null &&
         detail.uploaderId != null &&
@@ -286,7 +288,7 @@ class _ModerationReviewScreenState
         ),
       ),
       body: SingleChildScrollView(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
+        padding: const EdgeInsets.fromLTRB(16, 20, 16, 84),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -461,7 +463,7 @@ class _ModerationReviewScreenState
               isRoleAuthorized: isRoleAuthorized,
               isSelfMaterial: isSelfMaterial,
             ),
-            if (detail.isPublished) ...[
+            if (detail.canVerify || detail.canRevokeVerification) ...[
               const SizedBox(height: 16),
               _buildVerificationSection(
                 context,
@@ -831,11 +833,15 @@ class _ModerationReviewScreenState
         ),
       ),
       child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        child: Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 12,
+          runSpacing: 8,
           children: [
             Row(
+              mainAxisSize: MainAxisSize.min,
               children: [
                 Icon(
                   detail.verified
@@ -846,27 +852,19 @@ class _ModerationReviewScreenState
                       ? Colors.teal.shade800
                       : colorScheme.primary,
                 ),
-                const SizedBox(width: 8),
-                Expanded(
+                const SizedBox(width: 10),
+                Flexible(
                   child: Text(
-                    'Verificación académica',
-                    style: theme.textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.bold,
+                    detail.verified
+                        ? 'Verificado en Quality'
+                        : 'Verificación independiente de publicación',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      fontWeight: FontWeight.w600,
                     ),
                   ),
                 ),
               ],
             ),
-            const SizedBox(height: 6),
-            Text(
-              detail.verified
-                  ? 'Este material publicado cuenta con respaldo de verificación en Quality.'
-                  : 'La verificación es independiente de la publicación y acredita que el contenido fue validado por moderación.',
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: colorScheme.onSurfaceVariant,
-              ),
-            ),
-            const SizedBox(height: 14),
             if (detail.canVerify)
               FilledButton.icon(
                 key: const Key('moderation_verify_button'),
@@ -878,10 +876,8 @@ class _ModerationReviewScreenState
                         dimension: 16,
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
-                    : const Icon(Icons.verified_outlined),
-                label: Text(
-                  isVerifyLoading ? 'Verificando...' : 'Marcar como verificado',
-                ),
+                    : const Icon(Icons.verified_outlined, size: 18),
+                label: Text(isVerifyLoading ? 'Verificando...' : 'Verificar'),
               )
             else if (detail.canRevokeVerification)
               OutlinedButton.icon(
@@ -901,12 +897,8 @@ class _ModerationReviewScreenState
                         dimension: 16,
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
-                    : const Icon(Icons.remove_moderator_outlined),
-                label: Text(
-                  isRevokeLoading
-                      ? 'Revocando verificación...'
-                      : 'Revocar verificación',
-                ),
+                    : const Icon(Icons.remove_moderator_outlined, size: 18),
+                label: Text(isRevokeLoading ? 'Revocando...' : 'Revocar'),
               ),
           ],
         ),

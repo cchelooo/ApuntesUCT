@@ -310,7 +310,7 @@ class ModerationDecisionNotifier extends Notifier<ModerationDecisionState> {
         resolvedMaterial: state.resolvedMaterial,
         lastAppliedAction: state.lastAppliedAction,
         errorMessage: isConflict
-            ? 'El estado o revisión del material cambió antes de aplicar la acción. Se actualizó su información.'
+            ? 'Otro moderador ya resolvió este material o su revisión cambió. Se actualizó su estado.'
             : (failure?.message ??
                   'La operación falló. Puedes revisar nuevamente y decidir.'),
         isStaleConflict: isConflict,
@@ -414,7 +414,7 @@ class ModerationDecisionNotifier extends Notifier<ModerationDecisionState> {
 
   String _mapErrorMessage(Object error, {required bool isStale}) {
     if (isStale) {
-      return 'El estado o revisión del material cambió en el servidor. Se refrescó la información.';
+      return 'Otro moderador ya resolvió este material o su revisión cambió en el servidor. Se refrescó la información.';
     }
     if (error is QualityApiException) {
       final normalizedCode = error.errorCode?.trim().toUpperCase();
