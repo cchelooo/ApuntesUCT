@@ -10,6 +10,7 @@ export interface FavoriteButtonProps {
   materialId: string;
   accessToken?: string;
   initialFavorite?: boolean;
+  initialFavoriteVersion?: number;
   adapter?: QualityInteractionsAdapter;
 }
 
@@ -27,6 +28,7 @@ function FavoriteButtonForSession({
   materialId,
   accessToken,
   initialFavorite = false,
+  initialFavoriteVersion,
   adapter = localQualityAdapter,
 }: FavoriteButtonProps) {
   const messageId = useId();
@@ -34,6 +36,7 @@ function FavoriteButtonForSession({
   const [favoriteState, setFavoriteState] = useState(() => ({
     value: initialFavorite,
     lastInitial: initialFavorite,
+    lastInitialVersion: initialFavoriteVersion,
     pendingExternal: null as boolean | null,
   }));
   const isFavorite = favoriteState.value;
@@ -46,11 +49,15 @@ function FavoriteButtonForSession({
       : 'Tus cambios se guardarán en tu cuenta.';
   const operationIdRef = useRef(0);
 
-  if (favoriteState.lastInitial !== initialFavorite) {
+  if (
+    favoriteState.lastInitial !== initialFavorite ||
+    favoriteState.lastInitialVersion !== initialFavoriteVersion
+  ) {
     setFavoriteState((current) => ({
       ...current,
       value: isSaving ? current.value : initialFavorite,
       lastInitial: initialFavorite,
+      lastInitialVersion: initialFavoriteVersion,
       pendingExternal: isSaving ? initialFavorite : null,
     }));
   }
@@ -81,7 +88,6 @@ function FavoriteButtonForSession({
       setFavoriteState((current) => ({
         ...current,
         value: nextFavorite,
-        pendingExternal: null,
       }));
       setFeedback(
         getOperationFeedback(
@@ -105,7 +111,14 @@ function FavoriteButtonForSession({
         'No se pudo actualizar favoritos. Inténtalo nuevamente más tarde.'
       );
     } finally {
-      if (operationId === operationIdRef.current) setIsSaving(false);
+      if (operationId === operationIdRef.current) {
+        setFavoriteState((current) => ({
+          ...current,
+          value: current.pendingExternal ?? current.value,
+          pendingExternal: null,
+        }));
+        setIsSaving(false);
+      }
     }
   }
 

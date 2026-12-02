@@ -161,6 +161,43 @@ describe('FavoriteButton', () => {
     ).toHaveAttribute('aria-pressed', 'true');
   });
 
+  it('sincroniza una lectura posterior aunque repita el valor inicial previo', async () => {
+    const user = userEvent.setup();
+    const adapter = createAdapter(
+      vi.fn(async () => ({ source: 'api' as const }))
+    );
+    const { rerender } = render(
+      <FavoriteButton
+        materialId="material-1"
+        accessToken="session-token"
+        initialFavorite={false}
+        initialFavoriteVersion={1}
+        adapter={adapter}
+      />
+    );
+
+    await user.click(
+      screen.getByRole('button', { name: 'Agregar a favoritos' })
+    );
+    expect(
+      await screen.findByRole('button', { name: 'Quitar de favoritos' })
+    ).toHaveAttribute('aria-pressed', 'true');
+
+    rerender(
+      <FavoriteButton
+        materialId="material-1"
+        accessToken="session-token"
+        initialFavorite={false}
+        initialFavoriteVersion={2}
+        adapter={adapter}
+      />
+    );
+
+    expect(
+      screen.getByRole('button', { name: 'Agregar a favoritos' })
+    ).toHaveAttribute('aria-pressed', 'false');
+  });
+
   it('conserva el estado y anuncia el error si falla el adaptador', async () => {
     const user = userEvent.setup();
     const setFavorite = vi.fn().mockRejectedValue(new Error('fallo de red'));

@@ -13,6 +13,7 @@ export interface RatingSelectorProps {
   materialId: string;
   accessToken?: string;
   initialRating?: RatingValue;
+  initialRatingVersion?: number;
   adapter?: QualityInteractionsAdapter;
 }
 
@@ -30,6 +31,7 @@ function RatingSelectorForSession({
   materialId,
   accessToken,
   initialRating,
+  initialRatingVersion,
   adapter = localQualityAdapter,
 }: RatingSelectorProps) {
   const groupName = useId();
@@ -37,10 +39,12 @@ function RatingSelectorForSession({
   const [ratingState, setRatingState] = useState<{
     value: RatingValue | undefined;
     lastInitial: RatingValue | undefined;
+    lastInitialVersion: number | undefined;
     pendingExternal: { value: RatingValue | undefined } | null;
   }>(() => ({
     value: initialRating,
     lastInitial: initialRating,
+    lastInitialVersion: initialRatingVersion,
     pendingExternal: null,
   }));
   const rating = ratingState.value;
@@ -53,11 +57,15 @@ function RatingSelectorForSession({
       : 'Tu calificación se guardará en tu cuenta.';
   const operationIdRef = useRef(0);
 
-  if (ratingState.lastInitial !== initialRating) {
+  if (
+    ratingState.lastInitial !== initialRating ||
+    ratingState.lastInitialVersion !== initialRatingVersion
+  ) {
     setRatingState((current) => ({
       ...current,
       value: isSaving ? current.value : initialRating,
       lastInitial: initialRating,
+      lastInitialVersion: initialRatingVersion,
       pendingExternal: isSaving ? { value: initialRating } : null,
     }));
   }
@@ -77,7 +85,6 @@ function RatingSelectorForSession({
     setRatingState((current) => ({
       ...current,
       value: nextRating,
-      pendingExternal: null,
     }));
     setIsSaving(true);
     setFeedback('');
@@ -93,7 +100,6 @@ function RatingSelectorForSession({
       setRatingState((current) => ({
         ...current,
         value: nextRating,
-        pendingExternal: null,
       }));
       setFeedback(
         getOperationFeedback(
@@ -116,7 +122,17 @@ function RatingSelectorForSession({
         'No se pudo guardar la calificación. Inténtalo nuevamente más tarde.'
       );
     } finally {
-      if (operationId === operationIdRef.current) setIsSaving(false);
+      if (operationId === operationIdRef.current) {
+        setRatingState((current) => ({
+          ...current,
+          value:
+            current.pendingExternal !== null
+              ? current.pendingExternal.value
+              : current.value,
+          pendingExternal: null,
+        }));
+        setIsSaving(false);
+      }
     }
   }
 
