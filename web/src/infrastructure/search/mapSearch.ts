@@ -12,12 +12,37 @@ function integer(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
+function nonnegativeInteger(value: unknown): number | null {
+  return Number.isSafeInteger(value) && Number(value) >= 0
+    ? Number(value)
+    : null;
+}
+
+function boundedNumber(
+  value: unknown,
+  minimum: number,
+  maximum: number
+): number | null {
+  return typeof value === 'number' &&
+    Number.isFinite(value) &&
+    value >= minimum &&
+    value <= maximum
+    ? value
+    : null;
+}
+
 export function mapRawSearchResult(
   raw: RawSearchResult
 ): MaterialListItem | null {
   const id = text(raw?.id);
   if (!id) return null;
+  if (raw.status != null && raw.status !== 'PUBLISHED') return null;
   const status = text(raw.status);
+  const ratingCount = nonnegativeInteger(raw.ratingCount);
+  const hasRatingAverage = raw.ratingAverage !== undefined;
+  const ratingAverage =
+    raw.ratingAverage === null ? null : boundedNumber(raw.ratingAverage, 1, 5);
+  const authorReputation = boundedNumber(raw.authorReputation, 0, 100);
   return {
     id,
     title: text(raw.title) ?? UNTITLED,
@@ -25,6 +50,9 @@ export function mapRawSearchResult(
     type: text(raw.materialType),
     ...(status ? { status } : {}),
     ...(typeof raw.verified === 'boolean' ? { verified: raw.verified } : {}),
+    ...(ratingCount !== null ? { ratingCount } : {}),
+    ...(hasRatingAverage ? { ratingAverage } : {}),
+    ...(authorReputation !== null ? { authorReputation } : {}),
     subjectName: text(raw.subjectName),
     professorName: text(raw.professorName),
     subjectId: text(raw.subjectId),

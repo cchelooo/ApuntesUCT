@@ -5,6 +5,9 @@ export interface RawSearchResult {
   materialType?: string | null;
   status?: string | null;
   verified?: boolean | null;
+  ratingCount?: number | null;
+  ratingAverage?: number | null;
+  authorReputation?: number | null;
   subjectId?: string | null;
   professorId?: string | null;
   subjectName?: string | null;

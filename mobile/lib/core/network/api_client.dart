@@ -27,10 +27,8 @@ class ApiClient {
               followRedirects: false,
               connectTimeout: const Duration(seconds: 10),
               receiveTimeout: const Duration(seconds: 10),
-              headers: {
-                'Content-Type': 'application/json',
-                'Accept': 'application/json',
-              },
+              // Dio infiere el Content-Type cuando la solicitud lleva cuerpo.
+              headers: {'Accept': 'application/json'},
             ),
           ) {
     dio.interceptors.add(

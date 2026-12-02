@@ -55,7 +55,21 @@ export class QualityHttpAdapter extends QualityPort {
         invalid();
       }
       try {
-        return await response.text();
+        controller.signal.throwIfAborted();
+        let text = '';
+        if (response.body) {
+          const decoder = new TextDecoder();
+          await response.body.pipeTo(
+            new WritableStream({
+              write(chunk) {
+                text += decoder.decode(chunk, { stream: true });
+              },
+            }),
+            { signal: controller.signal },
+          );
+          text += decoder.decode();
+        }
+        return text;
       } catch {
         unavailable();
       }
