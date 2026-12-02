@@ -64,15 +64,8 @@ class Rating {
           updatedAt == other.updatedAt;
 
   @override
-  int get hashCode => Object.hash(
-    id,
-    materialId,
-    userId,
-    score,
-    comment,
-    createdAt,
-    updatedAt,
-  );
+  int get hashCode =>
+      Object.hash(id, materialId, userId, score, comment, createdAt, updatedAt);
 
   @override
   String toString() =>
@@ -166,6 +159,7 @@ class RatingUpsert {
 
   Map<String, dynamic> toJson() => {
     'score': score,
-    if (comment != null && comment!.trim().isNotEmpty) 'comment': comment!.trim(),
+    if (comment != null && comment!.trim().isNotEmpty)
+      'comment': comment!.trim(),
   };
 }

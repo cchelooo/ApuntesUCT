@@ -1,6 +1,6 @@
 import '../../../materials/domain/models/material_version.dart';
 
-/// Detalle privado de un material en cola de moderación (#410).
+/// Detalle privado de un material en cola de moderación (#410 / #411).
 class ModerationMaterialDetail {
   final String? reviewId;
   final String materialId;
@@ -15,6 +15,8 @@ class ModerationMaterialDetail {
   final String materialType;
   final int? academicYear;
   final String status;
+  final bool verified;
+  final int revision;
   final DateTime? submittedAt;
   final int fileSizeBytes;
   final String? mimeType;
@@ -37,6 +39,8 @@ class ModerationMaterialDetail {
     this.materialType = '',
     this.academicYear,
     this.status = 'PENDING_REVIEW',
+    this.verified = false,
+    this.revision = 0,
     this.submittedAt,
     this.fileSizeBytes = 0,
     this.mimeType,
@@ -46,6 +50,8 @@ class ModerationMaterialDetail {
     List<MaterialVersion> versions = const [],
   }) : tags = List.unmodifiable(tags),
        versions = List.unmodifiable(versions);
+
+  bool get isPendingReview => status.trim().toUpperCase() == 'PENDING_REVIEW';
 
   bool get isExternalLink => materialType.trim().toUpperCase() == 'LINK';
 
@@ -82,5 +88,36 @@ class ModerationMaterialDetail {
     }
     final sorted = orderedVersions;
     return sorted.isNotEmpty ? sorted.first : null;
+  }
+
+  ModerationMaterialDetail copyWith({
+    String? status,
+    bool? verified,
+    int? revision,
+  }) {
+    return ModerationMaterialDetail(
+      reviewId: reviewId,
+      materialId: materialId,
+      title: title,
+      description: description,
+      authorName: authorName,
+      uploaderId: uploaderId,
+      subjectName: subjectName,
+      careerName: careerName,
+      professor: professor,
+      fileType: fileType,
+      materialType: materialType,
+      academicYear: academicYear,
+      status: status ?? this.status,
+      verified: verified ?? this.verified,
+      revision: revision ?? this.revision,
+      submittedAt: submittedAt,
+      fileSizeBytes: fileSizeBytes,
+      mimeType: mimeType,
+      externalLink: externalLink,
+      tags: tags,
+      currentVersionId: currentVersionId,
+      versions: versions,
+    );
   }
 }

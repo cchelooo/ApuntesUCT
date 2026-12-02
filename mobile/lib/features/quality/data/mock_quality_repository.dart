@@ -74,7 +74,9 @@ class MockQualityRepository implements QualityRepository {
     CancelToken? cancelToken,
   }) async {
     await _simulate();
-    final existingIndex = favorites.indexWhere((f) => f.materialId == materialId);
+    final existingIndex = favorites.indexWhere(
+      (f) => f.materialId == materialId,
+    );
     if (existingIndex != -1) {
       return favorites[existingIndex];
     }
