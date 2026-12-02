@@ -367,6 +367,20 @@ Repetir la comprobación interna en pods de `material`, `search` y `quality` par
 cubrir MinIO, los proxies TLS de Quality y el enlace Search → Quality por HTTPS.
 No usar `localhost` ni abrir dominios públicos para hacer pasar la verificación.
 
+### Smoke y CI/CD (#474)
+
+`smoke.mjs` cubre, además de lo anterior, el login con JWT firmado (RS256), la
+publicación moderada (un MODERATOR aprueba un material `PENDING_REVIEW`, el
+worker de Quality lo aplica y pasa a `PUBLISHED`), la búsqueda de publicados
+(`q` y `sortBy=rating`) y la descarga por Gateway. El stack habilita moderación
+con un par RSA desechable generado por `smoke-keys.sh` (`moderation.env`).
+
+En CI (`.github/workflows/kubero-images.yml`) las imágenes se publican sólo tras
+superar `smoke.mjs`, `verify-public.mjs`, `verify-internal.mjs` y
+`recovery/verify.mjs`; un fallo de Auth/Quality/MinIO bloquea la publicación. Tras
+publicar se genera `deploy-record/deployment.json` (SHA, rama, `run_id` y
+etiquetas `sha-...`) como artefacto. Ver `docs/deploy/474-smoke-ci.md`.
+
 ### Datos y actualización
 
 Para cargar el catálogo de ejemplo, ejecutar una sola vez en la consola de

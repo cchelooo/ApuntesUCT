@@ -98,7 +98,9 @@ services:
       context: ../..
       dockerfile: deploy/kubero/backend.Dockerfile
       args: {SERVICE: auth-service}
-    env_file: '${KUBERO_KEY_DIR:?Configura KUBERO_KEY_DIR}/auth.env'
+    env_file:
+      - '${KUBERO_KEY_DIR:?Configura KUBERO_KEY_DIR}/auth.env'
+      - '${KUBERO_KEY_DIR:?Configura KUBERO_KEY_DIR}/moderation.env'
     environment:
       PORT: '3001'
       HEALTH_PATH: /api/v1/health
@@ -131,6 +133,7 @@ services:
       context: ../..
       dockerfile: deploy/kubero/backend.Dockerfile
       args: {SERVICE: material-service}
+    env_file: '${KUBERO_KEY_DIR:?Configura KUBERO_KEY_DIR}/moderation.env'
     environment:
       PORT: '3003'
       HEALTH_PATH: /api/v1/health
@@ -176,7 +179,9 @@ services:
       context: ../..
       dockerfile: deploy/kubero/backend.Dockerfile
       args: {SERVICE: quality-service}
-    env_file: '${KUBERO_KEY_DIR:?Configura KUBERO_KEY_DIR}/internal-ca.env'
+    env_file:
+      - '${KUBERO_KEY_DIR:?Configura KUBERO_KEY_DIR}/internal-ca.env'
+      - '${KUBERO_KEY_DIR:?Configura KUBERO_KEY_DIR}/moderation.env'
     environment:
       PORT: '3004'
       HEALTH_PATH: /health
@@ -187,9 +192,11 @@ services:
       QUALITY_FAVORITES_AUTH_URL: https://auth-tls:8443
       QUALITY_FAVORITES_MATERIAL_URL: https://material-tls:8443
       QUALITY_SEARCH_MATERIAL_URL: https://material-tls:8443
-      QUALITY_MODERATION_ENABLED: 'false'
-      QUALITY_WORKER_ENABLED: 'false'
-      VERIFY_REQUIRED: QUALITY_FAVORITES_AUTH_URL,QUALITY_FAVORITES_MATERIAL_URL,QUALITY_SEARCH_MATERIAL_URL
+      AUTH_INTERNAL_URL: https://auth-tls:8443
+      MATERIAL_INTERNAL_URL: https://material-tls:8443
+      QUALITY_MODERATION_ENABLED: 'true'
+      QUALITY_WORKER_ENABLED: 'true'
+      VERIFY_REQUIRED: QUALITY_FAVORITES_AUTH_URL,QUALITY_FAVORITES_MATERIAL_URL,QUALITY_SEARCH_MATERIAL_URL,AUTH_INTERNAL_URL,MATERIAL_INTERNAL_URL
     secrets: [auth_jwt_public_key]
     depends_on:
       db-quality: {condition: service_healthy}

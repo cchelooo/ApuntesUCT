@@ -138,6 +138,133 @@ function materialFixture(action) {
   });
 }
 
+// Moderated publication (#474): a MODERATOR approves a PENDING_REVIEW material
+// through the Gateway, the Quality worker applies the decision, and the document
+// becomes public (searchable and downloadable) only after APPLIED.
+async function checkModeratedPublication(base) {
+  const moderatorEmail = `smoke-moderator-${randomUUID()}@alu.uct.cl`;
+  const pendingId = randomUUID();
+  const pendingTitle = `Kubero smoke moderation ${pendingId}`;
+  const uploaderId = randomUUID();
+  let moderatorId;
+  try {
+    moderatorId = execFileSync('docker', [...compose, 'exec', '-T', 'auth', 'node', '-e', `
+      const { PrismaClient } = require('.prisma/auth-client');
+      const prisma = new PrismaClient();
+      const email = require('node:fs').readFileSync(0, 'utf8');
+      prisma.user.create({ data: {
+        name: 'Kubero smoke moderator', email, passwordHash: 'unused-smoke-hash', role: 'MODERATOR',
+      } })
+        .then(user => { process.stdout.write(user.id); return prisma.$disconnect(); })
+        .catch(error => { console.error(error.message); process.exitCode = 1; });
+    `], { input: moderatorEmail, stdio: ['pipe', 'pipe', 'pipe'], timeout: 30000 }).toString().trim();
+    assert.ok(moderatorId, 'Moderator user created in Auth');
+
+    execFileSync('docker', [...compose, 'exec', '-T', 'material', 'node', '-e', `
+      const { PrismaClient } = require('.prisma/material-client');
+      const { Client } = require('minio');
+      const { createHash } = require('node:crypto');
+      const prisma = new PrismaClient();
+      const storage = new Client({
+        endPoint: process.env.MINIO_ENDPOINT, port: Number(process.env.MINIO_PORT),
+        useSSL: process.env.MINIO_USE_SSL === 'true',
+        accessKey: process.env.MINIO_ACCESS_KEY, secretKey: process.env.MINIO_SECRET_KEY,
+      });
+      const id = ${JSON.stringify(pendingId)};
+      const key = 'smoke/' + id;
+      const bucket = process.env.MINIO_BUCKET;
+      const body = Buffer.from(${JSON.stringify(content)});
+      (async () => {
+        await storage.putObject(bucket, key, body, body.length, { 'Content-Type': 'application/pdf' });
+        const type = await prisma.materialType.findUniqueOrThrow({ where: { name: 'DOCUMENT' } });
+        await prisma.material.create({ data: {
+          id, uploaderId: ${JSON.stringify(uploaderId)}, subjectId: id, materialTypeId: type.id,
+          title: ${JSON.stringify(pendingTitle)}, academicYear: 2026,
+          versions: { create: {
+            versionNumber: 1, storageKey: key, originalFilename: 'kubero-smoke.pdf',
+            mimeType: 'application/pdf', fileSize: BigInt(body.length),
+            checksum: createHash('sha256').update(body).digest('hex'), createdBy: id,
+          } },
+        } });
+      })().finally(() => prisma.$disconnect()).catch(error => { console.error(error); process.exitCode = 1; });
+    `], { stdio: ['ignore', 'pipe', 'pipe'], timeout: 30000 });
+    // PENDING_REVIEW is not public until the decision is applied.
+    await expectStatus(base, `/api/v1/materials/${pendingId}`, 404);
+
+    const accessToken = execFileSync('docker', [...compose, 'exec', '-T', 'auth', 'node', '-e', `
+      const { sign } = require('jsonwebtoken');
+      const { readFileSync } = require('node:fs');
+      const key = readFileSync(process.env.JWT_PRIVATE_KEY_PATH);
+      process.stdout.write(sign(
+        { email: ${JSON.stringify(moderatorEmail)}, role: 'MODERATOR', tokenVersion: 0 },
+        key,
+        { algorithm: 'RS256', subject: ${JSON.stringify(moderatorId)},
+          issuer: process.env.JWT_ISSUER, audience: process.env.JWT_AUDIENCE, expiresIn: 3600 },
+      ));
+    `], { stdio: ['ignore', 'pipe', 'pipe'], timeout: 30000 }).toString().trim();
+    assert.ok(accessToken, 'Signed MODERATOR access token issued by Auth');
+
+    const accepted = await (await request(base, `/api/v1/quality/moderation/materials/${pendingId}/decisions`, 202, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+        'Idempotency-Key': randomUUID(),
+      },
+      body: JSON.stringify({ action: 'APPROVE', expectedRevision: 1 }),
+    })).json();
+    assert.equal(accepted.state, 'PENDING_APPLICATION');
+
+    const deadline = Date.now() + 30000;
+    let operation;
+    for (;;) {
+      operation = await (await request(base, `/api/v1/quality/moderation/operations/${accepted.id}`, 200, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      })).json();
+      if (operation.state === 'APPLIED' || operation.state === 'FAILED' || Date.now() > deadline) break;
+      await new Promise(resolve => setTimeout(resolve, 1000));
+    }
+    assert.equal(operation.state, 'APPLIED', JSON.stringify(operation));
+    assert.equal(operation.result.status, 'PUBLISHED');
+    assert.equal(operation.result.revision, 2);
+
+    const detail = await (await request(base, `/api/v1/materials/${pendingId}`, 200)).json();
+    assert.equal(detail.status, 'PUBLISHED');
+    const search = await (await request(base, `/api/v1/search?q=${encodeURIComponent(pendingTitle)}`, 200)).json();
+    assert.ok(search.results.some(item => item.id === pendingId), 'Moderated material is searchable once published');
+    const download = await request(base, `/api/v1/materials/${pendingId}/download`, 200);
+    assert.equal(await download.text(), content, 'Moderated material downloads through the Gateway');
+  } finally {
+    execFileSync('docker', [...compose, 'exec', '-T', 'material', 'node', '-e', `
+      const { PrismaClient } = require('.prisma/material-client');
+      const { Client } = require('minio');
+      const prisma = new PrismaClient();
+      const storage = new Client({
+        endPoint: process.env.MINIO_ENDPOINT, port: Number(process.env.MINIO_PORT),
+        useSSL: process.env.MINIO_USE_SSL === 'true',
+        accessKey: process.env.MINIO_ACCESS_KEY, secretKey: process.env.MINIO_SECRET_KEY,
+      });
+      const id = ${JSON.stringify(pendingId)};
+      const key = 'smoke/' + id;
+      const bucket = process.env.MINIO_BUCKET;
+      (async () => {
+        await prisma.materialVersion.deleteMany({ where: { materialId: id } });
+        await prisma.material.deleteMany({ where: { id } });
+        await storage.removeObject(bucket, key);
+      })().finally(() => prisma.$disconnect()).catch(error => { console.error(error.message); process.exitCode = 1; });
+    `], { stdio: ['ignore', 'pipe', 'pipe'], timeout: 30000 });
+    if (moderatorId) {
+      execFileSync('docker', [...compose, 'exec', '-T', 'auth', 'node', '-e', `
+        const { PrismaClient } = require('.prisma/auth-client');
+        const prisma = new PrismaClient();
+        const email = require('node:fs').readFileSync(0, 'utf8');
+        prisma.user.deleteMany({ where: { email } }).finally(() => prisma.$disconnect())
+          .catch(error => { console.error(error.message); process.exitCode = 1; });
+      `], { input: moderatorEmail, stdio: ['pipe', 'pipe', 'pipe'], timeout: 30000 });
+    }
+  }
+}
+
 // Check Quality and its own database from the Gateway container's network.
 execFileSync('docker', [...compose, 'exec', '-T', 'gateway', 'node', '-e', `
   const assert = require('node:assert/strict');
@@ -200,7 +327,8 @@ try {
     assert.match(download.headers.get('content-disposition'), /kubero-smoke.pdf/);
     assert.equal(await download.text(), content, 'Download streams the actual MinIO object');
   }
-  console.log('PASS: Web routes/assets, Gateway, real registration/login and RS256 verification, authenticated Quality favorites over HTTPS upstreams, Catalog, list/search (text and sortBy=rating)/detail/download after PostgreSQL and MinIO recreation, production creation guard.');
+  await checkModeratedPublication(gateway);
+  console.log('PASS: Web routes/assets, Gateway, real registration/login and RS256 verification, moderated publication (approve -> APPLIED -> PUBLISHED), authenticated Quality favorites over HTTPS upstreams, Catalog, list/search (text and sortBy=rating)/detail/download after PostgreSQL and MinIO recreation, production creation guard.');
 } finally {
   materialFixture('cleanup');
 }

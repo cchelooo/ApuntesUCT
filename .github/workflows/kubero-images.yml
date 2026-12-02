@@ -95,6 +95,37 @@ jobs:
             push_image "${target}:sha-${GITHUB_SHA}"
             push_image "${target}:latest"
           done
+      - name: Record deployment
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        shell: bash
+        run: |
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          mkdir -p deploy-record
+          {
+            printf '{\n'
+            printf '  "repository": "%s",\n' "$GITHUB_REPOSITORY"
+            printf '  "commit": "%s",\n' "$GITHUB_SHA"
+            printf '  "branch": "%s",\n' "$GITHUB_REF_NAME"
+            printf '  "run_id": "%s",\n' "$GITHUB_RUN_ID"
+            printf '  "run_number": "%s",\n' "$GITHUB_RUN_NUMBER"
+            printf '  "workflow": "%s",\n' "$GITHUB_WORKFLOW"
+            printf '  "recorded_at": "%s",\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            printf '  "images": [\n'
+            first=1
+            for service in web api-gateway auth-service catalog-service material-service search-service quality-service quality-tls minio; do
+              [ "$first" -eq 1 ] || printf ',\n'
+              first=0
+              printf '    "ghcr.io/%s/apuntesuct-kubero-%s:sha-%s"' "$owner" "$service" "$GITHUB_SHA"
+            done
+            printf '\n  ]\n}\n'
+          } > deploy-record/deployment.json
+          cat deploy-record/deployment.json
+      - name: Upload deployment record
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: deployment-record
+          path: deploy-record/deployment.json
       - name: Remove isolated stack
         if: always()
         run: docker compose -f deploy/kubero/compose.yaml down --volumes --remove-orphans
