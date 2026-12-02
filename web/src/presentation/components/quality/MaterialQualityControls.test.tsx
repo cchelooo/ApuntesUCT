@@ -165,7 +165,7 @@ describe('MaterialQualityControls', () => {
 
   it('conserva la confirmación de mutación mientras sincroniza las consultas', async () => {
     let isFavorite = false;
-    let savedRating: number | null = null;
+    let savedRating: number | null = 3;
     fetchMock.mockImplementation(
       (input: RequestInfo | URL, init?: RequestInit) => {
         const url = new URL(String(input));
@@ -182,15 +182,23 @@ describe('MaterialQualityControls', () => {
         }
         if (url.pathname.endsWith('/ratings/me')) {
           if (method === 'PUT') {
-            savedRating = Number(
+            const submittedRating = Number(
               (JSON.parse(String(init?.body)) as { score: number }).score
             );
+            savedRating = submittedRating;
             return Promise.resolve(
               json(
-                { id: 'rating-1', materialId: MATERIAL_ID, score: savedRating },
+                {
+                  id: 'rating-1',
+                  materialId: MATERIAL_ID,
+                  score: submittedRating,
+                },
                 201
               )
-            );
+            ).then((response) => {
+              savedRating = 3;
+              return response;
+            });
           }
           return Promise.resolve(
             savedRating === null
@@ -214,7 +222,10 @@ describe('MaterialQualityControls', () => {
               { id: 'favorite-1', materialId: MATERIAL_ID, available: true },
               201
             )
-          );
+          ).then((response) => {
+            isFavorite = false;
+            return response;
+          });
         }
         return Promise.resolve(json({}));
       }
@@ -229,15 +240,19 @@ describe('MaterialQualityControls', () => {
     expect(
       await screen.findByText('Material agregado a favoritos.')
     ).toBeInTheDocument();
-    expect(
-      screen.getByRole('button', { name: 'Quitar de favoritos' })
-    ).toHaveAttribute('aria-pressed', 'true');
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Agregar a favoritos' })
+      ).toHaveAttribute('aria-pressed', 'false')
+    );
 
-    await user.click(await screen.findByRole('radio', { name: '4 estrellas' }));
+    await user.click(await screen.findByRole('radio', { name: '5 estrellas' }));
     expect(
       await screen.findByText('Tu calificación fue registrada.')
     ).toBeInTheDocument();
-    expect(screen.getByRole('radio', { name: '4 estrellas' })).toBeChecked();
+    await waitFor(() =>
+      expect(screen.getByRole('radio', { name: '3 estrellas' })).toBeChecked()
+    );
   });
 
   it('presenta carga y permite reintentar lecturas privadas fallidas', async () => {

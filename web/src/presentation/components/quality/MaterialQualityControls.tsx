@@ -101,6 +101,7 @@ export function MaterialQualityControls({
               materialId={materialId}
               accessToken={accessToken}
               initialFavorite={favorite.data ?? false}
+              initialFavoriteVersion={favorite.dataUpdatedAt}
               adapter={adapter}
             />
           ) : favorite.isError ? (
@@ -124,6 +125,7 @@ export function MaterialQualityControls({
               materialId={materialId}
               accessToken={accessToken}
               initialRating={myRating.data ?? undefined}
+              initialRatingVersion={myRating.dataUpdatedAt}
               adapter={adapter}
             />
           ) : myRating.isError ? (
