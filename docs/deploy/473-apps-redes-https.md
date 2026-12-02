@@ -286,9 +286,15 @@ VERIFY_REQUIRED: ...` en lugar de omitirla y devolver PASS.
 
 ```bash
 docker compose --env-file deploy/kubero/.env -f deploy/kubero/compose.yaml up --build --wait
+# Material QA publicado y persistente para verify-public (200 con cero resultados ya no pasa):
+qa=$(docker compose -f deploy/kubero/compose.yaml exec -T -e QA_ACTION=create material node - < deploy/kubero/qa-material.mjs)
+id=$(printf '%s' "$qa" | node -e 'process.stdout.write(JSON.parse(require("node:fs").readFileSync(0,"utf8")).id)')
+query=$(printf '%s' "$qa" | node -e 'process.stdout.write(JSON.parse(require("node:fs").readFileSync(0,"utf8")).token)')
 node deploy/kubero/verify-public.mjs \
   --web http://127.0.0.1:18080 \
   --gateway http://127.0.0.1:13000 \
+  --expect-material-id "$id" \
+  --expect-query "$query" \
   --allow-http
 for service in gateway material search quality; do
   docker compose -f deploy/kubero/compose.yaml exec -T "$service" \
@@ -312,9 +318,9 @@ Registrar sin secretos:
 | Apps actualizadas y réplicas | Pendiente de registrar desde el panel. |
 | Migraciones (Auth/Catalog/Material/Quality) | Pendiente de verificar en el entorno. |
 | Health interno Gateway/Material/Search/Quality | Pendiente de ejecutar `verify-internal.mjs` en los pods. |
-| `verify-public.mjs` | **PASS** con `--private`; borde HTTPS, Gateway, Auth, Catalog, Material, Search (básica y `sortBy=rating`) y Quality. |
-| `verify-internal.mjs` | Pendiente de ejecutar en Gateway, Material, Search y Quality; cada pod debe declarar `VERIFY_REQUIRED`. |
-| Orden por calidad (`sortBy=rating`) | Pendiente de confirmar 200 con resultados después del tag definitivo (requiere `QUALITY_SERVICE_URL` HTTPS en Search). |
+| `verify-public.mjs` | **PASS** con `--private` y `--expect-material-id`; borde HTTPS, Gateway, Auth, Catalog, Material, Search (básica y `sortBy=rating` con el material QA) y Quality. |
+| `verify-internal.mjs` | Pendiente de ejecutar en Gateway, Material, Search y Quality; cada pod declara `VERIFY_REQUIRED` y Search declara `VERIFY_HTTPS_REQUIRED=QUALITY_SERVICE_URL` (http en producción falla). |
+| Orden por calidad (`sortBy=rating`) | Pendiente de confirmar 200 con el material QA tras el tag definitivo (requiere `QUALITY_SERVICE_URL` HTTPS en Search). |
 | Ingress interno `403` | **PASS** para Auth, Catalog, Material, Search y MinIO. |
 | Catalog, Material, Search y Web después de la promoción | **PASS** público; falta repetir después del tag definitivo. |
 | Incidencias y rollback aplicado | Sin incidencias en la verificación pública. |

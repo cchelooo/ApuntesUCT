@@ -2,8 +2,9 @@
 // Se ejecuta dentro de un pod (Gateway, Material, Search o Quality) y usa las
 // variables de entorno reales del servicio para comprobar DNS interno y salud.
 // El pod declara en VERIFY_REQUIRED las conexiones obligatorias; si falta alguna
-// el verificador falla, no la omite. No importa archivos locales: admite
-// `node --input-type=module - < archivo`.
+// el verificador falla, no la omite. VERIFY_HTTPS_REQUIRED declara conexiones que
+// deben usar HTTPS (p. ej. Search -> Quality en producción). No importa archivos
+// locales: admite `node --input-type=module - < archivo`.
 
 import { readFileSync } from 'node:fs';
 import http from 'node:http';
@@ -175,12 +176,28 @@ if (missing.length) {
   );
 }
 
+// VERIFY_HTTPS_REQUIRED declara conexiones que, además de existir, deben usar
+// HTTPS. Search lo usa para QUALITY_SERVICE_URL: el adaptador de Search rechaza
+// http en producción, así que el verificador debe aplicar la misma regla.
+const httpsRequired = new Set(
+  (process.env.VERIFY_HTTPS_REQUIRED ?? '')
+    .split(',')
+    .map((value) => value.trim())
+    .filter(Boolean),
+);
+for (const variable of httpsRequired) {
+  if (!knownVariables.has(variable)) {
+    throw new Error(`VERIFY_HTTPS_REQUIRED incluye una variable desconocida: ${variable}`);
+  }
+}
+
 for (const connection of connections) {
   const raw = process.env[connection.variable];
   if (!raw) continue;
+  const requireHttps = connection.requireHttps === true || httpsRequired.has(connection.variable);
   addJson(
     connection.label,
-    origin(raw, connection.variable, { requireHttps: connection.requireHttps === true }),
+    origin(raw, connection.variable, { requireHttps }),
     connection.path,
     connection.validate,
   );

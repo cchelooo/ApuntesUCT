@@ -220,6 +220,7 @@ services:
       MATERIAL_SERVICE_URL: http://material:3003
       QUALITY_SERVICE_URL: https://quality-tls:8443
       VERIFY_REQUIRED: CATALOG_SERVICE_URL,MATERIAL_SERVICE_URL,QUALITY_SERVICE_URL
+      VERIFY_HTTPS_REQUIRED: QUALITY_SERVICE_URL
     depends_on:
       catalog: {condition: service_healthy}
       material: {condition: service_healthy}

@@ -6,6 +6,8 @@ Opciones:
   --web URL        URL pública de Web (por defecto WEB_URL o https://apuntesuct.inf.uct.cl)
   --gateway URL    URL pública de API Gateway (por defecto GATEWAY_URL o https://apuntesuct-api.inf.uct.cl)
   --private URL    URL pública que debe estar restringida; se puede repetir o separar por comas
+  --expect-material-id ID  Material QA publicado que debe aparecer en la búsqueda y en sortBy=rating (obligatorio)
+  --expect-query TEXT    Consulta de búsqueda básica (por defecto el propio ID)
   --timeout MS     Plazo por solicitud (por defecto 15000)
   --allow-http     Permite HTTP; usar solo en Compose local/CI, nunca para validar producción
   --help           Muestra esta ayuda`;
@@ -35,7 +37,13 @@ function parseArgs(argv) {
       options.privateUrls.push(
         ...value.split(',').map((item) => item.trim()).filter(Boolean),
       );
-    } else if (key === 'web' || key === 'gateway' || key === 'timeout') {
+    } else if (
+      key === 'web' ||
+      key === 'gateway' ||
+      key === 'timeout' ||
+      key === 'expect-material-id' ||
+      key === 'expect-query'
+    ) {
       options[key] = value;
     } else {
       throw new Error(`Opción no reconocida: --${key}`);
@@ -123,6 +131,8 @@ export async function runPublicChecks({
   privateUrls = [],
   timeoutMs = 15000,
   allowHttp = false,
+  expectMaterialId,
+  expectQuery,
 } = {}) {
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
     throw new Error('timeout debe ser un número positivo');
@@ -130,6 +140,12 @@ export async function runPublicChecks({
   const webUrl = normalizeUrl(web, 'Web', allowHttp);
   const gatewayUrl = normalizeUrl(gateway, 'Gateway', allowHttp);
   const privateTargets = privateUrls.map((value) => normalizeUrl(value, 'Servicio privado', allowHttp));
+  if (!expectMaterialId) {
+    throw new Error(
+      'Se requiere --expect-material-id: un PASS con 200 y cero resultados no prueba que Search consulte Quality.',
+    );
+  }
+  const query = expectQuery ?? expectMaterialId;
 
   console.log(`Validando Web: ${webUrl.origin}`);
   console.log(`Validando Gateway: ${gatewayUrl.origin}`);
@@ -186,11 +202,16 @@ export async function runPublicChecks({
     (body) => typeof body.total === 'number' && Array.isArray(body.items),
     timeoutMs,
   );
+  // El material QA conocido debe aparecer: un 200 con cero resultados no prueba
+  // que Search consulte Quality (puede omitir la llamada si no hay candidatos).
   await expectJson(
-    new URL('/api/v1/search?q=kubero-verify', gatewayUrl).href,
+    new URL(`/api/v1/search?q=${encodeURIComponent(query)}`, gatewayUrl).href,
     [200],
     'Gateway -> Search',
-    (body) => typeof body.total === 'number' && Array.isArray(body.results),
+    (body) =>
+      typeof body.total === 'number' &&
+      Array.isArray(body.results) &&
+      body.results.some((item) => item.id === expectMaterialId),
     timeoutMs,
   );
   // El orden por calidad exige QUALITY_SERVICE_URL con HTTPS en Search. Un 400/502/503
@@ -199,7 +220,10 @@ export async function runPublicChecks({
     new URL('/api/v1/search?sortBy=rating', gatewayUrl).href,
     [200],
     'Gateway -> Search (sortBy=rating)',
-    (body) => typeof body.total === 'number' && Array.isArray(body.results),
+    (body) =>
+      typeof body.total === 'number' &&
+      Array.isArray(body.results) &&
+      body.results.some((item) => item.id === expectMaterialId),
     timeoutMs,
   );
 
@@ -230,7 +254,7 @@ export async function runPublicChecks({
     console.log('SKIP servicios internos: no se indicó --private');
   }
 
-  console.log('PASS: borde público HTTPS, Gateway, Auth, Catalog, Search (básica y sortBy=rating) y Quality verificados.');
+  console.log('PASS: borde público HTTPS, Gateway, Auth, Catalog, Search (básica y sortBy=rating con material QA) y Quality verificados.');
 }
 
 async function main() {
@@ -245,6 +269,8 @@ async function main() {
     privateUrls: options.privateUrls,
     timeoutMs: options.timeout ? Number(options.timeout) : undefined,
     allowHttp: options.allowHttp,
+    expectMaterialId: options.expectMaterialId,
+    expectQuery: options.expectQuery,
   });
 }
 

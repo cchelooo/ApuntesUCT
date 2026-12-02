@@ -13,6 +13,7 @@ import { runPublicChecks } from './verify-public.mjs';
 
 const directory = path.dirname(fileURLToPath(import.meta.url));
 const internalScript = path.join(directory, 'verify-internal.mjs');
+const EXPECT_MATERIAL_ID = '11111111-1111-4111-8111-111111111111';
 const opensslAvailable = (() => {
   try {
     execFileSync('openssl', ['version'], { stdio: 'ignore' });
@@ -71,7 +72,7 @@ function publicGatewayHandler(request, response) {
     return json(response, 200, { total: 0, items: [] });
   }
   if (pathname === '/api/v1/search') {
-    return json(response, 200, { total: 0, results: [] });
+    return json(response, 200, { total: 1, results: [{ id: EXPECT_MATERIAL_ID }] });
   }
   if (pathname === '/api/v1/quality/favorites/me') {
     return json(response, 401, { statusCode: 401 });
@@ -108,6 +109,7 @@ test('verify-public valida HTTPS/HTTP, Gateway, Quality e ingress privado', asyn
       gateway: gateway.url,
       privateUrls: [`${restricted.url}/health`],
       allowHttp: true,
+      expectMaterialId: EXPECT_MATERIAL_ID,
     });
   } finally {
     await Promise.all([web.close(), gateway.close(), restricted.close()]);
@@ -136,11 +138,56 @@ test('verify-public falla si un servicio interno responde 200', async () => {
         gateway: gateway.url,
         privateUrls: [`${exposed.url}/health`],
         allowHttp: true,
+        expectMaterialId: EXPECT_MATERIAL_ID,
       }),
       /HTTP 200; esperado 403\/404/,
     );
   } finally {
     await Promise.all([web.close(), gateway.close(), exposed.close()]);
+  }
+});
+
+test('verify-public exige un material QA conocido (--expect-material-id)', async () => {
+  const web = await startServer(publicWebHandler);
+  const gateway = await startServer(publicGatewayHandler);
+  try {
+    await assert.rejects(
+      runPublicChecks({ web: web.url, gateway: gateway.url, allowHttp: true }),
+      /Se requiere --expect-material-id/,
+    );
+  } finally {
+    await Promise.all([web.close(), gateway.close()]);
+  }
+});
+
+test('verify-public falla si la búsqueda no devuelve el material QA', async () => {
+  const web = await startServer(publicWebHandler);
+  const gateway = await startServer((request, response) => {
+    const { pathname } = new URL(request.url, 'http://gateway.test');
+    if (pathname === '/health' || pathname === '/api/v1/health') {
+      return json(response, 200, { status: 'ok', service: 'API Gateway' });
+    }
+    if (pathname === '/api/v1/auth/health') {
+      return json(response, 200, { status: 'ok', service: 'auth-service', database: 'connected' });
+    }
+    if (pathname === '/api/v1/catalog') return json(response, 200, []);
+    if (pathname === '/api/v1/materials') return json(response, 200, { total: 0, items: [] });
+    if (pathname === '/api/v1/search') return json(response, 200, { total: 0, results: [] });
+    if (pathname === '/api/v1/quality/favorites/me') return json(response, 401, { statusCode: 401 });
+    return json(response, 404, { statusCode: 404 });
+  });
+  try {
+    await assert.rejects(
+      runPublicChecks({
+        web: web.url,
+        gateway: gateway.url,
+        allowHttp: true,
+        expectMaterialId: EXPECT_MATERIAL_ID,
+      }),
+      /Gateway -> Search: cuerpo inesperado/,
+    );
+  } finally {
+    await Promise.all([web.close(), gateway.close()]);
   }
 });
 
@@ -283,4 +330,24 @@ test('verify-internal exige VERIFY_REQUIRED y rechaza variables desconocidas', a
   });
   assert.equal(unknown.code, 1);
   assert.match(unknown.stderr, /variable desconocida: UNKNOWN_SERVICE_URL/);
+});
+
+test('verify-internal exige HTTPS para conexiones declaradas en VERIFY_HTTPS_REQUIRED', async () => {
+  // Search en producción apunta Quality por HTTP: el adaptador lo rechaza, el verificador también.
+  const result = await runInternal({
+    NODE_ENV: 'production',
+    QUALITY_SERVICE_URL: 'http://127.0.0.1:1',
+    VERIFY_REQUIRED: 'QUALITY_SERVICE_URL',
+    VERIFY_HTTPS_REQUIRED: 'QUALITY_SERVICE_URL',
+  });
+  assert.equal(result.code, 1);
+  assert.match(result.stderr, /QUALITY_SERVICE_URL: se requiere HTTPS/);
+
+  const unknown = await runInternal({
+    QUALITY_SERVICE_URL: 'https://127.0.0.1:1',
+    VERIFY_REQUIRED: 'QUALITY_SERVICE_URL',
+    VERIFY_HTTPS_REQUIRED: 'UNKNOWN_SERVICE_URL',
+  });
+  assert.equal(unknown.code, 1);
+  assert.match(unknown.stderr, /VERIFY_HTTPS_REQUIRED incluye una variable desconocida: UNKNOWN_SERVICE_URL/);
 });

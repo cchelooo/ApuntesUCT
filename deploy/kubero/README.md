@@ -353,6 +353,7 @@ El procedimiento completo está en el
 node deploy/kubero/verify-public.mjs \
   --web https://apuntesuct.inf.uct.cl \
   --gateway https://apuntesuct-api.inf.uct.cl \
+  --expect-material-id <UUID_DEL_MATERIAL_QA_PUBLICADO> \
   --private https://auth-apuntesuct.inf.uct.cl/api/v1/health \
   --private https://catalog-apuntesuct.inf.uct.cl/health \
   --private https://material-apuntesuct.inf.uct.cl/api/v1/health \
@@ -363,8 +364,14 @@ kubectl -n <namespace> exec -i <gateway-pod> -- \
   node --input-type=module - < deploy/kubero/verify-internal.mjs
 ```
 
+`--expect-material-id` es obligatorio: la prueba pública exige que ese material QA
+aparezca en la búsqueda básica y en `sortBy=rating`; un 200 con cero resultados
+falla (Search podría estar omitiendo la llamada a Quality).
+
 Repetir la comprobación interna en pods de `material`, `search` y `quality` para
 cubrir MinIO, los proxies TLS de Quality y el enlace Search → Quality por HTTPS.
+El pod de Search declara `VERIFY_HTTPS_REQUIRED=QUALITY_SERVICE_URL`: si Quality se
+configura con HTTP en producción, el verificador falla (igual que el adaptador).
 No usar `localhost` ni abrir dominios públicos para hacer pasar la verificación.
 
 ### Datos y actualización
