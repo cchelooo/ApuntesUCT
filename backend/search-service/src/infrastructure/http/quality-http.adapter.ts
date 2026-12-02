@@ -37,27 +37,55 @@ export class QualityHttpAdapter extends QualityPort {
       (process.env.NODE_ENV === 'production' && origin.protocol !== 'https:')
     )
       unavailable();
-    let response: Response;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
+
+    let text = '';
+
     try {
-      response = await fetch(`${origin.origin}/api/v1/quality/search/signals`, {
-        redirect: 'error',
-        headers: { accept: 'application/json' },
-        signal: AbortSignal.timeout(10000),
-      });
-    } catch {
-      unavailable();
-    }
-    if (response.status !== 200) {
-      await response.body?.cancel().catch(() => undefined);
-      if (response.status === 502) invalid();
-      if (response.status >= 500) unavailable();
-      invalid();
-    }
-    let text: string;
-    try {
-      text = await response.text();
-    } catch {
-      unavailable();
+      let response: Response;
+
+      try {
+        response = await fetch(`${origin.origin}/api/v1/quality/search/signals`, {
+          redirect: 'error',
+          headers: { accept: 'application/json' },
+          signal: controller.signal,
+        });
+      } catch {
+        unavailable();
+      }
+
+      if (response.status !== 200) {
+        await response.body?.cancel().catch(() => undefined);
+
+        if (response.status === 502) invalid();
+        if (response.status >= 500) unavailable();
+
+        invalid();
+      }
+
+      try {
+        controller.signal.throwIfAborted();
+
+        if (response.body) {
+          const decoder = new TextDecoder();
+
+          await response.body.pipeTo(
+            new WritableStream({
+              write(chunk) {
+                text += decoder.decode(chunk, { stream: true });
+              },
+            }),
+            { signal: controller.signal },
+          );
+
+          text += decoder.decode();
+        }
+      } catch {
+        unavailable();
+      }
+    } finally {
+      clearTimeout(timer);
     }
     let data: unknown;
     try {
