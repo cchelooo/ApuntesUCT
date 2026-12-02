@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 // Se ejecuta dentro de un pod (Gateway, Material, Search o Quality) y usa las
 // variables de entorno reales del servicio para comprobar DNS interno y salud.
-// No importa archivos locales: admite `node --input-type=module - < archivo`.
+// El pod declara en VERIFY_REQUIRED las conexiones obligatorias; si falta alguna
+// el verificador falla, no la omite. No importa archivos locales: admite
+// `node --input-type=module - < archivo`.
 
 import { readFileSync } from 'node:fs';
 import http from 'node:http';
@@ -85,80 +87,102 @@ function addText(label, base, path, predicate) {
 const service = (name) => (body) =>
   body.status === 'ok' && body.service === name;
 
-if (process.env.AUTH_SERVICE_URL) {
-  addJson(
-    'Auth',
-    origin(process.env.AUTH_SERVICE_URL, 'AUTH_SERVICE_URL'),
-    '/api/v1/health',
-    (body) => service('auth-service')(body) && body.database === 'connected',
+// Cada conexión que este verificador sabe comprobar. `variable` es la variable
+// de entorno que declara el destino y `path`/`validate` describen la sonda.
+// El pod declara en VERIFY_REQUIRED cuáles de estas conexiones son obligatorias;
+// si falta alguna, el verificador falla en lugar de omitirla y dar PASS.
+const connections = [
+  {
+    variable: 'AUTH_SERVICE_URL',
+    label: 'Auth',
+    path: '/api/v1/health',
+    validate: (body) => service('auth-service')(body) && body.database === 'connected',
+  },
+  {
+    variable: 'CATALOG_SERVICE_URL',
+    label: 'Catalog',
+    path: '/health',
+    validate: service('catalog-service'),
+  },
+  {
+    variable: 'MATERIAL_SERVICE_URL',
+    label: 'Material',
+    path: '/api/v1/health',
+    validate: service('material-service'),
+  },
+  {
+    variable: 'SEARCH_SERVICE_URL',
+    label: 'Search',
+    path: '/api/v1/health',
+    validate: (body) => body.status === 'ok',
+  },
+  {
+    variable: 'QUALITY_SERVICE_URL',
+    label: 'Quality',
+    path: '/health',
+    validate: (body) => service('quality-service')(body) && body.database === 'up',
+  },
+  ...[
+    'AUTH_INTERNAL_URL',
+    'QUALITY_FAVORITES_AUTH_URL',
+    'QUALITY_REPORTS_AUTH_URL',
+    'QUALITY_RATINGS_AUTH_URL',
+  ].map((variable) => ({
+    variable,
+    label: `Auth TLS (${variable})`,
+    path: '/api/v1/health',
+    requireHttps: true,
+    validate: (body) => service('auth-service')(body) && body.database === 'connected',
+  })),
+  ...[
+    'MATERIAL_INTERNAL_URL',
+    'QUALITY_FAVORITES_MATERIAL_URL',
+    'QUALITY_REPORTS_MATERIAL_URL',
+    'QUALITY_RATINGS_MATERIAL_URL',
+    'QUALITY_REPUTATION_MATERIAL_URL',
+  ].map((variable) => ({
+    variable,
+    label: `Material TLS (${variable})`,
+    path: '/api/v1/health',
+    requireHttps: true,
+    validate: service('material-service'),
+  })),
+];
+
+const knownVariables = new Set(connections.map((connection) => connection.variable));
+knownVariables.add('MINIO_ENDPOINT');
+
+const required = (process.env.VERIFY_REQUIRED ?? '')
+  .split(',')
+  .map((value) => value.trim())
+  .filter(Boolean);
+if (required.length === 0) {
+  throw new Error(
+    'VERIFY_REQUIRED debe declarar las conexiones obligatorias del pod (por ejemplo VERIFY_REQUIRED=AUTH_SERVICE_URL,QUALITY_SERVICE_URL).',
   );
 }
-if (process.env.CATALOG_SERVICE_URL) {
-  addJson(
-    'Catalog',
-    origin(process.env.CATALOG_SERVICE_URL, 'CATALOG_SERVICE_URL'),
-    '/health',
-    service('catalog-service'),
-  );
+const missing = [];
+for (const variable of required) {
+  if (!knownVariables.has(variable)) {
+    throw new Error(`VERIFY_REQUIRED incluye una variable desconocida: ${variable}`);
+  }
+  if (!process.env[variable]) missing.push(variable);
 }
-if (process.env.MATERIAL_SERVICE_URL) {
-  addJson(
-    'Material',
-    origin(process.env.MATERIAL_SERVICE_URL, 'MATERIAL_SERVICE_URL'),
-    '/api/v1/health',
-    service('material-service'),
-  );
-}
-if (process.env.SEARCH_SERVICE_URL) {
-  addJson(
-    'Search',
-    origin(process.env.SEARCH_SERVICE_URL, 'SEARCH_SERVICE_URL'),
-    '/api/v1/health',
-    (body) => body.status === 'ok',
-  );
-}
-if (process.env.QUALITY_SERVICE_URL) {
-  addJson(
-    'Quality',
-    origin(process.env.QUALITY_SERVICE_URL, 'QUALITY_SERVICE_URL'),
-    '/health',
-    (body) => service('quality-service')(body) && body.database === 'up',
+if (missing.length) {
+  throw new Error(
+    `Faltan conexiones obligatorias declaradas en VERIFY_REQUIRED: ${missing.join(', ')}`,
   );
 }
 
-const authTlsVariables = [
-  'AUTH_INTERNAL_URL',
-  'QUALITY_FAVORITES_AUTH_URL',
-  'QUALITY_REPORTS_AUTH_URL',
-  'QUALITY_RATINGS_AUTH_URL',
-];
-for (const variable of authTlsVariables) {
-  if (process.env[variable]) {
-    addJson(
-      `Auth TLS (${variable})`,
-      origin(process.env[variable], variable, { requireHttps: true }),
-      '/api/v1/health',
-      (body) => service('auth-service')(body) && body.database === 'connected',
-    );
-  }
-}
-
-const materialTlsVariables = [
-  'MATERIAL_INTERNAL_URL',
-  'QUALITY_FAVORITES_MATERIAL_URL',
-  'QUALITY_REPORTS_MATERIAL_URL',
-  'QUALITY_RATINGS_MATERIAL_URL',
-  'QUALITY_REPUTATION_MATERIAL_URL',
-];
-for (const variable of materialTlsVariables) {
-  if (process.env[variable]) {
-    addJson(
-      `Material TLS (${variable})`,
-      origin(process.env[variable], variable, { requireHttps: true }),
-      '/api/v1/health',
-      service('material-service'),
-    );
-  }
+for (const connection of connections) {
+  const raw = process.env[connection.variable];
+  if (!raw) continue;
+  addJson(
+    connection.label,
+    origin(raw, connection.variable, { requireHttps: connection.requireHttps === true }),
+    connection.path,
+    connection.validate,
+  );
 }
 
 if (process.env.MINIO_ENDPOINT) {
@@ -175,7 +199,7 @@ if (process.env.MINIO_ENDPOINT) {
 
 if (checks.length === 0) {
   throw new Error(
-    'No hay variables de red interna para verificar. Ejecuta este script dentro de Gateway, Material, Search o Quality.',
+    'No hay destinos que verificar. Revisa VERIFY_REQUIRED y las variables de red interna del pod.',
   );
 }
 

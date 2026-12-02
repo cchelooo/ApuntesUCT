@@ -47,13 +47,15 @@ key_dir=$(mktemp -d "$HOME/apuntesuct-kubero-467.XXXXXX")
     printf '\n'
   } > "$key_dir/auth.env"
 )
-sh deploy/kubero/quality-tls-keys.sh "$key_dir" auth-tls-kuberoapp material-tls-kuberoapp
+sh deploy/kubero/quality-tls-keys.sh "$key_dir" auth-tls-kuberoapp material-tls-kuberoapp quality-tls-kuberoapp
 ```
 
-`auth.env` se carga únicamente en Auth. Los archivos `auth-tls.env` y
-`material-tls.env` van en sus respectivos proxies. `quality.env` contiene
-solo la CA pública de Quality. Mantener la clave privada de Auth entre
-redespliegues. Los certificados internos caducan a los 90 días por defecto.
+`auth.env` se carga únicamente en Auth. Los archivos `auth-tls.env`,
+`material-tls.env` y `quality-tls.env` van en sus respectivos proxies.
+`internal-ca.env` contiene solo la CA pública interna; la consumen Quality
+(proxies salientes) y Search (orden por calidad por HTTPS). Mantener la clave
+privada de Auth entre redespliegues. Los certificados internos caducan a los 90
+días por defecto.
 
 ## Configuración de la promoción
 
@@ -64,17 +66,18 @@ redespliegues. Los certificados internos caducan a los 90 días por defecto.
    `JWT_AUDIENCE`. Configurar `JWT_ACCESS_PUBLIC_KEY` con el PEM público de Auth
    en Gateway, Catalog, Material y Quality, junto al mismo emisor y audiencia.
    La clave pública admite saltos reales o `\n`.
-3. Crear `auth-tls` y `material-tls` en la misma fase. Ambas apps usan
-   `ghcr.io/cchelooo/apuntesuct-kubero-quality-tls`, puerto de contenedor `8443`
-   y UID/GID `101`. Cargar su propio archivo de variables de TLS y agregar
-   `TLS_UPSTREAM=http://auth-kuberoapp` o `http://material-kuberoapp`, según
-   corresponda. Restringir el ingress de cada proxy con `127.0.0.1/32` cuando
-   Kubero exija dominio. Desactivar sus healthchecks HTTP del panel y comprobar
+3. Crear `auth-tls`, `material-tls` y `quality-tls` en la misma fase. Las tres
+   apps usan `ghcr.io/cchelooo/apuntesuct-kubero-quality-tls`, puerto de
+   contenedor `8443` y UID/GID `101`. Cargar su propio archivo de variables de
+   TLS y agregar `TLS_UPSTREAM=http://auth-kuberoapp`,
+   `http://material-kuberoapp` o `http://quality-kuberoapp`, según corresponda.
+   Restringir el ingress de cada proxy con `127.0.0.1/32` cuando Kubero exija
+   dominio. Desactivar sus healthchecks HTTP del panel y comprobar
    `GET /tls-health` por HTTPS desde la red del pipeline.
 4. Crear `quality` con `ghcr.io/cchelooo/apuntesuct-kubero-quality-service`,
    puerto `3004`, una réplica, health `/health` y PostgreSQL persistente propio
    con base `quality_db`. Configurar `DATABASE_URL` con el host del complemento.
-   Cargar `QUALITY_TLS_CA_B64` de `quality.env`, además de estos orígenes sin
+   Cargar `QUALITY_TLS_CA_B64` de `internal-ca.env`, además de estos orígenes sin
    prefijos API. El servicio TCP interno de Kubero expone el puerto `80`
    aunque cada proxy escuche en `8443`.
 

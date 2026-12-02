@@ -55,6 +55,7 @@ la [evidencia](#evidencia-para-cerrar-473).
 | `search` | `apuntesuct-kubero-search-service` | 3005 | `/api/v1/health` | Solo red interna. |
 | `auth-tls` | `apuntesuct-kubero-quality-tls` | 8443 | `/tls-health` | Solo red interna; el Service de Kubero usa 80. |
 | `material-tls` | `apuntesuct-kubero-quality-tls` | 8443 | `/tls-health` | Solo red interna; el Service de Kubero usa 80. |
+| `quality-tls` | `apuntesuct-kubero-quality-tls` | 8443 | `/tls-health` | Solo red interna; el Service de Kubero usa 80. Lo consume Search para el orden por calidad. |
 | `minio` | `apuntesuct-kubero-minio` | 9000 | `/minio/health/live` | Solo red interna; API S3 restringida. |
 
 Todas las apps pertenecen al mismo pipeline y a la misma fase
@@ -79,9 +80,17 @@ PostgreSQL sí usan 5432.
 | Material | MinIO | `MINIO_ENDPOINT=minio-kuberoapp`, `MINIO_PORT=80`, `MINIO_USE_SSL=false` |
 | Search | Catalog | `CATALOG_SERVICE_URL=http://catalog-kuberoapp` |
 | Search | Material | `MATERIAL_SERVICE_URL=http://material-kuberoapp` |
+| Search | Quality TLS | `QUALITY_SERVICE_URL=https://quality-tls-kuberoapp:80` |
 | Quality | Auth TLS | `https://auth-tls-kuberoapp:80` |
 | Quality | Material TLS | `https://material-tls-kuberoapp:80` |
 | Web | Gateway | `GATEWAY_UPSTREAM=http://gateway-kuberoapp` |
+
+El orden por calidad de Search (`sortBy=rating|verified|reputation`) exige
+`QUALITY_SERVICE_URL` con **HTTPS**: en producción el adaptador de Search rechaza
+una URL `http`. Apuntar al proxy `quality-tls` y cargar la CA interna en
+`QUALITY_TLS_CA_B64` (el entrypoint la expone como `NODE_EXTRA_CA_CERTS`). Quality
+usa la misma CA para sus proxies salientes. Los tres proxies (`auth-tls`,
+`material-tls`, `quality-tls`) comparten la imagen `quality-tls`.
 
 Quality debe conservar su CA interna en `QUALITY_TLS_CA_B64` y el mismo par de
 claves de Auth en `JWT_ACCESS_PUBLIC_KEY` o en el archivo montado equivalente.
@@ -177,6 +186,12 @@ MINIO_BUCKET=materials
 MINIO_ACCESS_KEY=CLAVE_DEL_USUARIO_DE_SERVICIO
 MINIO_SECRET_KEY=SECRETO_DEL_USUARIO_DE_SERVICIO
 MATERIAL_LOCAL_AUTHOR_ENABLED=false
+VERIFY_REQUIRED=CATALOG_SERVICE_URL,MINIO_ENDPOINT
+
+# Search
+QUALITY_SERVICE_URL=https://quality-tls-kuberoapp:80
+QUALITY_TLS_CA_B64=CA_INTERNA_EN_BASE64
+VERIFY_REQUIRED=CATALOG_SERVICE_URL,MATERIAL_SERVICE_URL,QUALITY_SERVICE_URL
 
 # Quality
 DATABASE_URL=postgresql://USUARIO:CLAVE_CODIFICADA@quality-postgres:5432/quality_db?schema=public
@@ -187,7 +202,20 @@ QUALITY_FAVORITES_AUTH_URL=https://auth-tls-kuberoapp:80
 QUALITY_FAVORITES_MATERIAL_URL=https://material-tls-kuberoapp:80
 QUALITY_MODERATION_ENABLED=true
 QUALITY_WORKER_ENABLED=true
+VERIFY_REQUIRED=QUALITY_FAVORITES_AUTH_URL,QUALITY_FAVORITES_MATERIAL_URL
+
+# Gateway
+VERIFY_REQUIRED=AUTH_SERVICE_URL,CATALOG_SERVICE_URL,MATERIAL_SERVICE_URL,SEARCH_SERVICE_URL,QUALITY_SERVICE_URL
 ```
+
+`VERIFY_REQUIRED` declara, por pod, las conexiones que `verify-internal.mjs` debe
+comprobar; si falta cualquiera, el verificador falla (no la omite). Cada app
+incluye además las variables de la tabla de red interna que le corresponden.
+
+Los proxies TLS (`auth-tls`, `material-tls`, `quality-tls`) se despliegan con la
+imagen `quality-tls`, `TLS_UPSTREAM` apuntando al servicio real por HTTP y su par
+`TLS_CERT_B64`/`TLS_KEY_B64` firmado por la CA interna. El proxy `quality-tls`
+usa `TLS_UPSTREAM=http://quality-kuberoapp`.
 
 Gateway, Catalog, Material y Quality comparten la clave pública de Auth y el
 mismo `JWT_ISSUER`/`JWT_AUDIENCE`. Las claves privadas y las contraseñas se
@@ -239,13 +267,17 @@ No cambiar las URLs internas a `localhost` para hacer pasar la prueba.
 
 Al comprobar los proxies HTTPS, el verificador carga la CA interna desde
 `QUALITY_TLS_CA_B64` (o desde el archivo de `NODE_EXTRA_CA_CERTS`) porque
-`kubectl exec` no hereda el `export` que hace el entrypoint de Quality. La
-validación sigue exigiendo que el certificado esté firmado por esa CA y que el
-nombre del Service coincida; no desactiva la verificación TLS.
+`kubectl exec` no hereda el `export` que hace el entrypoint. La validación sigue
+exigiendo que el certificado esté firmado por esa CA y que el nombre del Service
+coincida; no desactiva la verificación TLS.
+
+Cada pod declara en `VERIFY_REQUIRED` las conexiones obligatorias. Si una falta,
+`verify-internal.mjs` falla con `Faltan conexiones obligatorias declaradas en
+VERIFY_REQUIRED: ...` en lugar de omitirla y devolver PASS.
 
 - Gateway comprueba Auth, Catalog, Material, Search y Quality.
 - Material comprueba Catalog y MinIO.
-- Search comprueba Catalog y Material.
+- Search comprueba Catalog, Material y Quality (por HTTPS, para el orden por calidad).
 - Quality comprueba los proxies HTTPS de Auth y Material con su CA interna.
 
 ### En Compose local/CI
@@ -278,8 +310,9 @@ Registrar sin secretos:
 | Apps actualizadas y réplicas | Pendiente de registrar desde el panel. |
 | Migraciones (Auth/Catalog/Material/Quality) | Pendiente de verificar en el entorno. |
 | Health interno Gateway/Material/Search/Quality | Pendiente de ejecutar `verify-internal.mjs` en los pods. |
-| `verify-public.mjs` | **PASS** con `--private`; borde HTTPS, Gateway, Auth, Catalog, Material, Search y Quality. |
-| `verify-internal.mjs` | Pendiente de ejecutar en Gateway, Material, Search y Quality. |
+| `verify-public.mjs` | **PASS** con `--private`; borde HTTPS, Gateway, Auth, Catalog, Material, Search (básica y `sortBy=rating`) y Quality. |
+| `verify-internal.mjs` | Pendiente de ejecutar en Gateway, Material, Search y Quality; cada pod debe declarar `VERIFY_REQUIRED`. |
+| Orden por calidad (`sortBy=rating`) | Pendiente de confirmar 200 con resultados después del tag definitivo (requiere `QUALITY_SERVICE_URL` HTTPS en Search). |
 | Ingress interno `403` | **PASS** para Auth, Catalog, Material, Search y MinIO. |
 | Catalog, Material, Search y Web después de la promoción | **PASS** público; falta repetir después del tag definitivo. |
 | Incidencias y rollback aplicado | Sin incidencias en la verificación pública. |

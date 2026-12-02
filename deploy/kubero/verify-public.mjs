@@ -193,6 +193,15 @@ export async function runPublicChecks({
     (body) => typeof body.total === 'number' && Array.isArray(body.results),
     timeoutMs,
   );
+  // El orden por calidad exige QUALITY_SERVICE_URL con HTTPS en Search. Un 400/502/503
+  // significa que Search no alcanza Quality o que la URL no es HTTPS en producción.
+  await expectJson(
+    new URL('/api/v1/search?sortBy=rating', gatewayUrl).href,
+    [200],
+    'Gateway -> Search (sortBy=rating)',
+    (body) => typeof body.total === 'number' && Array.isArray(body.results),
+    timeoutMs,
+  );
 
   // Sin token, Quality debe responder 401. Un 404 significa que falta el proxy
   // y un 502 que Gateway no alcanza Quality.
@@ -221,7 +230,7 @@ export async function runPublicChecks({
     console.log('SKIP servicios internos: no se indicó --private');
   }
 
-  console.log('PASS: borde público HTTPS, Gateway, Auth, Catalog, Search y Quality verificados.');
+  console.log('PASS: borde público HTTPS, Gateway, Auth, Catalog, Search (básica y sortBy=rating) y Quality verificados.');
 }
 
 async function main() {

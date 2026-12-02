@@ -81,8 +81,10 @@ function publicGatewayHandler(request, response) {
 
 async function runInternal(env) {
   const source = await readFile(internalScript, 'utf8');
+  const baseEnv = { ...process.env };
+  delete baseEnv.VERIFY_REQUIRED;
   const child = spawn(process.execPath, ['--input-type=module', '-'], {
-    env: { ...process.env, ...env, VERIFY_TIMEOUT_MS: '5000' },
+    env: { ...baseEnv, ...env, VERIFY_TIMEOUT_MS: '5000' },
     stdio: ['pipe', 'pipe', 'pipe'],
   });
   let stdout = '';
@@ -170,6 +172,7 @@ test('verify-internal comprueba los destinos de Gateway, Material, Search y Qual
       MINIO_ENDPOINT: minioUrl.hostname,
       MINIO_PORT: minioUrl.port,
       MINIO_USE_SSL: 'false',
+      VERIFY_REQUIRED: 'AUTH_SERVICE_URL,CATALOG_SERVICE_URL,MATERIAL_SERVICE_URL,SEARCH_SERVICE_URL,QUALITY_SERVICE_URL,MINIO_ENDPOINT',
     });
     assert.equal(result.code, 0, result.stderr);
     assert.match(result.stdout, /PASS Auth/);
@@ -208,6 +211,7 @@ test('verify-internal usa la CA interna para los proxies HTTPS de Quality', { sk
     const trusted = await runInternal({
       QUALITY_FAVORITES_AUTH_URL: url,
       QUALITY_TLS_CA_B64: ca,
+      VERIFY_REQUIRED: 'QUALITY_FAVORITES_AUTH_URL',
     });
     assert.equal(trusted.code, 0, trusted.stderr);
     assert.match(trusted.stdout, /PASS Auth TLS \(QUALITY_FAVORITES_AUTH_URL\)/);
@@ -217,6 +221,7 @@ test('verify-internal usa la CA interna para los proxies HTTPS de Quality', { sk
       QUALITY_FAVORITES_AUTH_URL: url,
       QUALITY_TLS_CA_B64: '',
       NODE_EXTRA_CA_CERTS: '',
+      VERIFY_REQUIRED: 'QUALITY_FAVORITES_AUTH_URL',
     });
     assert.equal(untrusted.code, 1);
     assert.match(untrusted.stderr, /Auth TLS \(QUALITY_FAVORITES_AUTH_URL\): fallo de transporte/);
@@ -240,10 +245,42 @@ test('verify-internal falla cuando un health interno no responde 200', async () 
     const result = await runInternal({
       AUTH_SERVICE_URL: auth.url,
       QUALITY_SERVICE_URL: quality.url,
+      VERIFY_REQUIRED: 'AUTH_SERVICE_URL,QUALITY_SERVICE_URL',
     });
     assert.equal(result.code, 1);
     assert.match(result.stderr, /Quality: HTTP 503/);
   } finally {
     await Promise.all([auth.close(), quality.close()]);
   }
+});
+
+test('verify-internal falla si falta una conexión declarada en VERIFY_REQUIRED', async () => {
+  const auth = await startServer((_request, response) => json(response, 200, {
+    status: 'ok', service: 'auth-service', database: 'connected',
+  }));
+  try {
+    // Auth está disponible, pero Quality falta: el verificador debe fallar, no dar PASS.
+    const result = await runInternal({
+      AUTH_SERVICE_URL: auth.url,
+      VERIFY_REQUIRED: 'AUTH_SERVICE_URL,QUALITY_SERVICE_URL',
+    });
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /Faltan conexiones obligatorias declaradas en VERIFY_REQUIRED: QUALITY_SERVICE_URL/);
+    assert.doesNotMatch(result.stdout, /PASS Auth/);
+  } finally {
+    await auth.close();
+  }
+});
+
+test('verify-internal exige VERIFY_REQUIRED y rechaza variables desconocidas', async () => {
+  const withoutDeclaration = await runInternal({ AUTH_SERVICE_URL: 'http://127.0.0.1:1' });
+  assert.equal(withoutDeclaration.code, 1);
+  assert.match(withoutDeclaration.stderr, /VERIFY_REQUIRED debe declarar/);
+
+  const unknown = await runInternal({
+    AUTH_SERVICE_URL: 'http://127.0.0.1:1',
+    VERIFY_REQUIRED: 'AUTH_SERVICE_URL,UNKNOWN_SERVICE_URL',
+  });
+  assert.equal(unknown.code, 1);
+  assert.match(unknown.stderr, /variable desconocida: UNKNOWN_SERVICE_URL/);
 });

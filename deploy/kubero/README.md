@@ -60,9 +60,12 @@ done
 node deploy/kubero/smoke.mjs
 ```
 
-La verificación #473 comprueba el borde público, el DNS interno de Gateway,
-Material, Search y Quality, y los proxies TLS de Auth/Material. El smoke conserva
-las pruebas funcionales de Auth, Quality, Material y recuperación.
+La verificación #473 comprueba el borde público (incluido `sortBy=rating`), el DNS
+interno de Gateway, Material, Search y Quality, los proxies TLS de Auth/Material y
+el enlace Search → Quality por HTTPS. Cada pod declara en `VERIFY_REQUIRED` las
+conexiones obligatorias: si falta una, `verify-internal.mjs` falla en vez de
+omitirla y dar PASS. El smoke conserva las pruebas funcionales de Auth, Quality,
+Material y recuperación.
 
 Web: `http://localhost:18080`. Gateway para Mobile local:
 `http://localhost:13000/api/v1` (Android Emulator: `http://10.0.2.2:13000/api/v1`).
@@ -272,6 +275,7 @@ MINIO_BUCKET=materials
 MINIO_ACCESS_KEY=CLAVE_DEL_USUARIO_DE_SERVICIO
 MINIO_SECRET_KEY=SECRETO_DEL_USUARIO_DE_SERVICIO
 MATERIAL_LOCAL_AUTHOR_ENABLED=false
+VERIFY_REQUIRED=CATALOG_SERVICE_URL,MINIO_ENDPOINT
 ```
 
 **Search** (orígenes sin `/api/v1`):
@@ -279,7 +283,16 @@ MATERIAL_LOCAL_AUTHOR_ENABLED=false
 ```dotenv
 CATALOG_SERVICE_URL=http://catalog-kuberoapp
 MATERIAL_SERVICE_URL=http://material-kuberoapp
+QUALITY_SERVICE_URL=https://quality-tls-kuberoapp:80
+VERIFY_REQUIRED=CATALOG_SERVICE_URL,MATERIAL_SERVICE_URL,QUALITY_SERVICE_URL
 ```
+
+El orden por calidad (`sortBy=rating|verified|reputation`) exige que Search
+alcance Quality por **HTTPS**: en producción el adaptador rechaza una URL `http`.
+Apuntar `QUALITY_SERVICE_URL` al proxy TLS interno `quality-tls` (con el mismo
+certificado y CA que los proxies de Auth/Material) y cargar la CA interna en
+`QUALITY_TLS_CA_B64`; el entrypoint la expone como `NODE_EXTRA_CA_CERTS`. Search
+no necesita su propia DB.
 
 **Gateway** (orígenes sin `/api/v1`):
 
@@ -289,6 +302,7 @@ CATALOG_SERVICE_URL=http://catalog-kuberoapp
 MATERIAL_SERVICE_URL=http://material-kuberoapp
 SEARCH_SERVICE_URL=http://search-kuberoapp
 QUALITY_SERVICE_URL=http://quality-kuberoapp
+VERIFY_REQUIRED=AUTH_SERVICE_URL,CATALOG_SERVICE_URL,MATERIAL_SERVICE_URL,SEARCH_SERVICE_URL,QUALITY_SERVICE_URL
 ```
 
 Los enlaces del índice Swagger conservan sus valores locales por defecto. Para
@@ -348,8 +362,8 @@ kubectl -n <namespace> exec -i <gateway-pod> -- \
 ```
 
 Repetir la comprobación interna en pods de `material`, `search` y `quality` para
-cubrir MinIO y los proxies TLS de Quality. No usar `localhost` ni abrir dominios
-públicos para hacer pasar la verificación.
+cubrir MinIO, los proxies TLS de Quality y el enlace Search → Quality por HTTPS.
+No usar `localhost` ni abrir dominios públicos para hacer pasar la verificación.
 
 ### Datos y actualización
 

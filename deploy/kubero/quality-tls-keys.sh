@@ -4,10 +4,11 @@ set -eu
 key_dir=${1:?Indica un directorio temporal privado fuera del repositorio}
 auth_dns=${2:?Indica el DNS interno del proxy de Auth}
 material_dns=${3:?Indica el DNS interno del proxy de Material}
-cert_days=${4:-90}
+quality_dns=${4:?Indica el DNS interno del proxy de Quality}
+cert_days=${5:-90}
 umask 077
 
-for dns in "$auth_dns" "$material_dns"; do
+for dns in "$auth_dns" "$material_dns" "$quality_dns"; do
   case "$dns" in
     ''|*[!a-zA-Z0-9.-]*) echo 'Nombre DNS no válido' >&2; exit 1 ;;
   esac
@@ -46,8 +47,11 @@ EOF
 
 issue_cert auth-tls "$auth_dns"
 issue_cert material-tls "$material_dns"
+issue_cert quality-tls "$quality_dns"
+# La CA interna la consumen Quality (proxies TLS salientes) y Search (orden por
+# calidad por HTTPS). Se comparte en un único archivo para no duplicarla.
 {
   printf 'QUALITY_TLS_CA_B64='
   base64 < "$key_dir/ca.crt" | tr -d '\r\n'
   printf '\n'
-} > "$key_dir/quality.env"
+} > "$key_dir/internal-ca.env"

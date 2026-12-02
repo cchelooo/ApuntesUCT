@@ -19,4 +19,4 @@ chmod 0444 "$key_dir/public.pem"
   printf '\n'
 } > "$key_dir/auth.env"
 
-sh "$(dirname "$0")/quality-tls-keys.sh" "$key_dir" auth-tls material-tls 2
+sh "$(dirname "$0")/quality-tls-keys.sh" "$key_dir" auth-tls material-tls quality-tls 2

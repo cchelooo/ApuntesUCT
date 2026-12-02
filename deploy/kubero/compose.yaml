@@ -146,6 +146,7 @@ services:
       MINIO_ACCESS_KEY: ${MINIO_ROOT_USER}
       MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD}
       MATERIAL_LOCAL_AUTHOR_ENABLED: 'false'
+      VERIFY_REQUIRED: CATALOG_SERVICE_URL,MINIO_ENDPOINT
     secrets: [auth_jwt_public_key]
     depends_on:
       db-material: {condition: service_healthy}
@@ -175,7 +176,7 @@ services:
       context: ../..
       dockerfile: deploy/kubero/backend.Dockerfile
       args: {SERVICE: quality-service}
-    env_file: '${KUBERO_KEY_DIR:?Configura KUBERO_KEY_DIR}/quality.env'
+    env_file: '${KUBERO_KEY_DIR:?Configura KUBERO_KEY_DIR}/internal-ca.env'
     environment:
       PORT: '3004'
       HEALTH_PATH: /health
@@ -187,11 +188,22 @@ services:
       QUALITY_FAVORITES_MATERIAL_URL: https://material-tls:8443
       QUALITY_MODERATION_ENABLED: 'false'
       QUALITY_WORKER_ENABLED: 'false'
+      VERIFY_REQUIRED: QUALITY_FAVORITES_AUTH_URL,QUALITY_FAVORITES_MATERIAL_URL
     secrets: [auth_jwt_public_key]
     depends_on:
       db-quality: {condition: service_healthy}
       auth-tls: {condition: service_started}
       material-tls: {condition: service_started}
+  quality-tls:
+    <<: *quality-tls
+    build:
+      context: ../..
+      dockerfile: deploy/kubero/quality-tls.Dockerfile
+    env_file: '${KUBERO_KEY_DIR:?Configura KUBERO_KEY_DIR}/quality-tls.env'
+    environment:
+      TLS_UPSTREAM: http://quality:3004
+    depends_on:
+      quality: {condition: service_healthy}
   search:
     <<: *backend
     image: apuntesuct/kubero-search-service:local
@@ -199,14 +211,18 @@ services:
       context: ../..
       dockerfile: deploy/kubero/backend.Dockerfile
       args: {SERVICE: search-service}
+    env_file: '${KUBERO_KEY_DIR:?Configura KUBERO_KEY_DIR}/internal-ca.env'
     environment:
       PORT: '3005'
       HEALTH_PATH: /api/v1/health
       CATALOG_SERVICE_URL: http://catalog:3002
       MATERIAL_SERVICE_URL: http://material:3003
+      QUALITY_SERVICE_URL: https://quality-tls:8443
+      VERIFY_REQUIRED: CATALOG_SERVICE_URL,MATERIAL_SERVICE_URL,QUALITY_SERVICE_URL
     depends_on:
       catalog: {condition: service_healthy}
       material: {condition: service_healthy}
+      quality-tls: {condition: service_started}
   gateway:
     <<: *backend
     image: apuntesuct/kubero-api-gateway:local
@@ -225,6 +241,7 @@ services:
       MATERIAL_SERVICE_URL: http://material:3003
       SEARCH_SERVICE_URL: http://search:3005
       QUALITY_SERVICE_URL: http://quality:3004
+      VERIFY_REQUIRED: AUTH_SERVICE_URL,CATALOG_SERVICE_URL,MATERIAL_SERVICE_URL,SEARCH_SERVICE_URL,QUALITY_SERVICE_URL
     ports: ['127.0.0.1:${GATEWAY_PORT:-13000}:3000']
     secrets: [auth_jwt_public_key]
     depends_on:
