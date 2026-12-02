@@ -1,12 +1,12 @@
 import { PdfPreview } from '../components/material/PdfPreview';
-import { MaterialReport } from '../components/quality/MaterialReport';
-import { createReportAdapter } from '../../infrastructure/quality/reportApi';
+import { MaterialQualityControls } from '../components/quality/MaterialQualityControls';
 import { getApiBaseUrl } from '../../infrastructure/apiBaseUrl';
-import { useContext, useMemo, useState } from 'react';
+import { useContext, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { SessionContext } from '../../application/auth/session';
 import { useCatalogNamesQuery } from '../../application/catalog/useCatalogNamesQuery';
 import { useMaterialQuery } from '../../application/material/useMaterialQueries';
+import { useQualityInteractionsAdapter } from '../../application/quality/useQualityQueries';
 import type { MaterialViewStatus } from '../../domain/material/material';
 import { mapMaterialDetail } from '../../infrastructure/material/mapMaterialDetail';
 import {
@@ -25,14 +25,11 @@ export function MaterialDetailRoute() {
 
   const { data: names } = useCatalogNamesQuery();
 
-  const material = useMemo(
-    () => (data ? mapMaterialDetail(data, names) : null),
-    [data, names]
-  );
+  const material = data ? mapMaterialDetail(data, names) : null;
 
   const sessionContext = useContext(SessionContext);
   const session = sessionContext?.session ?? null;
-  const reportAdapter = useMemo(() => createReportAdapter(), []);
+  const qualityAdapter = useQualityInteractionsAdapter();
 
   let status: MaterialViewStatus = 'ready';
   if (!materialId) status = 'not-found';
@@ -67,11 +64,12 @@ export function MaterialDetailRoute() {
                   Previsualizar PDF
                 </button>
               ))}
-            <MaterialReport
+            <MaterialQualityControls
               key={material.id}
               materialId={material.id}
               accessToken={session?.accessToken}
-              adapter={reportAdapter}
+              isAuthor={data?.uploaderId === session?.user.id}
+              adapter={qualityAdapter}
             />
           </div>
         ) : undefined
