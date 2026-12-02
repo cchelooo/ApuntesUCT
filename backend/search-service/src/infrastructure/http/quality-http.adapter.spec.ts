@@ -2,7 +2,7 @@ import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { QualityHttpAdapter } from './quality-http.adapter';
 
-const realAbortSignalTimeout = AbortSignal.timeout.bind(AbortSignal);
+const realSetTimeout = globalThis.setTimeout;
 const id = '11111111-1111-4111-8111-111111111111';
 
 const item = {
@@ -101,15 +101,21 @@ describe('Quality HTTP', () => {
 
         const timeoutCase = mode === 'timeout-body' || mode === 'timeout-headers';
 
-        // Reduce la espera únicamente en las pruebas de timeout.
-        // La configuración de producción debe continuar siendo 10000 ms.
+        // El adaptador programa su timeout antes del primer await.
+        // Solo acortamos ese temporizador; los demás siguen siendo reales.
         const timeoutSpy = timeoutCase
           ? jest
-              .spyOn(AbortSignal, 'timeout')
-              .mockImplementation(() => realAbortSignalTimeout(1000))
+              .spyOn(globalThis, 'setTimeout')
+              .mockImplementationOnce((callback, _delay, ...args) =>
+                realSetTimeout(callback, 1000, ...args),
+              )
           : undefined;
 
         const operation = new QualityHttpAdapter().signals();
+
+        // Conservamos los argumentos antes de restaurar el espía.
+        const timeoutArguments = timeoutSpy?.mock.calls[0];
+        timeoutSpy?.mockRestore();
 
         if (mode === 'valid') {
           expect((await operation).get(id)).toEqual(item);
@@ -121,9 +127,8 @@ describe('Quality HTTP', () => {
           });
         }
 
-        if (timeoutSpy) {
-          expect(timeoutSpy).toHaveBeenCalledTimes(1);
-          expect(timeoutSpy).toHaveBeenCalledWith(10000);
+        if (timeoutCase) {
+          expect(timeoutArguments).toEqual([expect.any(Function), 10000]);
         }
 
         if (mode === 'timeout-body') {
