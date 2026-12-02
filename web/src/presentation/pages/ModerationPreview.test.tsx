@@ -442,8 +442,20 @@ it.each(['PUBLISHED', 'REJECTED'])(
       expect(
         screen.queryByTitle('Previsualización PDF v1')
       ).not.toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'Aprobar' })).toBeDisabled();
-      expect(screen.getByRole('button', { name: 'Rechazar' })).toBeDisabled();
+      expect(
+        screen.queryByRole('button', { name: 'Aprobar' })
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole('button', { name: 'Rechazar' })
+      ).not.toBeInTheDocument();
+      if (status === 'PUBLISHED') {
+        expect(
+          screen.getByRole('button', { name: 'Revocar verificación' })
+        ).toBeDisabled();
+        expect(
+          screen.getByRole('button', { name: 'Retirar material' })
+        ).toBeDisabled();
+      }
     });
 
     expect(revokeObjectURL).toHaveBeenCalledWith('blob:moderation-preview');
