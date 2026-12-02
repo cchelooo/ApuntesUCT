@@ -1,15 +1,17 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSession } from '../../application/auth/session';
 import {
   canModerate,
   type ModerationAction,
+  type ModerationVersion,
 } from '../../domain/moderation/moderation';
 import {
   downloadModerationVersion,
   fetchModerationMaterial,
   fetchModerationOperation,
   fetchModerationQueue,
+  previewModerationVersion,
   submitModerationDecision,
 } from '../../infrastructure/quality/moderationApi';
 import { ModerationPanel } from '../components/moderation/ModerationPanel';
@@ -31,6 +33,30 @@ const adapter = {
 
 export function ModerationPage() {
   const { session } = useSession();
+  const accessToken = session?.accessToken;
+  const role = session?.user.role;
+
+  const previewVersion = useCallback(
+    (
+      materialId: string,
+      version: ModerationVersion,
+      signal: AbortSignal
+    ): Promise<Blob> => {
+      if (!accessToken || !role) {
+        return Promise.reject(new Error('HTTP 401'));
+      }
+
+      return previewModerationVersion(
+        accessToken,
+        role,
+        materialId,
+        version,
+        signal
+      );
+    },
+    [accessToken, role]
+  );
+
   const queryClient = useQueryClient();
   const [page, setPage] = useState(1);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -265,8 +291,16 @@ export function ModerationPage() {
                 </Button>
               )}
               <ModerationMaterialDetail
+                key={JSON.stringify([activeKey, session.user.role])}
                 material={activeDetail}
                 actionsDisabled={detail.isError || detail.isFetching}
+                previewDisabled={
+                  activeDetail.status !== 'PENDING_REVIEW' ||
+                  (appliedDecision?.materialId === activeDetail.id &&
+                    appliedDecision.revision === activeDetail.revision &&
+                    appliedDecision.accessToken === session.accessToken)
+                }
+                previewVersion={previewVersion}
                 downloadVersion={(version) =>
                   downloadModerationVersion(
                     session.accessToken,
