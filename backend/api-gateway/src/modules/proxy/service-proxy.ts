@@ -8,11 +8,12 @@ export function serviceProxy(
   target: string,
   serviceName: string,
   rewritePath: (path: string) => string = (path) => path,
+  proxyTimeout = 5000,
 ): RequestHandler {
   const proxy = createProxyServer({
     target,
     changeOrigin: true,
-    proxyTimeout: 5000,
+    proxyTimeout,
   });
 
   return (req, res) => {

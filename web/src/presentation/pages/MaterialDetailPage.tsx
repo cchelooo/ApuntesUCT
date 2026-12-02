@@ -2,9 +2,11 @@ import type { ReactNode } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import type {
   MaterialDetail,
+  MaterialUnavailableStatus,
   MaterialViewStatus,
 } from '../../domain/material/material';
 import { MaterialMetadata } from '../components/material/MaterialMetadata';
+import { MaterialQualityIndicators } from '../components/material/MaterialQualityIndicators';
 import { MaterialUnavailable } from '../components/material/MaterialUnavailable';
 import { MaterialVersionCard } from '../components/material/MaterialVersionCard';
 
@@ -26,6 +28,30 @@ export function MaterialDetailPage({
   const params = useParams<{ materialId: string }>();
   const materialId = materialIdProp ?? params.materialId;
   const effectiveStatus: MaterialViewStatus = materialId ? status : 'not-found';
+  let unavailableStatus: MaterialUnavailableStatus | undefined;
+
+  if (effectiveStatus === 'unavailable' || effectiveStatus === 'not-found') {
+    unavailableStatus = effectiveStatus;
+  } else if (effectiveStatus === 'forbidden') {
+    unavailableStatus = 'forbidden';
+  } else if (effectiveStatus === 'ready') {
+    switch (material?.status) {
+      case 'PUBLISHED':
+        break;
+      case 'PENDING_REVIEW':
+        unavailableStatus = 'pending-review';
+        break;
+      case 'REJECTED':
+        unavailableStatus = 'rejected';
+        break;
+      case 'RETIRED':
+      case 'WITHDRAWN':
+        unavailableStatus = 'retired';
+        break;
+      default:
+        unavailableStatus = 'publication-unknown';
+    }
+  }
 
   return (
     <section className="min-w-0 overflow-x-hidden bg-catalog-bg px-4 py-8 font-body text-catalog-ink sm:px-6 md:px-10 md:py-10">
@@ -45,10 +71,9 @@ export function MaterialDetailPage({
           </span>
         </nav>
 
-        {effectiveStatus === 'unavailable' ||
-        effectiveStatus === 'not-found' ? (
+        {unavailableStatus ? (
           <div className="mt-6">
-            <MaterialUnavailable status={effectiveStatus} />
+            <MaterialUnavailable status={unavailableStatus} />
           </div>
         ) : (
           <>
@@ -58,6 +83,13 @@ export function MaterialDetailPage({
                   ? 'Cargando material…'
                   : (material?.title ?? 'Detalle del material')}
               </h1>
+              {material && (
+                <MaterialQualityIndicators
+                  publicationStatus={material.status}
+                  verified={material.verified}
+                  className="mt-3"
+                />
+              )}
               <p className="mt-1 font-mono text-xs text-catalog-ink/50">
                 ID: <span data-testid="material-id">{materialId}</span>
               </p>

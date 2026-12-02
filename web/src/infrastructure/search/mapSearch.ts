@@ -17,11 +17,14 @@ export function mapRawSearchResult(
 ): MaterialListItem | null {
   const id = text(raw?.id);
   if (!id) return null;
+  const status = text(raw.status);
   return {
     id,
     title: text(raw.title) ?? UNTITLED,
     year: integer(raw.academicYear),
     type: text(raw.materialType),
+    ...(status ? { status } : {}),
+    ...(typeof raw.verified === 'boolean' ? { verified: raw.verified } : {}),
     subjectName: text(raw.subjectName),
     professorName: text(raw.professorName),
     subjectId: text(raw.subjectId),

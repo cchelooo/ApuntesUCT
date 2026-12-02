@@ -1,8 +1,37 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  downloadModerationVersion,
+  fetchModerationMaterial,
+  fetchModerationOperation,
+  fetchModerationQueue,
   ModerationRequestError,
   submitModerationDecision,
 } from './moderationApi';
+
+const materialId = '00000001-1111-4111-8111-111111111111';
+const version = {
+  id: '00000004-1111-4111-8111-111111111111',
+  versionNumber: 1,
+  originalFilename: 'apuntes.pdf',
+  mimeType: 'application/pdf',
+  fileSize: '2048',
+  createdAt: '2026-01-01T10:00:00Z',
+};
+const material = {
+  id: materialId,
+  uploaderId: '00000005-1111-4111-8111-111111111111',
+  title: 'Apuntes',
+  description: null,
+  materialType: 'DOCUMENT',
+  externalLink: null,
+  status: 'PENDING_REVIEW',
+  verified: false,
+  revision: 4,
+  currentVersionId: version.id,
+  versions: [version],
+  createdAt: '2026-01-01T10:00:00Z',
+  updatedAt: '2026-01-01T10:00:00Z',
+};
 
 describe('Moderation API contract', () => {
   beforeEach(() => {
@@ -95,7 +124,12 @@ describe('Moderation API contract', () => {
         Promise.resolve({
           id: '00000003-1111-4111-8111-111111111111',
           state: 'APPLIED',
-          result: { status: 'REJECTED' },
+          result: {
+            materialId,
+            status: 'REJECTED',
+            verified: false,
+            revision: 5,
+          },
           failure: null,
         }),
     } as unknown as Response);
@@ -117,5 +151,260 @@ describe('Moderation API contract', () => {
         reason: 'Contenido inapropiado',
       })
     );
+  });
+
+  it('consulta el estado de una operación con bearer y valida su resultado', async () => {
+    vi.mocked(window.fetch)
+      .mockResolvedValueOnce({
+        ok: true,
+        json: () =>
+          Promise.resolve({
+            id: '00000006-1111-4111-8111-111111111111',
+            materialId,
+            actorId: '00000005-1111-4111-8111-111111111111',
+            action: 'APPROVE',
+            reason: null,
+            expectedRevision: 4,
+            state: 'PENDING_APPLICATION',
+            result: null,
+            failure: null,
+            createdAt: '2026-01-01T10:00:00Z',
+            updatedAt: '2026-01-01T10:00:00Z',
+          }),
+      } as unknown as Response)
+      .mockResolvedValueOnce({
+        ok: true,
+        json: () =>
+          Promise.resolve({
+            id: '00000006-1111-4111-8111-111111111111',
+            materialId,
+            actorId: '00000005-1111-4111-8111-111111111111',
+            action: 'APPROVE',
+            reason: null,
+            expectedRevision: 4,
+            state: 'APPLIED',
+            result: {
+              materialId,
+              status: 'PUBLISHED',
+              verified: false,
+              revision: 5,
+            },
+            failure: null,
+            createdAt: '2026-01-01T10:00:00Z',
+            updatedAt: '2026-01-01T10:00:01Z',
+          }),
+      } as unknown as Response);
+
+    const request = {
+      operationId: '00000006-1111-4111-8111-111111111111',
+      materialId,
+      action: 'APPROVE' as const,
+      accessToken: 'session-token',
+      role: 'MODERATOR',
+    };
+    expect(await fetchModerationOperation(request)).toMatchObject({
+      operationId: request.operationId,
+      state: 'PENDING_APPLICATION',
+      result: null,
+    });
+    expect(await fetchModerationOperation(request)).toMatchObject({
+      operationId: request.operationId,
+      state: 'APPLIED',
+      result: { status: 'PUBLISHED' },
+    });
+    expect(vi.mocked(window.fetch).mock.calls[0][0]).toBe(
+      `https://gateway.test/api/v1/quality/moderation/operations/${request.operationId}`
+    );
+    expect(vi.mocked(window.fetch).mock.calls[0][1]?.headers).toEqual({
+      Authorization: 'Bearer session-token',
+    });
+  });
+
+  it('consulta la cola y el detalle usando los DTO privados de moderación', async () => {
+    vi.mocked(window.fetch)
+      .mockResolvedValueOnce({
+        ok: true,
+        json: () =>
+          Promise.resolve({
+            items: [material],
+            page: 1,
+            pageSize: 20,
+            total: 1,
+          }),
+      } as unknown as Response)
+      .mockResolvedValueOnce({
+        ok: true,
+        json: () => Promise.resolve(material),
+      } as unknown as Response);
+
+    const queue = await fetchModerationQueue('session-token', 'ADMIN', 1);
+    const detail = await fetchModerationMaterial(
+      'session-token',
+      'ADMIN',
+      materialId
+    );
+
+    expect(queue.items).toEqual([material]);
+    expect(detail.versions).toEqual([version]);
+    expect(vi.mocked(window.fetch).mock.calls[0][0]).toContain(
+      '/quality/moderation/materials?page=1&pageSize=20&status=PENDING_REVIEW'
+    );
+    expect(vi.mocked(window.fetch).mock.calls[1][0]).toBe(
+      `https://gateway.test/api/v1/quality/moderation/materials/${materialId}`
+    );
+    expect(vi.mocked(window.fetch).mock.calls[1][1]?.headers).toEqual({
+      Authorization: 'Bearer session-token',
+    });
+  });
+
+  it('descarga una versión con autorización y la ruta privada de moderación', async () => {
+    vi.mocked(window.fetch).mockResolvedValueOnce({
+      ok: true,
+      headers: new Headers({
+        'Content-Disposition': 'attachment; filename="revisado.pdf"',
+      }),
+      blob: () => Promise.resolve(new Blob(['private material'])),
+    } as Response);
+
+    const file = await downloadModerationVersion(
+      'session-token',
+      'MODERATOR',
+      materialId,
+      version
+    );
+
+    expect(file.filename).toBe('revisado.pdf');
+    expect(file.blob).toBeInstanceOf(Blob);
+    expect(vi.mocked(window.fetch).mock.calls[0][0]).toBe(
+      `https://gateway.test/api/v1/quality/moderation/materials/${materialId}/versions/${version.id}/download`
+    );
+    expect(vi.mocked(window.fetch).mock.calls[0][1]?.headers).toEqual({
+      Authorization: 'Bearer session-token',
+    });
+  });
+
+  it('bloquea detail y descarga si el rol no está autorizado', async () => {
+    await expect(
+      fetchModerationQueue('session-token', 'STUDENT', 1)
+    ).rejects.toMatchObject({ status: 403 });
+    await expect(
+      fetchModerationMaterial('session-token', 'STUDENT', materialId)
+    ).rejects.toMatchObject({ status: 403 });
+    await expect(
+      downloadModerationVersion('session-token', 'STUDENT', materialId, version)
+    ).rejects.toMatchObject({ status: 403 });
+    expect(window.fetch).not.toHaveBeenCalled();
+  });
+
+  it('rechaza receipts terminales que contradicen la acción solicitada', async () => {
+    vi.mocked(window.fetch).mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: () =>
+        Promise.resolve({
+          id: '00000003-1111-4111-8111-111111111111',
+          state: 'APPLIED',
+          result: {
+            materialId,
+            status: 'REJECTED',
+            verified: false,
+            revision: 5,
+          },
+          failure: null,
+        }),
+    } as unknown as Response);
+
+    await expect(
+      submitModerationDecision({
+        materialId,
+        action: 'APPROVE',
+        expectedRevision: 4,
+        accessToken: 'session-token',
+        role: 'ADMIN',
+        idempotencyKey: '00000008-1111-4111-8111-111111111111',
+      })
+    ).rejects.toMatchObject({ status: 502 });
+  });
+});
+
+describe('Errores contractuales de moderación', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  it.each([
+    [401, 'UNAUTHENTICATED', 'Vuelve a iniciar sesión'],
+    [403, 'FORBIDDEN', 'permisos administrativos'],
+    [403, 'SELF_REVIEW_FORBIDDEN', 'tus propios materiales'],
+    [404, 'NOT_FOUND', 'ya no está disponible'],
+    [409, 'STALE_REVISION', 'Actualiza el detalle'],
+    [409, 'INVALID_TRANSITION', 'ya no admite esta decisión'],
+    [409, 'IDEMPOTENCY_CONFLICT', 'decisión anterior'],
+  ])(
+    'traduce HTTP %s / %s en todas las operaciones',
+    async (status, code, message) => {
+      vi.stubEnv('VITE_API_URL', 'https://gateway.test/api/v1');
+      const fetch = vi.fn(
+        async () =>
+          new Response(JSON.stringify({ code }), { status: Number(status) })
+      );
+      vi.stubGlobal('fetch', fetch);
+      const requests = [
+        () => fetchModerationQueue('token', 'ADMIN', 1),
+        () => fetchModerationMaterial('token', 'ADMIN', materialId),
+        () => downloadModerationVersion('token', 'ADMIN', materialId, version),
+        () =>
+          submitModerationDecision({
+            materialId,
+            action: 'APPROVE',
+            expectedRevision: 4,
+            accessToken: 'token',
+            role: 'ADMIN',
+            idempotencyKey: 'key',
+          }),
+        () =>
+          fetchModerationOperation({
+            operationId: 'operation',
+            materialId,
+            action: 'APPROVE',
+            accessToken: 'token',
+            role: 'ADMIN',
+          }),
+      ];
+      for (const request of requests) {
+        await expect(request()).rejects.toMatchObject({
+          status,
+          code,
+          message: expect.stringContaining(String(message)),
+        });
+      }
+      expect(fetch).toHaveBeenCalledTimes(5);
+      expect(
+        fetch.mock.calls.every(([url]: unknown[]) =>
+          String(url).startsWith(
+            'https://gateway.test/api/v1/quality/moderation/'
+          )
+        )
+      ).toBe(true);
+    }
+  );
+
+  it.each([
+    '',
+    '<html>Gateway unavailable</html>',
+    '{"message":["No autorizado"]}',
+  ])('conserva HTTP 401 aunque el cuerpo no sea ErrorDto: %s', async (body) => {
+    vi.stubEnv('VITE_API_URL', 'https://gateway.test/api/v1');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(body, { status: 401 }))
+    );
+    await expect(
+      fetchModerationQueue('token', 'ADMIN', 1)
+    ).rejects.toMatchObject({
+      status: 401,
+      message: expect.stringContaining('Vuelve a iniciar sesión'),
+    });
   });
 });

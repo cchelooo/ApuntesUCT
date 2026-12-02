@@ -1,3 +1,4 @@
+import { SearchSignalsModule } from './search-signals/search-signals.module';
 import { ReputationModule } from './reputation/reputation.module';
 import { RatingsModule } from './ratings/ratings.module';
 import { ModerationModule } from './moderation.module';
@@ -12,6 +13,7 @@ import { HealthController } from './presentation/controllers/health.controller';
 
 @Module({
   imports: [
+    SearchSignalsModule,
     ReputationModule,
     PrismaModule,
     ModerationModule,

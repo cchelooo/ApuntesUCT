@@ -74,12 +74,16 @@ class FavoriteItem {
       authorName: json['authorName'] as String? ?? 'Anónimo',
       academicYear: json['academicYear'] is int
           ? json['academicYear'] as int
-          : (json['academicYear'] is num ? (json['academicYear'] as num).toInt() : null),
+          : (json['academicYear'] is num
+                ? (json['academicYear'] as num).toInt()
+                : null),
       fileType: json['fileType'] as String? ?? 'PDF',
       rating: json['rating'] is num ? (json['rating'] as num).toDouble() : 0.0,
       downloadCount: json['downloadCount'] is int
           ? json['downloadCount'] as int
-          : (json['downloadCount'] is num ? (json['downloadCount'] as num).toInt() : 0),
+          : (json['downloadCount'] is num
+                ? (json['downloadCount'] as num).toInt()
+                : 0),
       createdAt: QualityJson.requiredTimestamp(json, 'createdAt'),
       available: json['available'] is bool ? json['available'] as bool : true,
     );

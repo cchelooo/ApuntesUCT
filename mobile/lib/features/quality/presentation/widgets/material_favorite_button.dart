@@ -128,9 +128,7 @@ class _ConnectedMaterialFavoriteButton extends ConsumerWidget {
                       : Icons.bookmark_border_rounded,
                 ),
           label: Text(
-            state.isFavorite
-                ? 'Guardado en favoritos'
-                : 'Guardar en favoritos',
+            state.isFavorite ? 'Guardado en favoritos' : 'Guardar en favoritos',
           ),
         ),
         if (state.hasError) ...[

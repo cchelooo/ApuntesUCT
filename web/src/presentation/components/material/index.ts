@@ -5,6 +5,7 @@ export * from './MaterialList';
 export * from './MaterialListSection';
 export * from './MaterialMetadata';
 export * from './MaterialPagination';
+export * from './MaterialQualityIndicators';
 export * from './MaterialUnavailable';
 export * from './MaterialUploadButton';
 export * from './MaterialUploadForm';
