@@ -11,6 +11,14 @@ server {
         return 200 'ok\n';
     }
 
+    # Configuración pública generada al iniciar. Sin caché para que un
+    # redespliegue aplique la nueva URL sin recompilar el bundle.
+    location = /config.js {
+        alias /tmp/apuntesuct-config.js;
+        default_type application/javascript;
+        add_header Cache-Control "no-store";
+    }
+
     location /api/ {
         proxy_pass ${GATEWAY_UPSTREAM};
         proxy_http_version 1.1;

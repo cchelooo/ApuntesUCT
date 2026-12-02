@@ -4,7 +4,8 @@ WORKDIR /app/web
 COPY web/package*.json ./
 RUN npm ci --no-audit --no-fund
 COPY web/ ./
-# The browser uses the same origin; Nginx resolves the internal Gateway at runtime.
+# Respaldo de compilación para desarrollo y Compose. En runtime, el entrypoint
+# puede sustituirlo con VITE_API_URL (por ejemplo, el Gateway público HTTPS).
 ENV VITE_API_URL=/api/v1
 RUN npm run build
 

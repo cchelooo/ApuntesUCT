@@ -36,6 +36,8 @@ jobs:
           node-version: '22'
       - name: Test smoke HTTP checks
         run: node --test deploy/kubero/smoke-http.test.mjs deploy/kubero/recovery/entrypoint.test.mjs
+      - name: Test Web deployment checks (#475)
+        run: node --test deploy/kubero/verify-web.test.mjs
       - name: Generate disposable Auth and Quality TLS keys
         shell: bash
         run: |
@@ -44,6 +46,8 @@ jobs:
           sh deploy/kubero/smoke-keys.sh "$key_dir"
       - name: Build and start isolated stack
         run: docker compose -f deploy/kubero/compose.yaml up --build --wait --wait-timeout 180
+      - name: Verify Web routes and Gateway HTTPS (#475)
+        run: node deploy/kubero/verify-web.mjs --web http://127.0.0.1:18080 --gateway http://127.0.0.1:13000 --allow-http
       - name: Check Web, Gateway and services
         run: node deploy/kubero/smoke.mjs
       - name: Validate migrations, persistence and recovery (#468)
