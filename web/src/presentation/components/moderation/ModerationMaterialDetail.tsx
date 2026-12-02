@@ -37,7 +37,7 @@ export function ModerationMaterialDetail({
   return (
     <section
       aria-label="Detalle del material pendiente"
-      className="space-y-5 rounded-md border border-catalog-line bg-catalog-paper p-5"
+      className="min-w-0 [overflow-wrap:anywhere] space-y-5 rounded-md border border-catalog-line bg-catalog-paper p-5"
     >
       <div>
         <h2 className="font-display text-2xl">{material.title}</h2>

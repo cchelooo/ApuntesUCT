@@ -54,6 +54,8 @@ export function ModerationPanel({
   onTrackingChange,
 }: ModerationPanelProps) {
   const reasonId = useId();
+  const reasonRef = useRef<HTMLTextAreaElement>(null);
+  const [reasonInvalid, setReasonInvalid] = useState(false);
   const queryClient = useQueryClient();
   const operation = useRef<{ fingerprint: string; key: string } | null>(null);
   const submitting = useRef(false);
@@ -195,7 +197,10 @@ export function ModerationPanel({
     setSuccess(null);
     setFailureDismissed(false);
 
+    setReasonInvalid(false);
     if (action === 'REJECT' && !reason.trim()) {
+      setReasonInvalid(true);
+      reasonRef.current?.focus();
       setError('Indica el motivo obligatorio para rechazar el material.');
       return;
     }
@@ -430,8 +435,14 @@ export function ModerationPanel({
           </label>
           <textarea
             id={reasonId}
+            ref={reasonRef}
+            aria-invalid={reasonInvalid}
+            aria-describedby={`${reasonId}-help`}
             value={reason}
-            onChange={(event) => setReason(event.target.value)}
+            onChange={(event) => {
+              setReason(event.target.value);
+              setReasonInvalid(false);
+            }}
             disabled={
               !authorized ||
               actionsDisabled ||
@@ -443,7 +454,12 @@ export function ModerationPanel({
             className="mt-1 min-h-24 w-full rounded-xs border px-3 py-2"
           />
 
-          <div className="mt-3 flex gap-3">
+          <p id={`${reasonId}-help`} className="mt-1 text-sm">
+            {reasonInvalid
+              ? 'Completa este campo con el motivo del rechazo.'
+              : 'Obligatorio al rechazar; no se necesita para aprobar.'}
+          </p>
+          <div className="mt-3 flex flex-wrap gap-3">
             <Button
               type="button"
               onClick={() => void submit('APPROVE')}

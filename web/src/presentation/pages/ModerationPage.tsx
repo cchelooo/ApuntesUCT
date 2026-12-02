@@ -151,7 +151,7 @@ export function ModerationPage() {
   }
 
   return (
-    <section className="mx-auto max-w-6xl space-y-6 p-6">
+    <section className="mx-auto min-w-0 max-w-6xl space-y-6 p-4 sm:p-6 [overflow-wrap:anywhere]">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="font-display text-3xl">Moderación de materiales</h1>
@@ -230,15 +230,15 @@ export function ModerationPage() {
         <div
           className={
             !queue.isError && selectedMaterial
-              ? 'space-y-5'
-              : 'space-y-5 lg:col-span-2'
+              ? 'min-w-0 space-y-5'
+              : 'min-w-0 space-y-5 lg:col-span-2'
           }
         >
           {!queue.isError && selectedMaterial && detail.isPending && (
             <p role="status">Cargando detalle del material…</p>
           )}
           {!queue.isError && selectedMaterial && detail.isError && (
-            <div className="space-y-3">
+            <div className="min-w-0 space-y-3">
               <Alert variant="error" message={detail.error.message} />
               <Button
                 type="button"
@@ -320,7 +320,7 @@ export function ModerationPage() {
 
       <nav
         aria-label="Páginas de moderación"
-        className="flex items-center gap-4"
+        className="flex flex-wrap items-center gap-4"
       >
         <button
           type="button"
