@@ -5,6 +5,22 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { SessionContext } from '../../application/auth/session';
 import { ModerationPage } from './ModerationPage';
 
+vi.mock('../../infrastructure/quality/reportApi', async (importOriginal) => {
+  const actual =
+    await importOriginal<
+      typeof import('../../infrastructure/quality/reportApi')
+    >();
+  return {
+    ...actual,
+    fetchModerationReports: vi.fn(async () => ({
+      items: [],
+      page: 1,
+      pageSize: 20,
+      total: 0,
+    })),
+  };
+});
+
 const materialId = '11111111-1111-4111-8111-111111111111';
 const versionId = '44444444-4444-4444-8444-444444444444';
 const pendingMaterial = {
@@ -76,6 +92,11 @@ beforeEach(() => {
   fetchMock.mockReset();
   fetchMock.mockImplementation((input, init) => {
     const url = String(input);
+    if (url.includes('/quality/moderation/reports')) {
+      return Promise.resolve(
+        json({ items: [], page: 1, pageSize: 20, total: 0 })
+      );
+    }
     if (init?.method === 'POST') {
       return Promise.resolve(json({}, 500));
     }
@@ -245,6 +266,106 @@ it('muestra la lista vacía devuelta por Quality', async () => {
   expect(
     screen.queryByRole('button', { name: 'Aprobar' })
   ).not.toBeInTheDocument();
+});
+
+it('permite verificar un material publicado desde la cola correspondiente', async () => {
+  const user = userEvent.setup();
+  let resolveDecision!: (response: Response) => void;
+  const publishedMaterial = {
+    ...pendingMaterial,
+    title: 'Material publicado',
+    status: 'PUBLISHED',
+  };
+  let verified = false;
+  fetchMock.mockImplementation((input, init) => {
+    const url = String(input);
+    if (url.includes('/quality/moderation/reports')) {
+      return Promise.resolve(
+        json({ items: [], page: 1, pageSize: 20, total: 0 })
+      );
+    }
+    if (init?.method === 'POST') {
+      return new Promise<Response>((resolve) => {
+        resolveDecision = resolve;
+      });
+    }
+    if (url.endsWith(`/materials/${materialId}`)) {
+      return Promise.resolve(
+        json({
+          ...publishedMaterial,
+          verified,
+          revision: verified ? 8 : 7,
+        })
+      );
+    }
+    if (url.includes('status=PUBLISHED')) {
+      return Promise.resolve(
+        json({
+          items: [
+            {
+              ...publishedMaterial,
+              verified,
+              revision: verified ? 8 : 7,
+            },
+          ],
+          page: 1,
+          pageSize: 20,
+          total: 1,
+        })
+      );
+    }
+    return Promise.resolve(
+      json({ items: [pendingMaterial], page: 1, pageSize: 20, total: 1 })
+    );
+  });
+  mount('MODERATOR');
+
+  await user.selectOptions(
+    screen.getByRole('combobox', { name: 'Estado de materiales para moderar' }),
+    'PUBLISHED'
+  );
+  expect(
+    await screen.findByRole('button', { name: /Material publicado/ })
+  ).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Verificar material' }));
+  expect(screen.getByRole('alertdialog')).toBeInTheDocument();
+  expect(
+    fetchMock.mock.calls.some(([, options]) => options?.method === 'POST')
+  ).toBe(false);
+
+  await user.click(
+    screen.getByRole('button', { name: 'Confirmar verificación' })
+  );
+  await waitFor(() => expect(resolveDecision).toBeTypeOf('function'));
+  expect(screen.queryByText('Material verificado.')).not.toBeInTheDocument();
+
+  const [url, init] = fetchMock.mock.calls.find(
+    ([, options]) => options?.method === 'POST'
+  )!;
+  expect(url).toBe(
+    `https://gateway.test/api/v1/quality/moderation/materials/${materialId}/decisions`
+  );
+  expect(JSON.parse(String(init?.body))).toEqual({
+    action: 'VERIFY',
+    expectedRevision: 7,
+  });
+  verified = true;
+  resolveDecision(
+    json({
+      id: '33333333-3333-4333-8333-333333333333',
+      state: 'APPLIED',
+      result: {
+        materialId,
+        status: 'PUBLISHED',
+        verified: true,
+        revision: 8,
+      },
+      failure: null,
+    })
+  );
+
+  expect(await screen.findByText('Material verificado.')).toBeInTheDocument();
+  expect(await screen.findByText(/PUBLISHED · revisión 8/)).toBeInTheDocument();
 });
 
 it('actualiza la cola tras una decisión aplicada y conserva su confirmación', async () => {
@@ -494,7 +615,9 @@ it.each(['APPROVE', 'REJECT'] as const)(
           )
     );
     mount('MODERATOR');
-    expect(screen.getByRole('status')).toHaveTextContent('Cargando materiales');
+    expect(
+      screen.getByText('Cargando materiales pendientes…')
+    ).toBeInTheDocument();
     await screen.findByRole('region', {
       name: 'Detalle del material pendiente',
     });
@@ -632,7 +755,11 @@ it.each(['APPROVE', 'REJECT'] as const)(
     mount();
     const user = userEvent.setup();
     await screen.findByRole('button', { name: 'Aprobar' });
-    await user.click(screen.getByRole('button', { name: 'Siguiente' }));
+    await user.click(
+      within(
+        screen.getByRole('navigation', { name: 'Páginas de moderación' })
+      ).getByRole('button', { name: 'Siguiente' })
+    );
     await screen.findByRole('heading', { name: 'Material pendiente' });
     expect(screen.getByText('Página 2')).toBeInTheDocument();
     if (action === 'REJECT')
@@ -645,9 +772,15 @@ it.each(['APPROVE', 'REJECT'] as const)(
         name: action === 'APPROVE' ? 'Aprobar' : 'Rechazar',
       })
     );
-    await screen.findByText('Página 1');
+    await within(
+      screen.getByRole('navigation', { name: 'Páginas de moderación' })
+    ).findByText('Página 1');
     await screen.findByRole('heading', { name: 'Primera página' });
-    expect(screen.getByRole('button', { name: 'Siguiente' })).toBeDisabled();
+    expect(
+      within(
+        screen.getByRole('navigation', { name: 'Páginas de moderación' })
+      ).getByRole('button', { name: 'Siguiente' })
+    ).toBeDisabled();
     expect(
       fetchMock.mock.calls.filter(([url]) => String(url).includes('page=1&'))
     ).toHaveLength(2);
@@ -669,8 +802,12 @@ it('bloquea decisiones si otro moderador ya publicó el material', async () => {
       : original(input, init)
   );
   mount();
-  expect(await screen.findByRole('button', { name: 'Aprobar' })).toBeDisabled();
-  expect(screen.getByRole('button', { name: 'Rechazar' })).toBeDisabled();
+  expect(
+    await screen.findByRole('button', { name: 'Verificar material' })
+  ).toBeDisabled();
+  expect(
+    screen.getByRole('button', { name: 'Retirar material' })
+  ).toBeDisabled();
 });
 
 it.each([

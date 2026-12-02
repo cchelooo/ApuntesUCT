@@ -154,6 +154,67 @@ describe('Moderation API contract', () => {
     );
   });
 
+  it.each([
+    ['VERIFY', 'PUBLISHED', true, undefined],
+    ['REVOKE_VERIFICATION', 'PUBLISHED', false, 'Información desactualizada'],
+    ['RETIRE', 'RETIRED', false, 'Incumple las normas'],
+  ] as const)(
+    'confirma la acción administrativa %s solo con el resultado esperado',
+    async (action, status, verified, reason) => {
+      vi.mocked(window.fetch).mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: () =>
+          Promise.resolve({
+            id: '00000009-1111-4111-8111-111111111111',
+            state: 'APPLIED',
+            result: {
+              materialId,
+              status,
+              verified,
+              revision: 5,
+            },
+            failure: null,
+          }),
+      } as unknown as Response);
+
+      const decision = {
+        materialId,
+        action,
+        ...(reason ? { reason } : {}),
+        expectedRevision: 4,
+        accessToken: 'session-token',
+        role: 'ADMIN',
+        idempotencyKey: '00000008-1111-4111-8111-111111111111',
+      };
+      await expect(submitModerationDecision(decision)).resolves.toMatchObject({
+        state: 'APPLIED',
+        result: { status, verified, revision: 5 },
+      });
+
+      const [, init] = vi.mocked(window.fetch).mock.calls[0];
+      expect(JSON.parse(String(init?.body))).toEqual({
+        action,
+        expectedRevision: 4,
+        ...(reason ? { reason } : {}),
+      });
+    }
+  );
+
+  it('exige motivo para revocar verificación antes de llamar al servicio', async () => {
+    await expect(
+      submitModerationDecision({
+        materialId,
+        action: 'REVOKE_VERIFICATION',
+        expectedRevision: 4,
+        accessToken: 'session-token',
+        role: 'ADMIN',
+        idempotencyKey: '00000008-1111-4111-8111-111111111111',
+      })
+    ).rejects.toMatchObject({ status: 400 });
+    expect(window.fetch).not.toHaveBeenCalled();
+  });
+
   it('consulta el estado de una operación con bearer y valida su resultado', async () => {
     vi.mocked(window.fetch)
       .mockResolvedValueOnce({
@@ -256,6 +317,28 @@ describe('Moderation API contract', () => {
     expect(vi.mocked(window.fetch).mock.calls[1][1]?.headers).toEqual({
       Authorization: 'Bearer session-token',
     });
+  });
+
+  it('consulta la cola de publicaciones para gestión administrativa', async () => {
+    vi.mocked(window.fetch).mockResolvedValueOnce({
+      ok: true,
+      json: () =>
+        Promise.resolve({
+          items: [{ ...material, status: 'PUBLISHED' }],
+          page: 1,
+          pageSize: 20,
+          total: 1,
+        }),
+    } as unknown as Response);
+
+    await expect(
+      fetchModerationQueue('session-token', 'ADMIN', 1, undefined, 'PUBLISHED')
+    ).resolves.toMatchObject({
+      items: [{ status: 'PUBLISHED' }],
+    });
+    expect(vi.mocked(window.fetch).mock.calls[0][0]).toContain(
+      'status=PUBLISHED'
+    );
   });
 
   it('descarga una versión con autorización y la ruta privada de moderación', async () => {

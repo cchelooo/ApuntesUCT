@@ -40,8 +40,7 @@ function createAdapter(): ModerationAdapter {
 }
 
 describe('ModerationPanel', () => {
-  it('bloquea las acciones para usuarios sin rol administrativo', async () => {
-    const user = userEvent.setup();
+  it('oculta las acciones para usuarios sin rol administrativo', () => {
     const adapter = createAdapter();
 
     renderWithQueryClient(
@@ -59,9 +58,12 @@ describe('ModerationPanel', () => {
         'Solo usuarios MODERATOR o ADMIN pueden moderar materiales.'
       )
     ).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Aprobar' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Rechazar' })).toBeDisabled();
-    await user.click(screen.getByRole('button', { name: 'Aprobar' }));
+    expect(
+      screen.queryByRole('button', { name: 'Aprobar' })
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Rechazar' })
+    ).not.toBeInTheDocument();
     expect(adapter.submitDecision).not.toHaveBeenCalled();
   });
 
@@ -349,6 +351,219 @@ describe('ModerationPanel', () => {
         expectedRevision: 7,
       })
     );
+  });
+
+  it('solicita confirmación antes de verificar y solo confirma la respuesta aplicada', async () => {
+    const user = userEvent.setup();
+    const materialId = 'material-published';
+    const adapter: ModerationAdapter = {
+      submitDecision: vi.fn(async () => ({
+        httpStatus: 200,
+        state: 'APPLIED' as const,
+        operationId: 'operation-verify',
+        result: {
+          materialId,
+          status: 'PUBLISHED',
+          verified: true,
+          revision: 5,
+        },
+        failure: null,
+      })),
+      getOperation: vi.fn(async (request) => ({
+        operationId: request.operationId,
+        materialId: request.materialId,
+        action: request.action,
+        state: 'PENDING_APPLICATION' as const,
+        result: null,
+        failure: null,
+      })),
+    };
+
+    renderWithQueryClient(
+      <ModerationPanel
+        materialId={materialId}
+        accessToken="session-token"
+        role="MODERATOR"
+        materialStatus="PUBLISHED"
+        verified={false}
+        expectedRevision={4}
+        adapter={adapter}
+      />
+    );
+
+    await user.click(
+      screen.getByRole('button', { name: 'Verificar material' })
+    );
+    expect(screen.getByRole('alertdialog')).toHaveTextContent(
+      '¿Confirmas la verificación administrativa de este material?'
+    );
+    expect(adapter.submitDecision).not.toHaveBeenCalled();
+    expect(screen.queryByText('Material verificado.')).not.toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole('button', { name: 'Confirmar verificación' })
+    );
+
+    expect(await screen.findByText('Material verificado.')).toBeInTheDocument();
+    expect(adapter.submitDecision).toHaveBeenCalledWith(
+      expect.objectContaining({
+        materialId,
+        action: 'VERIFY',
+        expectedRevision: 4,
+      })
+    );
+  });
+
+  it('requiere motivo y confirmación antes del retiro administrativo', async () => {
+    const user = userEvent.setup();
+    const materialId = 'material-retired';
+    const adapter: ModerationAdapter = {
+      submitDecision: vi.fn(async () => ({
+        httpStatus: 200,
+        state: 'APPLIED' as const,
+        operationId: 'operation-retire',
+        result: {
+          materialId,
+          status: 'RETIRED',
+          verified: false,
+          revision: 5,
+        },
+        failure: null,
+      })),
+      getOperation: vi.fn(async (request) => ({
+        operationId: request.operationId,
+        materialId: request.materialId,
+        action: request.action,
+        state: 'PENDING_APPLICATION' as const,
+        result: null,
+        failure: null,
+      })),
+    };
+
+    renderWithQueryClient(
+      <ModerationPanel
+        materialId={materialId}
+        accessToken="session-token"
+        role="ADMIN"
+        materialStatus="PUBLISHED"
+        verified
+        expectedRevision={4}
+        adapter={adapter}
+      />
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Retirar material' }));
+    expect(screen.getByRole('alertdialog')).toHaveTextContent(
+      '¿Confirmas retirar administrativamente este material?'
+    );
+    const confirmButton = screen.getByRole('button', {
+      name: 'Confirmar retiro',
+    });
+    expect(confirmButton).toBeDisabled();
+    expect(adapter.submitDecision).not.toHaveBeenCalled();
+
+    await user.type(
+      screen.getByRole('textbox', {
+        name: 'Motivo del retiro administrativo (obligatorio)',
+      }),
+      'Material obsoleto'
+    );
+    expect(confirmButton).toBeEnabled();
+    await user.click(confirmButton);
+
+    expect(
+      await screen.findByText('Material retirado administrativamente.')
+    ).toBeInTheDocument();
+    expect(adapter.submitDecision).toHaveBeenCalledWith(
+      expect.objectContaining({
+        materialId,
+        action: 'RETIRE',
+        reason: 'Material obsoleto',
+        expectedRevision: 4,
+      })
+    );
+  });
+
+  it.each([
+    [401, 'Tu sesión venció o no es válida'],
+    [403, 'No tienes permisos administrativos para realizar esta acción'],
+  ])('no confirma verificación ante HTTP %s', async (status, message) => {
+    const user = userEvent.setup();
+    const adapter: ModerationAdapter = {
+      submitDecision: vi.fn(async () => {
+        throw Object.assign(new Error('Error administrativo'), { status });
+      }),
+      getOperation: vi.fn(async (request) => ({
+        operationId: request.operationId,
+        materialId: request.materialId,
+        action: request.action,
+        state: 'PENDING_APPLICATION' as const,
+        result: null,
+        failure: null,
+      })),
+    };
+
+    renderWithQueryClient(
+      <ModerationPanel
+        materialId="material-published"
+        accessToken="session-token"
+        role="MODERATOR"
+        materialStatus="PUBLISHED"
+        expectedRevision={4}
+        adapter={adapter}
+      />
+    );
+
+    await user.click(
+      screen.getByRole('button', { name: 'Verificar material' })
+    );
+    await user.click(
+      screen.getByRole('button', { name: 'Confirmar verificación' })
+    );
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(message);
+    expect(screen.queryByText('Material verificado.')).not.toBeInTheDocument();
+    expect(adapter.submitDecision).toHaveBeenCalledTimes(1);
+  });
+
+  it('no confirma verificación si falla la comunicación', async () => {
+    const user = userEvent.setup();
+    const adapter: ModerationAdapter = {
+      submitDecision: vi.fn(async () => {
+        throw new TypeError('Failed to fetch');
+      }),
+      getOperation: vi.fn(async (request) => ({
+        operationId: request.operationId,
+        materialId: request.materialId,
+        action: request.action,
+        state: 'PENDING_APPLICATION' as const,
+        result: null,
+        failure: null,
+      })),
+    };
+
+    renderWithQueryClient(
+      <ModerationPanel
+        materialId="material-published"
+        accessToken="session-token"
+        role="ADMIN"
+        materialStatus="PUBLISHED"
+        expectedRevision={4}
+        adapter={adapter}
+      />
+    );
+
+    await user.click(
+      screen.getByRole('button', { name: 'Verificar material' })
+    );
+    await user.click(
+      screen.getByRole('button', { name: 'Confirmar verificación' })
+    );
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'No se pudo conectar con el servicio de moderación.'
+    );
+    expect(screen.queryByText('Material verificado.')).not.toBeInTheDocument();
   });
 
   it('muestra el estado de carga y deshabilita ambas acciones', async () => {
