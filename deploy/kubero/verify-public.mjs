@@ -216,8 +216,10 @@ export async function runPublicChecks({
   );
   // El orden por calidad exige QUALITY_SERVICE_URL con HTTPS en Search. Un 400/502/503
   // significa que Search no alcanza Quality o que la URL no es HTTPS en producción.
+  // Se usa la MISMA búsqueda por texto: sin `q`, el material QA podría quedar en la
+  // página 2+ (p. ej. puesto 21) y el fallo sería de paginación, no de Quality.
   await expectJson(
-    new URL('/api/v1/search?sortBy=rating', gatewayUrl).href,
+    new URL(`/api/v1/search?q=${encodeURIComponent(query)}&sortBy=rating`, gatewayUrl).href,
     [200],
     'Gateway -> Search (sortBy=rating)',
     (body) =>

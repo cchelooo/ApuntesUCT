@@ -233,12 +233,18 @@ Con el entorno desplegado y los dominios reales:
 node deploy/kubero/verify-public.mjs \
   --web https://apuntesuct.inf.uct.cl \
   --gateway https://apuntesuct-api.inf.uct.cl \
+  --expect-material-id <UUID_DEL_MATERIAL_QA_PUBLICADO> \
+  --expect-query <TEXTO_DEL_MATERIAL_QA> \
   --private https://auth-apuntesuct.inf.uct.cl/api/v1/health \
   --private https://catalog-apuntesuct.inf.uct.cl/health \
   --private https://material-apuntesuct.inf.uct.cl/api/v1/health \
   --private https://search-apuntesuct.inf.uct.cl/api/v1/health \
   --private https://minio-apuntesuct.inf.uct.cl/minio/health/live
 ```
+
+`--expect-material-id` es obligatorio y la búsqueda (basica y `sortBy=rating`) usa
+la misma consulta por texto: el material QA debe aparecer en la primera pagina; un
+200 con cero resultados o con el material fuera de pagina hace fallar la prueba.
 
 El script exige HTTPS y un certificado válido para Web/Gateway, comprueba que
 Web alcanza Gateway, que Gateway alcanza Auth/Catalog/Search/Quality y que los

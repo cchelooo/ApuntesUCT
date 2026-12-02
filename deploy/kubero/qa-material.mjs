@@ -18,7 +18,20 @@ const bucket = process.env.MINIO_BUCKET;
 
 async function run() {
   if (process.env.QA_ACTION === 'cleanup') {
-    const id = process.env.QA_ID;
+    const id = (process.env.QA_ID ?? '').trim();
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)) {
+      throw new Error('QA_ID ausente o inválido; no se borra nada.');
+    }
+    // Comprobar que el registro existe y pertenece al fixture QA antes de borrar.
+    // Sin este filtro, un ID ausente haría deleteMany sin where y borraría todo.
+    const material = await prisma.material.findUnique({
+      where: { id },
+      select: { id: true, uploaderId: true, title: true },
+    });
+    if (!material) return;
+    if (material.uploaderId !== id || !/^QA /.test(material.title)) {
+      throw new Error('El material no pertenece al fixture QA; no se borra.');
+    }
     await prisma.materialVersion.deleteMany({ where: { materialId: id } });
     await prisma.material.deleteMany({ where: { id } });
     await storage.removeObject(bucket, 'smoke/' + id);
