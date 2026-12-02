@@ -188,3 +188,34 @@ permisos `0600`. Quality verificó el nombre y el certificado de los dos
 proxies y completó el ciclo de favoritos por Gateway y Web. Sin la CA de
 prueba, el cliente rechazó la conexión. Queda verificar el enrutamiento por el
 puerto 80 de los Services y ejecutar la prueba de moderación en Kubero UCT.
+
+## Verificación en Kubero UCT el 30-11-2026
+
+Se promovió `sha-766ef775a61472c2b1e45d59bc69cf3a738ebd44` en la fase
+`production` del pipeline `apuntesuct`. El workflow publicó las imágenes tras
+pasar el smoke HTTPS y el ejercicio de recuperación PostgreSQL/MinIO en CI.
+[Ejecución de GitHub Actions](https://github.com/cchelooo/ApuntesUCT/actions/runs/46544536591)
+
+- Se respaldaron las bases existentes de Auth, Catalog y Material y el volumen
+  de MinIO antes de promover. Las bases desplegadas registraron 5 migraciones
+  aplicadas en Auth, 5 en Catalog, 3 en Material y 4 en Quality, sin migraciones
+  incompletas. Quality tiene un PostgreSQL persistente independiente.
+- Web y Gateway respondieron por HTTPS en los dominios públicos. Los ingress de
+  Auth, Catalog, Material, Search, Quality, MinIO y los proxies TLS devolvieron
+  `403` desde fuera. Las rutas de salud de los servicios respondieron `200`
+  desde Gateway. Quality verificó la conexión HTTPS a Auth y Material por el
+  puerto interno `80` con la CA configurada.
+- Por la API pública se probó registro y login real, subida autenticada de PDF a
+  `PENDING_REVIEW`, y decisiones de aprobación, rechazo y retiro hasta `APPLIED`.
+  Search mostró los aprobados y excluyó los pendientes, rechazados y retirados.
+  El PDF publicado se previsualizó y descargó con los mismos bytes del original.
+  Se verificaron permisos de estudiante, favoritos, calificaciones y reportes.
+- En Chrome se probó login y previsualización del PDF publicado. En Android se
+  probó login, previsualización y alta, listado y baja de Favoritos con el APK
+  compilado desde `fix/mobile-conectar-guardados`. El material sintético quedó
+  disponible para repetir el recorrido.
+  [PDF de prueba](https://apuntesuct.inf.uct.cl/material/7455f95b-293c-44e8-a82e-da9c9c5951bc)
+
+La recuperación de contraseña por correo queda pendiente de configurar el
+servicio de entrega en Auth. Los respaldos y las variables privadas se guardan
+fuera del repositorio.
