@@ -375,3 +375,90 @@ it('cancela una carga al cerrar el visor e ignora una respuesta tardía', async 
   ).not.toBeInTheDocument();
   expect(createObjectURL).not.toHaveBeenCalled();
 });
+
+it.each(['PUBLISHED', 'REJECTED'])(
+  'bloquea la vista previa pero permite descargar cuando el material cambia a %s',
+  async (status) => {
+    const user = userEvent.setup();
+    let currentMaterial = material;
+    const clickDownload = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(() => {});
+
+    fetchMock.mockImplementation((input) => {
+      const url = String(input);
+      if (url === previewUrl()) return Promise.resolve(pdfResponse());
+      if (url.endsWith('/download')) {
+        return Promise.resolve(
+          new Response('private file', {
+            headers: {
+              'Content-Type': 'application/pdf',
+              'Content-Disposition': 'attachment; filename="calculo.pdf"',
+            },
+          })
+        );
+      }
+      if (url.endsWith(`/materials/${materialId}`)) {
+        return Promise.resolve(json(currentMaterial));
+      }
+      if (url.startsWith(`${api}/quality/moderation/materials?`)) {
+        return Promise.resolve(
+          json({ items: [material], page: 1, pageSize: 20, total: 1 })
+        );
+      }
+      return Promise.resolve(json({}, 404));
+    });
+
+    mount('MODERATOR');
+    await user.click(
+      await screen.findByRole('button', { name: 'Previsualizar PDF' })
+    );
+    await screen.findByTitle('Previsualización PDF v1');
+
+    // Otro moderador cambia el estado; nuestra cola aún contiene el pendiente.
+    currentMaterial = {
+      ...material,
+      status,
+      revision: material.revision + 1,
+      verified: status === 'PUBLISHED',
+    };
+
+    await user.click(
+      screen.getByRole('button', { name: 'Actualizar detalle' })
+    );
+
+    // Esperar el nuevo estado real del detalle, no el bloqueo durante la carga.
+    await screen.findByText(status, { exact: true });
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: 'Actualizar detalle' })
+      ).toBeEnabled();
+      expect(
+        screen.getByRole('button', { name: 'Previsualizar PDF' })
+      ).toBeDisabled();
+      expect(
+        screen.getByRole('button', { name: 'Descargar calculo.pdf' })
+      ).toBeEnabled();
+      expect(
+        screen.queryByTitle('Previsualización PDF v1')
+      ).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Aprobar' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Rechazar' })).toBeDisabled();
+    });
+
+    expect(revokeObjectURL).toHaveBeenCalledWith('blob:moderation-preview');
+    await user.click(screen.getByRole('button', { name: 'Previsualizar PDF' }));
+    expect(previewCalls()).toHaveLength(1);
+
+    await user.click(
+      screen.getByRole('button', { name: 'Descargar calculo.pdf' })
+    );
+    await waitFor(() => expect(clickDownload).toHaveBeenCalledTimes(1));
+    expect(fetchMock).toHaveBeenCalledWith(
+      `${api}/quality/moderation/materials/${materialId}/versions/${versionId}/download`,
+      expect.objectContaining({
+        headers: { Authorization: 'Bearer admin-token' },
+      })
+    );
+  }
+);

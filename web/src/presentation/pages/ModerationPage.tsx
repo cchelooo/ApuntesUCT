@@ -293,9 +293,8 @@ export function ModerationPage() {
               <ModerationMaterialDetail
                 key={JSON.stringify([activeKey, session.user.role])}
                 material={activeDetail}
-                actionsDisabled={
-                  detail.isError ||
-                  detail.isFetching ||
+                actionsDisabled={detail.isError || detail.isFetching}
+                previewDisabled={
                   activeDetail.status !== 'PENDING_REVIEW' ||
                   (appliedDecision?.materialId === activeDetail.id &&
                     appliedDecision.revision === activeDetail.revision &&

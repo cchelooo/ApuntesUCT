@@ -18,6 +18,7 @@ interface ModerationMaterialDetailProps {
     signal: AbortSignal
   ) => Promise<Blob>;
   actionsDisabled?: boolean;
+  previewDisabled?: boolean;
 }
 
 function formatDate(value: string): string {
@@ -69,10 +70,12 @@ export function ModerationMaterialDetail({
   downloadVersion,
   previewVersion,
   actionsDisabled = false,
+  previewDisabled = false,
 }: ModerationMaterialDetailProps) {
   const [selectedVersionId, setSelectedVersionId] = useState<string | null>(
     null
   );
+  const isPreviewDisabled = actionsDisabled || previewDisabled;
 
   return (
     <section
@@ -162,9 +165,9 @@ export function ModerationMaterialDetail({
                     {version.mimeType === 'application/pdf' && (
                       <button
                         type="button"
-                        disabled={actionsDisabled}
+                        disabled={isPreviewDisabled}
                         aria-expanded={
-                          !actionsDisabled && selectedVersionId === version.id
+                          !isPreviewDisabled && selectedVersionId === version.id
                         }
                         className="rounded border border-catalog-line px-3 py-2 disabled:opacity-50"
                         onClick={() =>
@@ -173,7 +176,7 @@ export function ModerationMaterialDetail({
                           )
                         }
                       >
-                        {selectedVersionId === version.id && !actionsDisabled
+                        {selectedVersionId === version.id && !isPreviewDisabled
                           ? 'Cerrar previsualización'
                           : 'Previsualizar PDF'}
                       </button>
@@ -185,7 +188,7 @@ export function ModerationMaterialDetail({
                     />
                   </div>
                 </div>
-                {!actionsDisabled &&
+                {!isPreviewDisabled &&
                   version.mimeType === 'application/pdf' &&
                   selectedVersionId === version.id && (
                     <ModerationPdfPreview
