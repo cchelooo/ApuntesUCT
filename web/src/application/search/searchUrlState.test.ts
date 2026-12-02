@@ -45,4 +45,18 @@ describe('searchUrlState', () => {
     });
     expect(params.toString()).toBe('sort=recent&universityId=u1&year=2026');
   });
+
+  it.each(['rating', 'verified', 'reputation'] as const)(
+    'lee y conserva el orden de calidad %s',
+    (sort) => {
+      const state = parseSearchUrl(
+        new URLSearchParams(`q=algebra&sort=${sort}&page=2&type=EXAM`)
+      );
+
+      expect(state.sort).toBe(sort);
+      expect(buildSearchParams(state).toString()).toBe(
+        `q=algebra&sort=${sort}&page=2&type=EXAM`
+      );
+    }
+  );
 });

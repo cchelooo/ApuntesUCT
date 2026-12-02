@@ -81,6 +81,60 @@ describe('searchApi', () => {
     );
   });
 
+  it.each([
+    ['rating', 'rating'],
+    ['verified', 'verified'],
+    ['reputation', 'reputation'],
+  ] as const)(
+    'envía el orden %s al Backend sin reordenar localmente la página',
+    async (sort, sortBy) => {
+      const fetchMock = vi.fn().mockResolvedValue(
+        Response.json({
+          results: [
+            {
+              id: 'backend-first',
+              status: 'PUBLISHED',
+              ratingAverage: 2,
+              ratingCount: 1,
+              authorReputation: 10,
+            },
+            {
+              id: 'backend-second',
+              status: 'PUBLISHED',
+              ratingAverage: 5,
+              ratingCount: 3,
+              authorReputation: 99,
+            },
+          ],
+          page: 2,
+          pageSize: 10,
+          total: 25,
+        })
+      );
+      vi.stubGlobal('fetch', fetchMock);
+
+      const result = await fetchSearch({
+        q: 'cálculo',
+        sort,
+        page: 2,
+        pageSize: 10,
+        filters: { universityId: 'u1', type: 'EXAM' },
+      });
+
+      const requestedUrl = new URL(String(fetchMock.mock.calls[0][0]));
+      expect(requestedUrl.searchParams.get('sortBy')).toBe(sortBy);
+      expect(requestedUrl.searchParams.get('order')).toBe('desc');
+      expect(requestedUrl.searchParams.get('q')).toBe('cálculo');
+      expect(requestedUrl.searchParams.get('universityId')).toBe('u1');
+      expect(requestedUrl.searchParams.get('type')).toBe('EXAM');
+      expect(requestedUrl.searchParams.get('page')).toBe('2');
+      expect(result.items.map((item) => item.id)).toEqual([
+        'backend-first',
+        'backend-second',
+      ]);
+    }
+  );
+
   it('no consulta un origen alternativo cuando VITE_API_URL está vacía', async () => {
     vi.stubEnv('VITE_API_URL', '');
     const fetchMock = vi.fn();

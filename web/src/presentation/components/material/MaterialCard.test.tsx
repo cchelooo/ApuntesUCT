@@ -77,6 +77,44 @@ describe('MaterialCard', () => {
     expect(screen.queryByText('Material verificado')).not.toBeInTheDocument();
   });
 
+  it('muestra valoración, cantidad de votos y reputación cuando llegan en el DTO', () => {
+    renderCard(
+      buildMaterial({
+        verified: true,
+        ratingAverage: 4.25,
+        ratingCount: 4,
+        authorReputation: 87.5,
+      })
+    );
+
+    expect(
+      screen.getByText('Calificación promedio: 4,25 / 5 · 4 valoraciones')
+    ).toBeInTheDocument();
+    expect(screen.getByText('Material verificado')).toBeInTheDocument();
+    expect(
+      screen.getByText('Reputación del autor: 87,5/100')
+    ).toBeInTheDocument();
+  });
+
+  it('indica que no hay valoraciones sin mostrar una puntuación', () => {
+    const { container } = renderCard(
+      buildMaterial({ ratingAverage: null, ratingCount: 0 })
+    );
+
+    expect(screen.getByText('Sin valoraciones')).toBeInTheDocument();
+    expect(container.textContent).not.toMatch(/[1-5],[0-9]+\s*\/\s*5/);
+  });
+
+  it('omite las señales de calificación cuando Search solo devuelve métricas nulas', () => {
+    renderCard(buildMaterial({ ratingAverage: null }));
+
+    expect(
+      screen.queryByRole('group', { name: 'Estado y señales de calidad' })
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText(/Calificación promedio/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Reputación del autor/)).not.toBeInTheDocument();
+  });
+
   it('funciona sin datos opcionales ni información de Quality Service', () => {
     renderCard(
       buildMaterial({
