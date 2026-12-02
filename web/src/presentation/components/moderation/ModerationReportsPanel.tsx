@@ -69,6 +69,14 @@ function getErrorMessage(error: unknown): string {
     typeof error === 'object' &&
     error !== null &&
     'status' in error &&
+    error.status === 409
+  ) {
+    return 'El reporte cambió mientras lo revisabas. La lista se actualizó; revisa el estado vigente y decide cómo continuar.';
+  }
+  if (
+    typeof error === 'object' &&
+    error !== null &&
+    'status' in error &&
     error.status === 0
   ) {
     return 'No se pudo conectar con Quality Service. Verifica tu conexión e inténtalo nuevamente.';
@@ -162,7 +170,30 @@ export function ModerationReportsPanel({
       setNotice(updateMessage(update.status));
       void queryClient.invalidateQueries({ queryKey: currentKeyPrefix });
     },
+    onError: async (error, update) => {
+      if (!(error instanceof ReportRequestError) || error.status !== 409) {
+        return;
+      }
+
+      idempotencyByReport.current.delete(update.reportId);
+      setNotes((current) => {
+        if (!(update.reportId in current)) return current;
+        const next = { ...current };
+        delete next[update.reportId];
+        return next;
+      });
+      await queryClient.invalidateQueries({
+        queryKey: ['moderation-reports', accessToken],
+      });
+    },
   });
+
+  const lastPage = reports.data
+    ? Math.max(1, Math.ceil(reports.data.total / reports.data.pageSize))
+    : page;
+  if (!reports.isFetching && !reports.isError && page > lastPage) {
+    setPage(lastPage);
+  }
 
   if (!authorized) return null;
 
