@@ -21,7 +21,10 @@ const {
   PrismaClient: MaterialDb,
 } = require('../material-service/node_modules/.prisma/material-client');
 const { PrismaClient: AuthDb } = require('../node_modules/.prisma/auth-client');
-const { serviceToken } = load('quality-service', 'infrastructure/moderation/service-assertion');
+const { serviceToken } = load(
+  'quality-service',
+  'infrastructure/moderation/service-assertion',
+);
 const pem = (key, type) => key.export({ type, format: 'pem' }).toString();
 
 test(
@@ -46,7 +49,9 @@ test(
     });
     const authKeys = generateKeyPairSync('rsa', { modulusLength: 2048 }),
       serviceKeys = generateKeyPairSync('rsa', { modulusLength: 2048 });
-    writeFileSync(join(directory, 'auth.pem'), pem(authKeys.privateKey, 'pkcs8'), { mode: 0o600 });
+    writeFileSync(join(directory, 'auth.pem'), pem(authKeys.privateKey, 'pkcs8'), {
+      mode: 0o600,
+    });
     Object.assign(process.env, {
       NODE_ENV: 'test',
       JWT_PRIVATE_KEY_PATH: join(directory, 'auth.pem'),
@@ -145,9 +150,11 @@ test(
             .QualityIdentityController,
         ],
         providers: [
-          load('auth-service', 'infrastructure/security/access-token.service').AccessTokenService,
+          load('auth-service', 'infrastructure/security/access-token.service')
+            .AccessTokenService,
           {
-            provide: load('auth-service', 'infrastructure/prisma/prisma.service').PrismaService,
+            provide: load('auth-service', 'infrastructure/prisma/prisma.service')
+              .PrismaService,
             useValue: a,
           },
         ],
@@ -160,7 +167,8 @@ test(
       });
       process.env.AUTH_INTERNAL_URL = await authApp.getUrl();
       const tokens = authApp.get(
-        load('auth-service', 'infrastructure/security/access-token.service').AccessTokenService,
+        load('auth-service', 'infrastructure/security/access-token.service')
+          .AccessTokenService,
       );
       token = tokens.issue(moderator);
       adminToken = tokens.issue(admin);
@@ -234,7 +242,8 @@ test(
           load('material-service', 'infrastructure/moderation/quality-service.guard')
             .QualityServiceGuard,
           {
-            provide: load('material-service', 'infrastructure/prisma/prisma.service').PrismaService,
+            provide: load('material-service', 'infrastructure/prisma/prisma.service')
+              .PrismaService,
             useValue: m,
           },
           {
@@ -267,7 +276,8 @@ test(
       // sustituye por un puerto vacío porque las pruebas no usan filtros académicos.
       const searchModule = await Test.createTestingModule({
         controllers: [
-          load('search-service', 'presentation/controllers/search.controller').SearchController,
+          load('search-service', 'presentation/controllers/search.controller')
+            .SearchController,
         ],
         providers: [
           load('search-service', 'application/services/search.service').SearchService,
@@ -323,7 +333,54 @@ test(
         key = randomUUID(),
         jwt = token,
         target = gatewayBase,
-      ) => http(target, path(mat.id) + '/decisions', jwt, 'POST', body, { 'Idempotency-Key': key });
+      ) =>
+        http(target, path(mat.id) + '/decisions', jwt, 'POST', body, {
+          'Idempotency-Key': key,
+        });
+      async function waitForApplied(operationId, timeoutMs = 10000) {
+        const deadline = Date.now() + timeoutMs;
+
+        while (Date.now() < deadline) {
+          await worker.tick();
+
+          const operation = await q.moderationOperation.findUniqueOrThrow({
+            where: { id: operationId },
+          });
+
+          if (operation.state === 'APPLIED') {
+            return operation;
+          }
+
+          assert.notEqual(
+            operation.state,
+            'FAILED',
+            `La operación ${operationId} falló: ${JSON.stringify(operation.failure)}`,
+          );
+
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        }
+
+        const operation = await q.moderationOperation.findUniqueOrThrow({
+          where: { id: operationId },
+        });
+        const outbox = await q.moderationOutbox.findUnique({
+          where: { operationId },
+        });
+
+        assert.fail(
+          `La operación no llegó a APPLIED dentro de ${timeoutMs} ms: ${JSON.stringify({
+            operationId,
+            state: operation.state,
+            failure: operation.failure,
+            outbox: outbox && {
+              attempts: outbox.attempts,
+              nextAttemptAt: outbox.nextAttemptAt,
+              leaseUntil: outbox.leaseUntil,
+              completedAt: outbox.completedAt,
+            },
+          })}`,
+        );
+      }
       const pending = await material();
       await t.test(
         '401 sin token, expirado, firma falsa o mock; 403 STUDENT incluso GET privado',
@@ -334,10 +391,14 @@ test(
             audience: 'test-api',
             expiresIn: -1,
           });
-          const forged = sign({ sub: moderator.id, role: 'MODERATOR' }, serviceKeys.privateKey, {
-            algorithm: 'RS256',
-            expiresIn: 60,
-          });
+          const forged = sign(
+            { sub: moderator.id, role: 'MODERATOR' },
+            serviceKeys.privateKey,
+            {
+              algorithm: 'RS256',
+              expiresIn: 60,
+            },
+          );
           const mock = sign(
             { sub: moderator.id, role: 'MODERATOR', mock: true },
             authKeys.privateKey,
@@ -355,7 +416,10 @@ test(
             assert.equal(r.status, 401);
             assert.equal(r.headers.get('www-authenticate'), 'Bearer');
           }
-          assert.equal((await submit(pending, undefined, randomUUID(), studentToken)).status, 403);
+          assert.equal(
+            (await submit(pending, undefined, randomUUID(), studentToken)).status,
+            403,
+          );
           assert.equal((await http(gatewayBase, path(pending.id), studentToken)).status, 403);
           assert.equal((await http(base, path(pending.id), studentToken)).status, 403);
           assert.equal(await q.moderationOperation.count(), 0);
@@ -372,14 +436,21 @@ test(
           assert.equal(list.status, 200);
           assert.equal(list.body.total, 1);
           const dl = await fetch(
-            gatewayBase + path(pending.id) + '/versions/' + pending.versions[0].id + '/download',
+            gatewayBase +
+              path(pending.id) +
+              '/versions/' +
+              pending.versions[0].id +
+              '/download',
             { headers: { Authorization: 'Bearer ' + token } },
           );
           assert.equal(dl.status, 200);
           assert.equal(dl.headers.get('cache-control'), 'no-store');
           assert.match(dl.headers.get('content-disposition'), /^attachment/);
           assert.deepEqual(Buffer.from(await dl.arrayBuffer()), fileBytes);
-          assert.equal((await http(materialBase, '/api/v1/materials/' + pending.id)).status, 404);
+          assert.equal(
+            (await http(materialBase, '/api/v1/materials/' + pending.id)).status,
+            404,
+          );
           assert.ok(
             audits.some(
               (e) =>
@@ -437,7 +508,10 @@ test(
             await m.qualityDecisionReceipt.count({ where: { operationId: approved.id } }),
             1,
           );
-          assert.equal((await http(materialBase, '/api/v1/materials/' + pending.id)).status, 200);
+          assert.equal(
+            (await http(materialBase, '/api/v1/materials/' + pending.id)).status,
+            200,
+          );
           assert.equal(
             (
               await submit(
@@ -513,7 +587,10 @@ test(
           );
           assert.ok(responses.every((r) => r.status === 202));
           assert.equal(new Set(responses.map((r) => r.body.id)).size, 1);
-          assert.equal(await q.review.count({ where: { operationId: responses[0].body.id } }), 1);
+          assert.equal(
+            await q.review.count({ where: { operationId: responses[0].body.id } }),
+            1,
+          );
           await Promise.all([worker.tick(), worker.tick()]);
           assert.equal((await m.material.findUnique({ where: { id: mat.id } })).revision, 2);
         },
@@ -527,7 +604,9 @@ test(
         assert.ok(responses.every((r) => r.status === 202));
         await Promise.all([worker.tick(), worker.tick()]);
         await worker.tick();
-        const operations = await q.moderationOperation.findMany({ where: { materialId: mat.id } });
+        const operations = await q.moderationOperation.findMany({
+          where: { materialId: mat.id },
+        });
         assert.deepEqual(operations.map((o) => o.state).sort(), ['APPLIED', 'FAILED']);
         assert.equal((await m.material.findUnique({ where: { id: mat.id } })).revision, 2);
       });
@@ -541,7 +620,10 @@ test(
         );
         try {
           assert.equal((await submit(mat)).status, 503);
-          assert.equal(await q.moderationOperation.count({ where: { materialId: mat.id } }), 0);
+          assert.equal(
+            await q.moderationOperation.count({ where: { materialId: mat.id } }),
+            0,
+          );
           assert.equal(await q.review.count({ where: { materialId: mat.id } }), 0);
         } finally {
           await q.$executeRawUnsafe(
@@ -555,7 +637,8 @@ test(
           const mat = await material();
           const r = await submit(mat);
           const client = qualityApp.get(
-            load('quality-service', 'infrastructure/moderation/material-client').MaterialClient,
+            load('quality-service', 'infrastructure/moderation/material-client')
+              .MaterialClient,
           );
           const original = client.apply.bind(client);
           let lose = true;
@@ -589,31 +672,35 @@ test(
           }
         },
       );
-      await t.test('permisos actuales: cuenta inactiva, rol perdido y token revocado', async () => {
-        const mat = await material();
-        const accepted = await submit(mat);
-        await a.user.update({ where: { id: moderator.id }, data: { active: false } });
-        assert.equal((await http(base, path(mat.id), token)).status, 403);
-        await a.user.update({
-          where: { id: moderator.id },
-          data: { active: true, role: 'STUDENT' },
-        });
-        assert.equal((await submit(await material())).status, 403);
-        // Already accepted operations keep their original authorization.
-        await worker.tick();
-        assert.equal(
-          (await q.moderationOperation.findUnique({ where: { id: accepted.body.id } })).state,
-          'APPLIED',
-        );
-        await a.user.update({
-          where: { id: moderator.id },
-          data: { role: 'MODERATOR', tokenVersion: { increment: 1 } },
-        });
-        assert.equal((await http(base, path(mat.id), token)).status, 401);
-        moderator = await a.user.findUnique({ where: { id: moderator.id } });
-        token = tokens.issue(moderator);
-        assert.equal((await http(base, path(mat.id), token)).status, 200);
-      });
+      await t.test(
+        'permisos actuales: cuenta inactiva, rol perdido y token revocado',
+        async () => {
+          const mat = await material();
+          const accepted = await submit(mat);
+          await a.user.update({ where: { id: moderator.id }, data: { active: false } });
+          assert.equal((await http(base, path(mat.id), token)).status, 403);
+          await a.user.update({
+            where: { id: moderator.id },
+            data: { active: true, role: 'STUDENT' },
+          });
+          assert.equal((await submit(await material())).status, 403);
+          // Already accepted operations keep their original authorization.
+          await worker.tick();
+          assert.equal(
+            (await q.moderationOperation.findUnique({ where: { id: accepted.body.id } }))
+              .state,
+            'APPLIED',
+          );
+          await a.user.update({
+            where: { id: moderator.id },
+            data: { role: 'MODERATOR', tokenVersion: { increment: 1 } },
+          });
+          assert.equal((await http(base, path(mat.id), token)).status, 401);
+          moderator = await a.user.findUnique({ where: { id: moderator.id } });
+          token = tokens.issue(moderator);
+          assert.equal((await http(base, path(mat.id), token)).status, 200);
+        },
+      );
       await t.test(
         'nueva versión oculta el agregado y provoca conflicto de revisión en decisión pendiente',
         async () => {
@@ -626,19 +713,31 @@ test(
           await new CreateMaterialVersion(m, storage).execute(
             mat.id,
             { id: author.id, universityId: null },
-            { buffer: Buffer.from('new'), mimetype: 'application/pdf', originalname: 'new.pdf' },
+            {
+              buffer: Buffer.from('new'),
+              mimetype: 'application/pdf',
+              originalname: 'new.pdf',
+            },
           );
           await worker.tick();
           assert.equal(
-            (await q.moderationOperation.findUnique({ where: { id: accepted.body.id } })).state,
+            (await q.moderationOperation.findUnique({ where: { id: accepted.body.id } }))
+              .state,
             'FAILED',
           );
           await new CreateMaterialVersion(m, storage).execute(
             pending.id,
             { id: author.id, universityId: null },
-            { buffer: Buffer.from('new'), mimetype: 'application/pdf', originalname: 'new.pdf' },
+            {
+              buffer: Buffer.from('new'),
+              mimetype: 'application/pdf',
+              originalname: 'new.pdf',
+            },
           );
-          assert.equal((await http(materialBase, '/api/v1/materials/' + pending.id)).status, 404);
+          assert.equal(
+            (await http(materialBase, '/api/v1/materials/' + pending.id)).status,
+            404,
+          );
         },
       );
       await t.test(
@@ -655,7 +754,10 @@ test(
             { id: moderator.id, role: 'MODERATOR', authorizedAt: new Date().toISOString() },
           );
           assert.equal((await http(materialBase, resource, assertion)).status, 200);
-          assert.equal((await http(materialBase, '/api/v1' + resource, assertion)).status, 404);
+          assert.equal(
+            (await http(materialBase, '/api/v1' + resource, assertion)).status,
+            404,
+          );
         },
       );
       await t.test(
@@ -734,7 +836,11 @@ test(
           );
           await q.moderationOutbox.update({
             where: { operationId: r.body.id },
-            data: { nextAttemptAt: new Date(0), leaseToken: randomUUID(), leaseUntil: new Date(0) },
+            data: {
+              nextAttemptAt: new Date(0),
+              leaseToken: randomUUID(),
+              leaseUntil: new Date(0),
+            },
           });
           const restarted = new (load(
             'quality-service',
@@ -742,7 +848,8 @@ test(
           ).ModerationWorker)(
             q,
             qualityApp.get(
-              load('quality-service', 'infrastructure/moderation/material-client').MaterialClient,
+              load('quality-service', 'infrastructure/moderation/material-client')
+                .MaterialClient,
             ),
           );
           await restarted.tick();
@@ -832,12 +939,7 @@ test(
           const decide = async (body, key = randomUUID()) => {
             const accepted = await submit(mat, body, key);
             assert.equal(accepted.status, 202, JSON.stringify(accepted.body));
-            await worker.tick();
-            const operation = await q.moderationOperation.findUnique({
-              where: { id: accepted.body.id },
-            });
-            assert.equal(operation.state, 'APPLIED', JSON.stringify(operation.failure));
-            return operation;
+            return waitForApplied(accepted.body.id);
           };
           const state = async () => {
             const row = await m.material.findUnique({ where: { id: mat.id } });
@@ -903,7 +1005,11 @@ test(
           assert.equal(await downloadStatus(), 404);
 
           // REOPEN desde RETIRED no publica; requiere una aprobación posterior.
-          await decide({ action: 'REOPEN', expectedRevision: 5, reason: 'Revisión solicitada' });
+          await decide({
+            action: 'REOPEN',
+            expectedRevision: 5,
+            reason: 'Revisión solicitada',
+          });
           assert.deepEqual(await state(), {
             status: 'PENDING_REVIEW',
             verified: false,
@@ -1019,17 +1125,38 @@ test(
         'repetir RETIRE con la misma clave no duplica transiciones ni recibos',
         async () => {
           const mat = await material(author.id, 'Idem' + randomUUID().replaceAll('-', ''));
-          const approved = await submit(mat, { action: 'APPROVE', expectedRevision: 1 });
-          assert.equal(approved.status, 202);
-          await worker.tick();
+
+          const approved = await submit(mat, {
+            action: 'APPROVE',
+            expectedRevision: 1,
+          });
+
+          assert.equal(approved.status, 202, JSON.stringify(approved.body));
+          await waitForApplied(approved.body.id);
+
+          const published = await m.material.findUniqueOrThrow({
+            where: { id: mat.id },
+          });
+
+          assert.equal(published.status, 'PUBLISHED');
+          assert.equal(published.revision, 2);
+
           const key = randomUUID();
-          const body = { action: 'RETIRE', expectedRevision: 2, reason: 'Fuera de programa' };
+          const body = {
+            action: 'RETIRE',
+            expectedRevision: 2,
+            reason: 'Fuera de programa',
+          };
+
           const first = await submit(mat, body, key);
-          assert.equal(first.status, 202);
-          await worker.tick();
+
+          assert.equal(first.status, 202, JSON.stringify(first.body));
+          await waitForApplied(first.body.id);
+
           const replay = await submit(mat, body, key);
           assert.equal(replay.status, 200);
           assert.equal(replay.body.id, first.body.id);
+          assert.equal(replay.body.state, 'APPLIED');
           const conflict = await submit(mat, { ...body, reason: 'Otro motivo' }, key);
           assert.equal(conflict.status, 409);
           assert.equal(conflict.body.code, 'IDEMPOTENCY_CONFLICT');

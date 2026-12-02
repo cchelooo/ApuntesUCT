@@ -135,7 +135,7 @@ class ProfileScreen extends ConsumerWidget {
         context.push('/search');
         break;
       case AppNavigationDestination.library:
-        context.push('/library');
+        context.push('/favorites');
         break;
       case AppNavigationDestination.profile:
         // Ya estamos en perfil

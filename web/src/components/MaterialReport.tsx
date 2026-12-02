@@ -17,6 +17,18 @@ import {
 } from '../domain/quality/qualityInteractions';
 import { localQualityAdapter } from '../adapters/localQualityAdapter';
 
+const CONNECTION_ERROR =
+  'No se pudo enviar el reporte por un problema de conexión o transporte. Revisa tu conexión e inténtalo nuevamente.';
+
+function isConnectionFailure(error: unknown): boolean {
+  return (
+    (typeof navigator !== 'undefined' && navigator.onLine === false) ||
+    error instanceof TypeError ||
+    (error instanceof Error &&
+      /connection|conexi|network|red|transport/i.test(error.message))
+  );
+}
+
 export interface MaterialReportProps {
   materialId: string;
   accessToken?: string;
@@ -51,10 +63,13 @@ function MaterialReportForSession({
   const [error, setError] = useState('');
   const isAuthenticated = hasValidAccessToken(accessToken);
   const operationIdRef = useRef(0);
+  const abortControllerRef = useRef<AbortController | null>(null);
 
   useEffect(
     () => () => {
       operationIdRef.current += 1;
+      abortControllerRef.current?.abort();
+      abortControllerRef.current = null;
     },
     []
   );
@@ -114,19 +129,38 @@ function MaterialReportForSession({
   async function submitReport(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!hasValidAccessToken(accessToken) || !reason || isSubmitting) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      setError(CONNECTION_ERROR);
+      return;
+    }
 
     const operationId = ++operationIdRef.current;
+    const abortController = new AbortController();
+    abortControllerRef.current = abortController;
     setIsSubmitting(true);
     setError('');
     setFeedback('');
 
+    const cancelWhenOffline = () => {
+      if (operationId !== operationIdRef.current) return;
+      abortController.abort();
+      operationIdRef.current += 1;
+      abortControllerRef.current = null;
+      setIsSubmitting(false);
+      setError(CONNECTION_ERROR);
+    };
+    window.addEventListener('offline', cancelWhenOffline, { once: true });
+
     try {
-      const receipt = await adapter.submitReport({
-        materialId,
-        reason,
-        details: details.trim() || undefined,
-        accessToken,
-      });
+      const receipt = await adapter.submitReport(
+        {
+          materialId,
+          reason,
+          details: details.trim() || undefined,
+          accessToken,
+        },
+        abortController.signal
+      );
       if (operationId !== operationIdRef.current) return;
       setFeedback(
         getOperationFeedback(
@@ -136,11 +170,19 @@ function MaterialReportForSession({
         )
       );
       setIsSubmitted(true);
-    } catch {
+    } catch (error) {
       if (operationId !== operationIdRef.current) return;
-      setError('No se pudo enviar el reporte. Inténtalo nuevamente más tarde.');
+      setError(
+        isConnectionFailure(error)
+          ? CONNECTION_ERROR
+          : 'No se pudo enviar el reporte. Inténtalo nuevamente más tarde.'
+      );
     } finally {
-      if (operationId === operationIdRef.current) setIsSubmitting(false);
+      window.removeEventListener('offline', cancelWhenOffline);
+      if (operationId === operationIdRef.current) {
+        setIsSubmitting(false);
+        abortControllerRef.current = null;
+      }
     }
   }
 

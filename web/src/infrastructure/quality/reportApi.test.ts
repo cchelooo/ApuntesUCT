@@ -89,6 +89,33 @@ describe('createMaterialReport S3-16 contract', () => {
     expect(String(init?.body)).not.toContain('RETIRED');
   });
 
+  it('propaga la señal para cancelar un envío pendiente', async () => {
+    vi.mocked(window.fetch).mockResolvedValueOnce({
+      ok: true,
+      status: 201,
+      json: () =>
+        Promise.resolve({
+          id: '00000005-1111-4111-8111-111111111111',
+          status: 'OPEN',
+        }),
+    } as unknown as Response);
+    const controller = new AbortController();
+
+    await createMaterialReport(
+      {
+        materialId: '00000001-1111-4111-8111-111111111111',
+        reason: 'BROKEN_RESOURCE',
+        accessToken: 'session-token',
+        idempotencyKey: '00000009-1111-4111-8111-111111111111',
+      },
+      controller.signal
+    );
+
+    expect(vi.mocked(window.fetch).mock.calls[0][1]?.signal).toBe(
+      controller.signal
+    );
+  });
+
   it('reconoce replay HTTP 200 como el reporte existente', async () => {
     vi.mocked(window.fetch).mockResolvedValueOnce({
       ok: true,

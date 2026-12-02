@@ -6,6 +6,7 @@ import {
   fetchModerationQueue,
   ModerationRequestError,
   submitModerationDecision,
+  previewModerationVersion,
 } from './moderationApi';
 
 const materialId = '00000001-1111-4111-8111-111111111111';
@@ -406,6 +407,113 @@ describe('Moderation API contract', () => {
         role: 'ADMIN',
         idempotencyKey: '00000008-1111-4111-8111-111111111111',
       })
+    ).rejects.toMatchObject({ status: 502 });
+  });
+
+  it.each(['MODERATOR', 'ADMIN'])(
+    'permite previsualizar un PDF con el rol %s',
+    async (role) => {
+      const pdf = new Blob(['%PDF-1.7'], {
+        type: 'application/pdf',
+      });
+
+      const controller = new AbortController();
+
+      vi.mocked(window.fetch).mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        blob: async () => pdf,
+      } as Response);
+
+      const result = await previewModerationVersion(
+        'session-token',
+        role,
+        materialId,
+        version,
+        controller.signal
+      );
+
+      expect(result).toBe(pdf);
+
+      expect(window.fetch).toHaveBeenCalledWith(
+        `https://gateway.test/api/v1/materials/admin/${materialId}/preview?versionId=${version.id}`,
+        {
+          method: 'GET',
+          headers: {
+            Authorization: 'Bearer session-token',
+            Accept: 'application/pdf',
+          },
+          cache: 'no-store',
+          signal: controller.signal,
+        }
+      );
+    }
+  );
+
+  it('impide previsualizar archivos a un estudiante', async () => {
+    await expect(
+      previewModerationVersion('session-token', 'STUDENT', materialId, version)
+    ).rejects.toMatchObject({ status: 403 });
+
+    expect(window.fetch).not.toHaveBeenCalled();
+  });
+
+  it('rechaza una sesión sin token', async () => {
+    await expect(
+      previewModerationVersion('', 'MODERATOR', materialId, version)
+    ).rejects.toMatchObject({ status: 401 });
+
+    expect(window.fetch).not.toHaveBeenCalled();
+  });
+
+  it.each([401, 403, 404, 500])(
+    'maneja correctamente el error HTTP %i',
+    async (status) => {
+      vi.mocked(window.fetch).mockResolvedValueOnce({
+        ok: false,
+        status,
+        json: async () => ({}),
+      } as Response);
+
+      await expect(
+        previewModerationVersion(
+          'session-token',
+          'MODERATOR',
+          materialId,
+          version
+        )
+      ).rejects.toMatchObject({ status });
+    }
+  );
+
+  it('no solicita la previsualización de archivos que no son PDF', async () => {
+    await expect(
+      previewModerationVersion('session-token', 'MODERATOR', materialId, {
+        ...version,
+        mimeType: 'image/png',
+      })
+    ).rejects.toMatchObject({ status: 415 });
+
+    expect(window.fetch).not.toHaveBeenCalled();
+  });
+
+  it('rechaza respuestas que no contienen un PDF', async () => {
+    vi.mocked(window.fetch).mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      blob: async () =>
+        new Blob(['invalid content'], {
+          type: 'text/html',
+        }),
+    } as Response);
+
+    await expect(
+      previewModerationVersion(
+        'session-token',
+        'MODERATOR',
+        materialId,
+        version
+      )
     ).rejects.toMatchObject({ status: 502 });
   });
 });

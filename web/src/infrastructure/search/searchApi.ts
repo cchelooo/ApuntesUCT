@@ -14,11 +14,18 @@ export const DEFAULT_SEARCH_PAGE_SIZE = 20;
 
 const SEARCH_API_SORT: Record<
   SearchSort,
-  { sortBy: 'createdAt' | 'year' | 'title'; order: 'asc' | 'desc' }
+  {
+    sortBy:
+      'createdAt' | 'year' | 'title' | 'rating' | 'verified' | 'reputation';
+    order: 'asc' | 'desc';
+  }
 > = {
   recent: { sortBy: 'createdAt', order: 'desc' },
   year_desc: { sortBy: 'year', order: 'desc' },
   title: { sortBy: 'title', order: 'asc' },
+  rating: { sortBy: 'rating', order: 'desc' },
+  verified: { sortBy: 'verified', order: 'desc' },
+  reputation: { sortBy: 'reputation', order: 'desc' },
 };
 
 function getSearchUrl(): string {

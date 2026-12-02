@@ -7,6 +7,9 @@ export interface MaterialListItem {
   type: string | null;
   status?: string;
   verified?: boolean;
+  ratingCount?: number;
+  ratingAverage?: number | null;
+  authorReputation?: number;
   subjectId?: string | null;
   professorId?: string | null;
 }

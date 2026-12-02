@@ -105,6 +105,98 @@ describe('RatingSelector', () => {
     ).toBeInTheDocument();
   });
 
+  it('sincroniza calificaciones externas sin pisar una mutación en curso', async () => {
+    const user = userEvent.setup();
+    let resolveOperation!: (receipt: QualityOperationReceipt) => void;
+    const pendingOperation = new Promise<QualityOperationReceipt>((resolve) => {
+      resolveOperation = resolve;
+    });
+    const adapter = createAdapter(vi.fn(() => pendingOperation));
+    const { rerender } = render(
+      <RatingSelector
+        materialId="material-1"
+        accessToken="session-token"
+        initialRating={2}
+        initialRatingVersion={1}
+        adapter={adapter}
+      />
+    );
+
+    rerender(
+      <RatingSelector
+        materialId="material-1"
+        accessToken="session-token"
+        initialRating={5}
+        initialRatingVersion={2}
+        adapter={adapter}
+      />
+    );
+    expect(screen.getByRole('radio', { name: '5 estrellas' })).toBeChecked();
+
+    await user.click(screen.getByRole('radio', { name: '4 estrellas' }));
+    rerender(
+      <RatingSelector
+        materialId="material-1"
+        accessToken="session-token"
+        initialRating={3}
+        initialRatingVersion={3}
+        adapter={adapter}
+      />
+    );
+    expect(screen.getByRole('radio', { name: '4 estrellas' })).toBeChecked();
+
+    resolveOperation({ source: 'api' });
+    expect(
+      await screen.findByText('Tu calificación fue registrada.')
+    ).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: '3 estrellas' })).toBeChecked();
+
+    rerender(
+      <RatingSelector
+        materialId="material-1"
+        accessToken="session-token"
+        initialRating={2}
+        initialRatingVersion={4}
+        adapter={adapter}
+      />
+    );
+    expect(screen.getByRole('radio', { name: '2 estrellas' })).toBeChecked();
+  });
+
+  it('aplica la lectura posterior aunque repita la calificación previa al clic', async () => {
+    const user = userEvent.setup();
+    const adapter = createAdapter(
+      vi.fn(async () => ({ source: 'api' as const }))
+    );
+    const { rerender } = render(
+      <RatingSelector
+        materialId="material-1"
+        accessToken="session-token"
+        initialRating={3}
+        initialRatingVersion={1}
+        adapter={adapter}
+      />
+    );
+
+    await user.click(screen.getByRole('radio', { name: '5 estrellas' }));
+    expect(
+      await screen.findByText('Tu calificación fue registrada.')
+    ).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: '5 estrellas' })).toBeChecked();
+
+    rerender(
+      <RatingSelector
+        materialId="material-1"
+        accessToken="session-token"
+        initialRating={3}
+        initialRatingVersion={2}
+        adapter={adapter}
+      />
+    );
+
+    expect(screen.getByRole('radio', { name: '3 estrellas' })).toBeChecked();
+  });
+
   it('revierte la selección y no anuncia éxito cuando falla', async () => {
     const user = userEvent.setup();
     const submitRating = vi.fn().mockRejectedValue(new Error('fallo de red'));

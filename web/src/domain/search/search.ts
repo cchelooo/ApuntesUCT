@@ -1,6 +1,7 @@
 import type { MaterialListItem } from '../material/materialListItem';
 
-export type SearchSort = 'recent' | 'year_desc' | 'title';
+export type SearchSort =
+  'recent' | 'year_desc' | 'title' | 'rating' | 'verified' | 'reputation';
 
 export const DEFAULT_SEARCH_SORT: SearchSort = 'recent';
 
@@ -11,6 +12,9 @@ export const SEARCH_SORT_OPTIONS: ReadonlyArray<{
   { value: 'recent', label: 'Más recientes' },
   { value: 'year_desc', label: 'Año (mayor a menor)' },
   { value: 'title', label: 'Título (A-Z)' },
+  { value: 'rating', label: 'Mejor calificación' },
+  { value: 'verified', label: 'Materiales verificados' },
+  { value: 'reputation', label: 'Mayor reputación del autor' },
 ];
 
 export function isSearchSort(value: unknown): value is SearchSort {

@@ -13,6 +13,7 @@ export interface RatingSelectorProps {
   materialId: string;
   accessToken?: string;
   initialRating?: RatingValue;
+  initialRatingVersion?: number;
   adapter?: QualityInteractionsAdapter;
 }
 
@@ -30,15 +31,44 @@ function RatingSelectorForSession({
   materialId,
   accessToken,
   initialRating,
+  initialRatingVersion,
   adapter = localQualityAdapter,
 }: RatingSelectorProps) {
   const groupName = useId();
-  const [rating, setRating] = useState<RatingValue | undefined>(initialRating);
   const [isSaving, setIsSaving] = useState(false);
+  const [ratingState, setRatingState] = useState<{
+    value: RatingValue | undefined;
+    lastInitial: RatingValue | undefined;
+    lastInitialVersion: number | undefined;
+    pendingExternal: { value: RatingValue | undefined } | null;
+  }>(() => ({
+    value: initialRating,
+    lastInitial: initialRating,
+    lastInitialVersion: initialRatingVersion,
+    pendingExternal: null,
+  }));
+  const rating = ratingState.value;
   const [feedback, setFeedback] = useState('');
   const [error, setError] = useState('');
   const isAuthenticated = hasValidAccessToken(accessToken);
+  const idleMessage =
+    adapter === localQualityAdapter
+      ? 'Demostración local: no se sincroniza con el servidor.'
+      : 'Tu calificación se guardará en tu cuenta.';
   const operationIdRef = useRef(0);
+
+  if (
+    ratingState.lastInitial !== initialRating ||
+    ratingState.lastInitialVersion !== initialRatingVersion
+  ) {
+    setRatingState((current) => ({
+      ...current,
+      value: isSaving ? current.value : initialRating,
+      lastInitial: initialRating,
+      lastInitialVersion: initialRatingVersion,
+      pendingExternal: isSaving ? { value: initialRating } : null,
+    }));
+  }
 
   useEffect(
     () => () => {
@@ -52,7 +82,10 @@ function RatingSelectorForSession({
 
     const previousRating = rating;
     const operationId = ++operationIdRef.current;
-    setRating(nextRating);
+    setRatingState((current) => ({
+      ...current,
+      value: nextRating,
+    }));
     setIsSaving(true);
     setFeedback('');
     setError('');
@@ -64,6 +97,10 @@ function RatingSelectorForSession({
         accessToken,
       });
       if (operationId !== operationIdRef.current) return;
+      setRatingState((current) => ({
+        ...current,
+        value: nextRating,
+      }));
       setFeedback(
         getOperationFeedback(
           receipt,
@@ -73,12 +110,29 @@ function RatingSelectorForSession({
       );
     } catch {
       if (operationId !== operationIdRef.current) return;
-      setRating(previousRating);
+      setRatingState((current) => ({
+        ...current,
+        value:
+          current.pendingExternal !== null
+            ? current.pendingExternal.value
+            : previousRating,
+        pendingExternal: null,
+      }));
       setError(
         'No se pudo guardar la calificación. Inténtalo nuevamente más tarde.'
       );
     } finally {
-      if (operationId === operationIdRef.current) setIsSaving(false);
+      if (operationId === operationIdRef.current) {
+        setRatingState((current) => ({
+          ...current,
+          value:
+            current.pendingExternal !== null
+              ? current.pendingExternal.value
+              : current.value,
+          pendingExternal: null,
+        }));
+        setIsSaving(false);
+      }
     }
   }
 
@@ -129,8 +183,7 @@ function RatingSelectorForSession({
           ? 'Inicia sesión para calificar este material.'
           : isSaving
             ? 'Guardando calificación…'
-            : feedback ||
-              'Demostración local: no se sincroniza con el servidor.'}
+            : feedback || idleMessage}
       </p>
       {error && (
         <p role="alert" className="text-sm text-red-700">
