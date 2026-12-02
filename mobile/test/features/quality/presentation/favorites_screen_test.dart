@@ -86,9 +86,7 @@ void main() {
       final authNotifier = _MutableAuthNotifier(userA);
 
       final container = ProviderContainer(
-        overrides: [
-          authStateProvider.overrideWith(() => authNotifier),
-        ],
+        overrides: [authStateProvider.overrideWith(() => authNotifier)],
       );
       addTearDown(container.dispose);
 
@@ -104,8 +102,11 @@ void main() {
       expect(container.read(favoritesProvider).hasData, isTrue);
 
       // Usuario A remueve un favorito localmente en su sesión
-      final firstMaterialId =
-          container.read(favoritesProvider).items.first.materialId;
+      final firstMaterialId = container
+          .read(favoritesProvider)
+          .items
+          .first
+          .materialId;
       container
           .read(favoritesProvider.notifier)
           .removeLocalFavorite(firstMaterialId);
@@ -134,34 +135,42 @@ void main() {
       );
     });
 
-    test('Criterio 4: Identificación explícita de preparación visual (S3-M09)', () {
-      const state = FavoritesState();
-      expect(state.isPreparationMode, isTrue);
-      expect(FavoritesFixtures.preparationNotice, contains('S3-M09'));
-      expect(FavoritesFixtures.preparationNotice, contains('Semana 3'));
-    });
+    test(
+      'Criterio 4: Identificación explícita de preparación visual (S3-M09)',
+      () {
+        const state = FavoritesState();
+        expect(state.isPreparationMode, isTrue);
+        expect(FavoritesFixtures.preparationNotice, contains('S3-M09'));
+        expect(FavoritesFixtures.preparationNotice, contains('Semana 3'));
+      },
+    );
 
-    test('FavoriteItem.toMaterialSummary() mapea disponibilidad correctamente', () {
-      final available = FavoriteItem(
-        id: 'f0000001-0000-4000-8000-000000000001',
-        materialId: 'a0000001-0000-4000-8000-000000000001',
-        title: 'Material A',
-        subjectName: 'Química',
-        careerName: 'Ingeniería',
-        authorName: 'Autor',
-        createdAt: DateTime.utc(2026, 11, 1),
-        available: true,
-      );
+    test(
+      'FavoriteItem.toMaterialSummary() mapea disponibilidad correctamente',
+      () {
+        final available = FavoriteItem(
+          id: 'f0000001-0000-4000-8000-000000000001',
+          materialId: 'a0000001-0000-4000-8000-000000000001',
+          title: 'Material A',
+          subjectName: 'Química',
+          careerName: 'Ingeniería',
+          authorName: 'Autor',
+          createdAt: DateTime.utc(2026, 11, 1),
+          available: true,
+        );
 
-      final unavailable = available.copyWith(available: false);
+        final unavailable = available.copyWith(available: false);
 
-      expect(available.toMaterialSummary().status, equals('APPROVED'));
-      expect(unavailable.toMaterialSummary().status, equals('WITHDRAWN'));
-    });
+        expect(available.toMaterialSummary().status, equals('APPROVED'));
+        expect(unavailable.toMaterialSummary().status, equals('WITHDRAWN'));
+      },
+    );
   });
 
   group('Issue #396: FavoritesScreen - Pruebas de Interfaz Visual (S3-M09)', () {
-    testWidgets('Criterio 1: Renderiza estado de carga (LoadingState)', (tester) async {
+    testWidgets('Criterio 1: Renderiza estado de carga (LoadingState)', (
+      tester,
+    ) async {
       const loadingState = FavoritesState(
         status: FavoritesStatus.loading,
         activeUserId: 'usr-test',
@@ -186,76 +195,84 @@ void main() {
       expect(find.text('Cargando favoritos guardados...'), findsOneWidget);
     });
 
-    testWidgets('Criterio 1 y 4: Renderiza lista de favoritos y aviso de preparación', (tester) async {
-      final dataState = FavoritesState(
-        status: FavoritesStatus.data,
-        items: FavoritesFixtures.defaultFavorites,
-        activeUserId: 'usr-test',
-      );
+    testWidgets(
+      'Criterio 1 y 4: Renderiza lista de favoritos y aviso de preparación',
+      (tester) async {
+        final dataState = FavoritesState(
+          status: FavoritesStatus.data,
+          items: FavoritesFixtures.defaultFavorites,
+          activeUserId: 'usr-test',
+        );
 
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            authStateProvider.overrideWith(() => _PresetAuthNotifier(null)),
-            favoritesProvider.overrideWith(
-              () => _PresetFavoritesNotifier(dataState),
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              authStateProvider.overrideWith(() => _PresetAuthNotifier(null)),
+              favoritesProvider.overrideWith(
+                () => _PresetFavoritesNotifier(dataState),
+              ),
+            ],
+            child: MaterialApp(
+              theme: AppTheme.claro,
+              home: const FavoritesScreen(),
             ),
-          ],
-          child: MaterialApp(
-            theme: AppTheme.claro,
-            home: const FavoritesScreen(),
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
+        );
+        await tester.pumpAndSettle();
 
-      // Aviso explícito de preparación (Criterio 4)
-      expect(find.textContaining('Sprint 3 / S3-M09'), findsOneWidget);
+        // Aviso explícito de preparación (Criterio 4)
+        expect(find.textContaining('Sprint 3 / S3-M09'), findsOneWidget);
 
-      // Tarjetas de favoritos con sus datos
-      expect(
-        find.byType(FavoriteCard),
-        findsNWidgets(FavoritesFixtures.defaultFavorites.length),
-      );
-      expect(
-        find.text('Guía Completa de Cálculo I - Derivadas e Integrales'),
-        findsOneWidget,
-      );
-      expect(
-        find.text('Resumen Estructuras de Datos y Algoritmos en Dart'),
-        findsOneWidget,
-      );
-    });
+        // Tarjetas de favoritos con sus datos
+        expect(
+          find.byType(FavoriteCard),
+          findsNWidgets(FavoritesFixtures.defaultFavorites.length),
+        );
+        expect(
+          find.text('Guía Completa de Cálculo I - Derivadas e Integrales'),
+          findsOneWidget,
+        );
+        expect(
+          find.text('Resumen Estructuras de Datos y Algoritmos en Dart'),
+          findsOneWidget,
+        );
+      },
+    );
 
-    testWidgets('Criterio 1: Renderiza estado vacío (EmptyState) con botón de exploración', (tester) async {
-      const emptyState = FavoritesState(
-        status: FavoritesStatus.empty,
-        items: [],
-        activeUserId: 'usr-test',
-      );
+    testWidgets(
+      'Criterio 1: Renderiza estado vacío (EmptyState) con botón de exploración',
+      (tester) async {
+        const emptyState = FavoritesState(
+          status: FavoritesStatus.empty,
+          items: [],
+          activeUserId: 'usr-test',
+        );
 
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            authStateProvider.overrideWith(() => _PresetAuthNotifier(null)),
-            favoritesProvider.overrideWith(
-              () => _PresetFavoritesNotifier(emptyState),
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              authStateProvider.overrideWith(() => _PresetAuthNotifier(null)),
+              favoritesProvider.overrideWith(
+                () => _PresetFavoritesNotifier(emptyState),
+              ),
+            ],
+            child: MaterialApp(
+              theme: AppTheme.claro,
+              home: const FavoritesScreen(),
             ),
-          ],
-          child: MaterialApp(
-            theme: AppTheme.claro,
-            home: const FavoritesScreen(),
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
+        );
+        await tester.pumpAndSettle();
 
-      expect(find.byType(EmptyState), findsOneWidget);
-      expect(find.text('Sin favoritos guardados'), findsOneWidget);
-      expect(find.text('Explorar materiales'), findsOneWidget);
-    });
+        expect(find.byType(EmptyState), findsOneWidget);
+        expect(find.text('Sin favoritos guardados'), findsOneWidget);
+        expect(find.text('Explorar materiales'), findsOneWidget);
+      },
+    );
 
-    testWidgets('Criterio 1: Renderiza ErrorState y permite reintentar', (tester) async {
+    testWidgets('Criterio 1: Renderiza ErrorState y permite reintentar', (
+      tester,
+    ) async {
       bool retried = false;
 
       await tester.pumpWidget(
@@ -291,68 +308,72 @@ void main() {
       expect(retried, isTrue);
     });
 
-    testWidgets('Criterio 2: Las tarjetas navegan al detalle mediante el ID del material', (tester) async {
-      String? navigatedMaterialId;
+    testWidgets(
+      'Criterio 2: Las tarjetas navegan al detalle mediante el ID del material',
+      (tester) async {
+        String? navigatedMaterialId;
 
-      final testItem = FavoriteItem(
-        id: 'f0aa0001-0000-4000-8000-000000000001',
-        materialId: 'a1bb0001-0000-4000-8000-000000000001',
-        title: 'Material de Prueba para Navegación',
-        subjectName: 'Química',
-        careerName: 'Ingeniería',
-        authorName: 'Docente X',
-        createdAt: DateTime.utc(2026, 11, 1),
-        available: true,
-      );
+        final testItem = FavoriteItem(
+          id: 'f0aa0001-0000-4000-8000-000000000001',
+          materialId: 'a1bb0001-0000-4000-8000-000000000001',
+          title: 'Material de Prueba para Navegación',
+          subjectName: 'Química',
+          careerName: 'Ingeniería',
+          authorName: 'Docente X',
+          createdAt: DateTime.utc(2026, 11, 1),
+          available: true,
+        );
 
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: AppTheme.claro,
-          home: Scaffold(
-            body: FavoriteCard(
-              item: testItem,
-              onTap: () => navigatedMaterialId = testItem.materialId,
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.claro,
+            home: Scaffold(
+              body: FavoriteCard(
+                item: testItem,
+                onTap: () => navigatedMaterialId = testItem.materialId,
+              ),
             ),
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
+        );
+        await tester.pumpAndSettle();
 
-      expect(find.text('Material de Prueba para Navegación'), findsOneWidget);
+        expect(find.text('Material de Prueba para Navegación'), findsOneWidget);
 
-      await tester.tap(find.byType(FavoriteCard));
-      await tester.pumpAndSettle();
+        await tester.tap(find.byType(FavoriteCard));
+        await tester.pumpAndSettle();
 
-      expect(
-        navigatedMaterialId,
-        equals('a1bb0001-0000-4000-8000-000000000001'),
-      );
-    });
+        expect(
+          navigatedMaterialId,
+          equals('a1bb0001-0000-4000-8000-000000000001'),
+        );
+      },
+    );
 
-    testWidgets('Criterio 2: Muestra badge de advertencia cuando el material no está disponible', (tester) async {
-      final unavailableItem = FavoriteItem(
-        id: 'f0aa0002-0000-4000-8000-000000000002',
-        materialId: 'a1bb0002-0000-4000-8000-000000000002',
-        title: 'Material Retirado del Catálogo',
-        subjectName: 'Física',
-        careerName: 'Ingeniería',
-        authorName: 'Docente Y',
-        createdAt: DateTime.utc(2026, 11, 1),
-        available: false,
-      );
+    testWidgets(
+      'Criterio 2: Muestra badge de advertencia cuando el material no está disponible',
+      (tester) async {
+        final unavailableItem = FavoriteItem(
+          id: 'f0aa0002-0000-4000-8000-000000000002',
+          materialId: 'a1bb0002-0000-4000-8000-000000000002',
+          title: 'Material Retirado del Catálogo',
+          subjectName: 'Física',
+          careerName: 'Ingeniería',
+          authorName: 'Docente Y',
+          createdAt: DateTime.utc(2026, 11, 1),
+          available: false,
+        );
 
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: AppTheme.claro,
-          home: Scaffold(
-            body: FavoriteCard(item: unavailableItem),
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.claro,
+            home: Scaffold(body: FavoriteCard(item: unavailableItem)),
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
+        );
+        await tester.pumpAndSettle();
 
-      expect(find.text('No disponible'), findsOneWidget);
-    });
+        expect(find.text('No disponible'), findsOneWidget);
+      },
+    );
   });
 }
 

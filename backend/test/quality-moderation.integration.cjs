@@ -35,6 +35,7 @@ test(
       apps = [],
       clients = [];
     const suffix = randomUUID().replaceAll('-', '');
+    let cleanupStorage = async () => {};
     const directory = mkdtempSync(join(tmpdir(), 'quality-moderation-'));
     const configs = ['QUALITY', 'MATERIAL', 'AUTH'].map((name) => {
       const raw = process.env[`MODERATION_TEST_${name}_DATABASE_URL`];
@@ -174,7 +175,7 @@ test(
       studentToken = tokens.issue(student);
       const fileBytes = Buffer.from('%PDF-1.7\nIntegration fixture');
       const objects = new Map([['fixture', fileBytes]]);
-      const storage = {
+      let storage = {
         async get(key) {
           if (!objects.has(key)) throw Error('missing');
           return Readable.from([objects.get(key)]);
@@ -188,6 +189,38 @@ test(
           objects.delete(key);
         },
       };
+      if (process.env.MODERATION_TEST_MINIO === '1') {
+        const { ConfigService } = require('@nestjs/config');
+        const { Client } = require('minio');
+        const { readMinioConfig } = load('material-service', 'infrastructure/storage/minio.config');
+        const { MinioStorageAdapter } = load(
+          'material-service',
+          'infrastructure/storage/minio-storage.adapter',
+        );
+        const config = new ConfigService({
+          ...process.env,
+          MINIO_BUCKET: `moderation-test-${suffix}`,
+        });
+        const options = readMinioConfig(config);
+        const client = new Client(options.client);
+        await client.makeBucket(options.bucket);
+        cleanupStorage = async () => {
+          const keys = [];
+          for await (const object of client.listObjectsV2(options.bucket, '', true))
+            keys.push(object.name);
+          if (keys.length) await client.removeObjects(options.bucket, keys);
+          await client.removeBucket(options.bucket);
+        };
+        await client.putObject(options.bucket, 'fixture', fileBytes, fileBytes.length, {
+          'Content-Type': 'application/pdf',
+        });
+        const anonymous = new Client({ ...options.client, accessKey: '', secretKey: '' });
+        await assert.rejects(anonymous.statObject(options.bucket, 'fixture'), {
+          code: 'AccessDenied',
+        });
+        storage = new MinioStorageAdapter(config);
+        t.diagnostic('MinIO real: bucket privado temporal y adaptador de producción.');
+      }
       const { MaterialsService } = load(
         'material-service',
         'application/services/materials.service',
@@ -259,10 +292,7 @@ test(
           },
         ],
       }).compile();
-      const searchApp = await start(
-        searchModule,
-        load('search-service', 'setup-app').setupApp,
-      );
+      const searchApp = await start(searchModule, load('search-service', 'setup-app').setupApp);
       searchBase = await searchApp.getUrl();
       const gatewayModule = await Test.createTestingModule({
         imports: [load('api-gateway', 'app.module').AppModule],
@@ -1011,22 +1041,86 @@ test(
             (await submit(mat, { action: 'APPROVE', expectedRevision: 9 })).body.code,
             'INVALID_TRANSITION',
           );
-          assert.equal(
-            (await submit(mat, { action: 'RETIRE', expectedRevision: 9 })).status,
-            400,
-          );
+          assert.equal((await submit(mat, { action: 'RETIRE', expectedRevision: 9 })).status, 400);
           assert.equal(
             (await submit(mat, { action: 'REVOKE_VERIFICATION', expectedRevision: 9 })).status,
             400,
           );
           assert.equal(
-            (await submit(mat, { action: 'RETIRE', expectedRevision: 1, reason: 'Antiguo' }))
-              .body.code,
+            (await submit(mat, { action: 'RETIRE', expectedRevision: 1, reason: 'Antiguo' })).body
+              .code,
             'STALE_REVISION',
           );
           assert.deepEqual(await state(), before);
         },
       );
+      await t.test('flujo Web: páginas y decisiones vía Gateway con ambos roles', async () => {
+        for (const [jwt, action] of [
+          [token, 'APPROVE'],
+          [adminToken, 'REJECT'],
+        ]) {
+          const mat = await material();
+          const first = await http(
+            gatewayBase,
+            '/api/v1/quality/moderation/materials?page=1&pageSize=1&status=PENDING_REVIEW',
+            jwt,
+          );
+          const second = await http(
+            gatewayBase,
+            '/api/v1/quality/moderation/materials?page=2&pageSize=1&status=PENDING_REVIEW',
+            jwt,
+          );
+          assert.equal(first.status, 200);
+          assert.equal(second.status, 200);
+          assert.equal(first.body.page, 1);
+          assert.equal(second.body.page, 2);
+          assert.equal(first.body.items.length, 1);
+          assert.equal(second.body.items.length, 1);
+          assert.notEqual(first.body.items[0].id, second.body.items[0].id);
+          const detail = await http(gatewayBase, path(mat.id), jwt);
+          assert.equal(detail.status, 200);
+          const downloadPath = path(mat.id) + '/versions/' + mat.versions[0].id + '/download';
+          const dl = await fetch(gatewayBase + downloadPath, {
+            headers: { Authorization: 'Bearer ' + jwt },
+          });
+          assert.equal(dl.status, 200);
+          assert.deepEqual(Buffer.from(await dl.arrayBuffer()), fileBytes);
+          assert.equal((await http(gatewayBase, downloadPath, studentToken)).status, 403);
+          for (const publicPath of [
+            '/api/v1/materials/' + mat.id,
+            '/api/v1/materials/' + mat.id + '/download',
+          ]) {
+            assert.equal((await http(gatewayBase, publicPath)).status, 404);
+          }
+          const accepted = await submit(
+            mat,
+            {
+              action,
+              expectedRevision: detail.body.revision,
+              ...(action === 'REJECT' ? { reason: 'Revisión de integración Web' } : {}),
+            },
+            randomUUID(),
+            jwt,
+          );
+          assert.equal(accepted.status, 202);
+          const operationPath = '/api/v1/quality/moderation/operations/' + accepted.body.id;
+          assert.equal(
+            (await http(gatewayBase, operationPath, jwt)).body.state,
+            'PENDING_APPLICATION',
+          );
+          await worker.tick();
+          const applied = await http(gatewayBase, operationPath, jwt);
+          assert.equal(applied.status, 200);
+          assert.equal(applied.body.state, 'APPLIED');
+          assert.equal(applied.body.result.status, action === 'APPROVE' ? 'PUBLISHED' : 'REJECTED');
+          const updated = await http(
+            gatewayBase,
+            '/api/v1/quality/moderation/materials?page=1&pageSize=1&status=PENDING_REVIEW',
+            jwt,
+          );
+          assert.equal(updated.body.total, first.body.total - 1);
+        }
+      });
       await t.test(
         'repetir RETIRE con la misma clave no duplica transiciones ni recibos',
         async () => {
@@ -1088,6 +1182,7 @@ test(
           await clients[i].$disconnect();
         }
       }
+      await cleanupStorage();
       rmSync(directory, { recursive: true, force: true });
       for (const k of Object.keys(process.env)) if (!(k in savedEnv)) delete process.env[k];
       Object.assign(process.env, savedEnv);

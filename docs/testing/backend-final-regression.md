@@ -16,13 +16,6 @@ incluye porque interviene en los recorridos públicos; Catalog se compila y arra
 para la integración de subida. No se modifican reglas de negocio, migraciones ni
 dependencias. Los tests nuevos comprueban el procesado de resultados del ejecutor.
 
-## Integración de archivos
-
-Copia `archivos/` del paquete sobre la raíz de tu rama, respetando rutas. Si tienes
-cambios posteriores, aplica el diff manualmente. En backend/package.json sólo se
-añaden `test:regression` y `test:regression-runner`; no cambies package-lock.json.
-La carpeta `evidencia/` del paquete es el resultado local, no código para copiar.
-
 ## Ejecución en Windows / PowerShell
 
 Requisitos: Node 24, npm, Docker Desktop con contenedores Linux y Compose.

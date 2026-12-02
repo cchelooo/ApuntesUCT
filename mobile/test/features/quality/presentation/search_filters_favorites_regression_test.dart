@@ -129,9 +129,8 @@ class _IntegratedGatewayRegressionAdapter implements HttpClientAdapter {
     }
 
     // 1b. Endpoint GET /materials/:id (detalle público de material)
-    final detailMatch = RegExp(
-      r'^/materials/([0-9a-fA-F-]+)$',
-    ).firstMatch(options.path);
+    final detailMatch = RegExp(r'^/materials/([0-9a-fA-F-]+)$')
+        .firstMatch(options.path);
     if (options.method == 'GET' && detailMatch != null) {
       final materialId = detailMatch.group(1)!;
       if (materialId == matAUuid) {
@@ -166,7 +165,8 @@ class _IntegratedGatewayRegressionAdapter implements HttpClientAdapter {
       final q = options.queryParameters['q'] as String?;
       final page = options.queryParameters['page'] as int? ?? 1;
       final pageSize = options.queryParameters['pageSize'] as int? ?? 5;
-      final sortBy = options.queryParameters['sortBy'] as String? ?? 'createdAt';
+      final sortBy =
+          options.queryParameters['sortBy'] as String? ?? 'createdAt';
       final order = options.queryParameters['order'] as String? ?? 'desc';
 
       var items = [
@@ -206,9 +206,8 @@ class _IntegratedGatewayRegressionAdapter implements HttpClientAdapter {
     }
 
     // 3. Endpoint PUT /quality/materials/:id/favorite
-    final putFavMatch = RegExp(
-      r'^/quality/materials/([0-9a-fA-F-]+)/favorite$',
-    ).firstMatch(options.path);
+    final putFavMatch = RegExp(r'^/quality/materials/([0-9a-fA-F-]+)/favorite$')
+        .firstMatch(options.path);
     if (options.method == 'PUT' && putFavMatch != null) {
       final materialId = putFavMatch.group(1)!;
       final favId = materialId == matAUuid ? favAUuid : favBUuid;
@@ -242,7 +241,9 @@ class _IntegratedGatewayRegressionAdapter implements HttpClientAdapter {
       }, 200);
     }
 
-    throw StateError('Ruta no esperada en regresión: ${options.method} ${options.path}');
+    throw StateError(
+      'Ruta no esperada en regresión: ${options.method} ${options.path}',
+    );
   }
 
   @override
@@ -297,183 +298,174 @@ void main() {
   }
 
   group('Issue #430: Regresión de búsqueda, filtros y favoritos (S3-M43)', () {
-    test(
-      'Criterio 1: Texto, combinación de 6 filtros y orden producen solicitudes y resultados coherentes con Search',
-      () async {
-        final adapter = _IntegratedGatewayRegressionAdapter();
-        final container = await createAuthenticatedGatewayContainer(adapter);
-        final sub = container.listen(discoveryMaterialsProvider, (_, _) {});
-        addTearDown(sub.close);
+    test('Criterio 1: Texto, combinación de 6 filtros y orden producen solicitudes y resultados coherentes con Search', () async {
+      final adapter = _IntegratedGatewayRegressionAdapter();
+      final container = await createAuthenticatedGatewayContainer(adapter);
+      final sub = container.listen(discoveryMaterialsProvider, (_, _) {});
+      addTearDown(sub.close);
 
-        final notifier = container.read(discoveryMaterialsProvider.notifier);
+      final notifier = container.read(discoveryMaterialsProvider.notifier);
 
-        // Esperar carga inicial (/materials) de forma determinista
-        await notifier.refresh();
-        expect(container.read(discoveryMaterialsProvider).items.length, 2);
+      // Esperar carga inicial (/materials) de forma determinista
+      await notifier.refresh();
+      expect(container.read(discoveryMaterialsProvider).items.length, 2);
 
-        // Aplicar combinación de los 6 filtros jerárquicos
-        await notifier.applyHierarchyFilters(
-          universityId: _IntegratedGatewayRegressionAdapter.uniUuid,
-          careerId: _IntegratedGatewayRegressionAdapter.careerUuid,
-          subjectId: _IntegratedGatewayRegressionAdapter.subjectUuid,
-          professorId: _IntegratedGatewayRegressionAdapter.professorUuid,
-          year: 2025,
-          type: 'DOCUMENT',
-          universityName: 'Universidad Católica de Temuco',
-          careerName: 'Ingeniería Civil Informática',
-          subjectName: 'Estructuras de Datos',
-          professorName: 'Prof. Carlos Gómez',
-        );
+      // Aplicar combinación de los 6 filtros jerárquicos
+      await notifier.applyHierarchyFilters(
+        universityId: _IntegratedGatewayRegressionAdapter.uniUuid,
+        careerId: _IntegratedGatewayRegressionAdapter.careerUuid,
+        subjectId: _IntegratedGatewayRegressionAdapter.subjectUuid,
+        professorId: _IntegratedGatewayRegressionAdapter.professorUuid,
+        year: 2025,
+        type: 'DOCUMENT',
+        universityName: 'Universidad Católica de Temuco',
+        careerName: 'Ingeniería Civil Informática',
+        subjectName: 'Estructuras de Datos',
+        professorName: 'Prof. Carlos Gómez',
+      );
 
-        // Aplicar ordenamiento publicado por Search (title desc)
-        await notifier.setSortOption(SearchSortOption.titleDesc);
+      // Aplicar ordenamiento publicado por Search (title desc)
+      await notifier.setSortOption(SearchSortOption.titleDesc);
 
-        final searchReq = adapter.requests.last;
-        expect(searchReq.method, 'GET');
-        expect(searchReq.path, '/search');
-        expect(searchReq.queryParameters, {
-          'universityId': _IntegratedGatewayRegressionAdapter.uniUuid,
-          'careerId': _IntegratedGatewayRegressionAdapter.careerUuid,
-          'subjectId': _IntegratedGatewayRegressionAdapter.subjectUuid,
-          'professorId': _IntegratedGatewayRegressionAdapter.professorUuid,
-          'year': 2025,
-          'type': 'DOCUMENT',
-          'sortBy': 'title',
-          'order': 'desc',
-          'page': 1,
-          'pageSize': 5,
-        });
+      final searchReq = adapter.requests.last;
+      expect(searchReq.method, 'GET');
+      expect(searchReq.path, '/search');
+      expect(searchReq.queryParameters, {
+        'universityId': _IntegratedGatewayRegressionAdapter.uniUuid,
+        'careerId': _IntegratedGatewayRegressionAdapter.careerUuid,
+        'subjectId': _IntegratedGatewayRegressionAdapter.subjectUuid,
+        'professorId': _IntegratedGatewayRegressionAdapter.professorUuid,
+        'year': 2025,
+        'type': 'DOCUMENT',
+        'sortBy': 'title',
+        'order': 'desc',
+        'page': 1,
+        'pageSize': 5,
+      });
 
-        final stateAfterSort = container.read(discoveryMaterialsProvider);
-        expect(
-          stateAfterSort.items.map((m) => m.id).toList(),
-          [
-            _IntegratedGatewayRegressionAdapter.matBUuid,
-            _IntegratedGatewayRegressionAdapter.matAUuid,
-          ],
-        );
+      final stateAfterSort = container.read(discoveryMaterialsProvider);
+      expect(stateAfterSort.items.map((m) => m.id).toList(), [
+        _IntegratedGatewayRegressionAdapter.matBUuid,
+        _IntegratedGatewayRegressionAdapter.matAUuid,
+      ]);
 
-        // Aplicar búsqueda por texto ('hash') conservando filtros y orden
-        await notifier.setQuery('hash');
-        final queryReq = adapter.requests.last;
-        expect(queryReq.path, '/search');
-        expect(queryReq.queryParameters['q'], 'hash');
-        expect(
-          queryReq.queryParameters['universityId'],
-          _IntegratedGatewayRegressionAdapter.uniUuid,
-        );
-        expect(queryReq.queryParameters['sortBy'], 'title');
-        expect(queryReq.queryParameters['order'], 'desc');
+      // Aplicar búsqueda por texto ('hash') conservando filtros y orden
+      await notifier.setQuery('hash');
+      final queryReq = adapter.requests.last;
+      expect(queryReq.path, '/search');
+      expect(queryReq.queryParameters['q'], 'hash');
+      expect(
+        queryReq.queryParameters['universityId'],
+        _IntegratedGatewayRegressionAdapter.uniUuid,
+      );
+      expect(queryReq.queryParameters['sortBy'], 'title');
+      expect(queryReq.queryParameters['order'], 'desc');
 
-        final stateAfterQuery = container.read(discoveryMaterialsProvider);
-        expect(stateAfterQuery.items.length, 1);
-        expect(
-          stateAfterQuery.items.single.id,
-          _IntegratedGatewayRegressionAdapter.matBUuid,
-        );
-      },
-    );
+      final stateAfterQuery = container.read(discoveryMaterialsProvider);
+      expect(stateAfterQuery.items.length, 1);
+      expect(
+        stateAfterQuery.items.single.id,
+        _IntegratedGatewayRegressionAdapter.matBUuid,
+      );
+    });
 
-    test(
-      'Criterio 2: Paginar, refrescar y cambiar filtros u orden no duplica ni conserva resultados obsoletos',
-      () async {
-        final page2Completer = Completer<ResponseBody>();
-        final adapter = _IntegratedGatewayRegressionAdapter();
-        adapter.customSearchHandler = (options) async {
-          final page = options.queryParameters['page'] as int? ?? 1;
-          final pageSize = options.queryParameters['pageSize'] as int? ?? 5;
-          final q = options.queryParameters['q'] as String?;
+    test('Criterio 2: Paginar, refrescar y cambiar filtros u orden no duplica ni conserva resultados obsoletos', () async {
+      final page2Completer = Completer<ResponseBody>();
+      final adapter = _IntegratedGatewayRegressionAdapter();
+      adapter.customSearchHandler = (options) async {
+        final page = options.queryParameters['page'] as int? ?? 1;
+        final pageSize = options.queryParameters['pageSize'] as int? ?? 5;
+        final q = options.queryParameters['q'] as String?;
 
-          if (page == 2) {
-            return page2Completer.future;
-          }
+        if (page == 2) {
+          return page2Completer.future;
+        }
 
-          if (q == 'nuevo-filtro') {
-            return adapter._json({
-              'query': q,
-              'page': 1,
-              'pageSize': pageSize,
-              'total': 1,
-              'results': [
-                adapter._searchResultItem(
-                  _IntegratedGatewayRegressionAdapter.matBUuid,
-                  'Único Resultado Nuevo',
-                ),
-              ],
-              'context': const <Object>[],
-            }, 200);
-          }
-
-          // Página 1 con 5 elementos para habilitar paginación (hasMore = true)
+        if (q == 'nuevo-filtro') {
           return adapter._json({
             'query': q,
             'page': 1,
             'pageSize': pageSize,
-            'total': 6,
-            'results': List.generate(
-              5,
-              (i) => adapter._searchResultItem(
-                '00000000-0000-4000-8000-00000000000${i + 1}',
-                'Material P1 #${i + 1}',
-              ),
-            ),
-            'context': const <Object>[],
-          }, 200);
-        };
-
-        final container = await createAuthenticatedGatewayContainer(adapter);
-        final sub = container.listen(discoveryMaterialsProvider, (_, _) {});
-        addTearDown(sub.close);
-
-        final notifier = container.read(discoveryMaterialsProvider.notifier);
-        await notifier.refresh();
-
-        // 1. Buscar página 1 (5 elementos)
-        await notifier.setQuery('algoritmos');
-        expect(container.read(discoveryMaterialsProvider).items.length, 5);
-        expect(container.read(discoveryMaterialsProvider).hasMore, isTrue);
-
-        // 2. Iniciar paginación a página 2 (queda en vuelo)
-        final page2Future = notifier.loadNextPage();
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-        expect(container.read(discoveryMaterialsProvider).isLoadingMore, isTrue);
-
-        // 3. Cambiar el texto/filtro antes de que responda la página 2
-        await notifier.setQuery('nuevo-filtro');
-
-        // La respuesta obsoleta de la página 2 llega después (incluso con duplicados)
-        page2Completer.complete(
-          adapter._json({
-            'query': 'algoritmos',
-            'page': 2,
-            'pageSize': 5,
-            'total': 6,
+            'total': 1,
             'results': [
               adapter._searchResultItem(
-                '00000000-0000-4000-8000-000000000001',
-                'Material P1 #1 Duplicado',
-              ),
-              adapter._searchResultItem(
-                '00000000-0000-4000-8000-000000000006',
-                'Material P2 Obsoleto',
+                _IntegratedGatewayRegressionAdapter.matBUuid,
+                'Único Resultado Nuevo',
               ),
             ],
             'context': const <Object>[],
-          }, 200),
-        );
-        await page2Future;
+          }, 200);
+        }
 
-        // El estado sólo conserva el resultado de 'nuevo-filtro' en página 1 sin duplicados ni obsoletos
-        final stateAfterChange = container.read(discoveryMaterialsProvider);
-        expect(stateAfterChange.page, 1);
-        expect(stateAfterChange.isLoadingMore, isFalse);
-        expect(stateAfterChange.items.length, 1);
-        expect(
-          stateAfterChange.items.single.id,
-          _IntegratedGatewayRegressionAdapter.matBUuid,
-        );
-      },
-    );
+        // Página 1 con 5 elementos para habilitar paginación (hasMore = true)
+        return adapter._json({
+          'query': q,
+          'page': 1,
+          'pageSize': pageSize,
+          'total': 6,
+          'results': List.generate(
+            5,
+            (i) => adapter._searchResultItem(
+              '00000000-0000-4000-8000-00000000000${i + 1}',
+              'Material P1 #${i + 1}',
+            ),
+          ),
+          'context': const <Object>[],
+        }, 200);
+      };
+
+      final container = await createAuthenticatedGatewayContainer(adapter);
+      final sub = container.listen(discoveryMaterialsProvider, (_, _) {});
+      addTearDown(sub.close);
+
+      final notifier = container.read(discoveryMaterialsProvider.notifier);
+      await notifier.refresh();
+
+      // 1. Buscar página 1 (5 elementos)
+      await notifier.setQuery('algoritmos');
+      expect(container.read(discoveryMaterialsProvider).items.length, 5);
+      expect(container.read(discoveryMaterialsProvider).hasMore, isTrue);
+
+      // 2. Iniciar paginación a página 2 (queda en vuelo)
+      final page2Future = notifier.loadNextPage();
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(container.read(discoveryMaterialsProvider).isLoadingMore, isTrue);
+
+      // 3. Cambiar el texto/filtro antes de que responda la página 2
+      await notifier.setQuery('nuevo-filtro');
+
+      // La respuesta obsoleta de la página 2 llega después (incluso con duplicados)
+      page2Completer.complete(
+        adapter._json({
+          'query': 'algoritmos',
+          'page': 2,
+          'pageSize': 5,
+          'total': 6,
+          'results': [
+            adapter._searchResultItem(
+              '00000000-0000-4000-8000-000000000001',
+              'Material P1 #1 Duplicado',
+            ),
+            adapter._searchResultItem(
+              '00000000-0000-4000-8000-000000000006',
+              'Material P2 Obsoleto',
+            ),
+          ],
+          'context': const <Object>[],
+        }, 200),
+      );
+      await page2Future;
+
+      // El estado sólo conserva el resultado de 'nuevo-filtro' en página 1 sin duplicados ni obsoletos
+      final stateAfterChange = container.read(discoveryMaterialsProvider);
+      expect(stateAfterChange.page, 1);
+      expect(stateAfterChange.isLoadingMore, isFalse);
+      expect(stateAfterChange.items.length, 1);
+      expect(
+        stateAfterChange.items.single.id,
+        _IntegratedGatewayRegressionAdapter.matBUuid,
+      );
+    });
 
     testWidgets(
       'Criterio 1 y 3: Recorrido integrado Búsqueda -> Detalle -> Agregar Favorito -> Listar Favoritos -> Quitar Favorito con usuario activo',

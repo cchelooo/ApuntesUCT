@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:apuntesuct_mobile/core/network/api_client.dart';
 import 'package:apuntesuct_mobile/features/quality/quality.dart';
@@ -39,9 +40,7 @@ void main() {
     dio = Dio(
       BaseOptions(
         baseUrl: 'https://gateway.example.test/api/v1',
-        headers: {
-          'Authorization': 'Bearer mock.jwt.token',
-        },
+        headers: {'Authorization': 'Bearer mock.jwt.token'},
       ),
     )..httpClientAdapter = adapter;
     addTearDown(() => dio.close(force: true));
@@ -62,7 +61,7 @@ void main() {
               'materialId': validMaterialUuid,
               'createdAt': '2026-11-14T12:00:00Z',
               'available': true,
-            }
+            },
           ],
           'page': 2,
           'pageSize': 15,
@@ -92,19 +91,77 @@ void main() {
         final result = await repo.addFavorite(validMaterialUuid);
 
         expect(adapter.request?.method, 'PUT');
-        expect(adapter.request?.path, '/quality/materials/$validMaterialUuid/favorite');
+        expect(
+          adapter.request?.path,
+          '/quality/materials/$validMaterialUuid/favorite',
+        );
         expect(result.materialId, validMaterialUuid);
       });
 
-      test('removeFavorite realiza DELETE /quality/materials/:id/favorite', () async {
-        final adapter = QualityResponseAdapter(null, statusCode: 204);
-        final repo = createRepo(adapter);
+      test(
+        'removeFavorite realiza DELETE /quality/materials/:id/favorite',
+        () async {
+          final adapter = QualityResponseAdapter(null, statusCode: 204);
+          final repo = createRepo(adapter);
 
-        await repo.removeFavorite(validMaterialUuid);
+          await repo.removeFavorite(validMaterialUuid);
 
-        expect(adapter.request?.method, 'DELETE');
-        expect(adapter.request?.path, '/quality/materials/$validMaterialUuid/favorite');
-      });
+          expect(adapter.request?.method, 'DELETE');
+          expect(
+            adapter.request?.path,
+            '/quality/materials/$validMaterialUuid/favorite',
+          );
+        },
+      );
+
+      test(
+        'las mutaciones de favoritos llegan sin cuerpo ni Content-Type',
+        () async {
+          final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+          addTearDown(() => server.close(force: true));
+          final received = <(String, String?, String?, String?, int)>[];
+          server.listen((request) async {
+            final size = await request.fold<int>(
+              0,
+              (size, bytes) => size + bytes.length,
+            );
+            received.add((
+              request.method,
+              request.headers.value(HttpHeaders.contentLengthHeader),
+              request.headers.value(HttpHeaders.contentTypeHeader),
+              request.headers.value(HttpHeaders.transferEncodingHeader),
+              size,
+            ));
+            if (request.method == 'PUT') {
+              request.response.headers.contentType = ContentType.json;
+              request.response.write(
+                jsonEncode({
+                  'id': 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d',
+                  'materialId': validMaterialUuid,
+                  'createdAt': '2026-11-14T12:00:00Z',
+                  'available': true,
+                }),
+              );
+            } else {
+              request.response.statusCode = HttpStatus.noContent;
+            }
+            await request.response.close();
+          });
+          final client = ApiClient(
+            baseUrl: 'http://127.0.0.1:${server.port}/api/v1',
+          );
+          addTearDown(() => client.dio.close(force: true));
+          final repo = DioQualityRepository(client);
+
+          await repo.addFavorite(validMaterialUuid);
+          await repo.removeFavorite(validMaterialUuid);
+
+          expect(received, [
+            ('PUT', '0', null, null, 0),
+            ('DELETE', null, null, null, 0),
+          ]);
+        },
+      );
     });
 
     group('Calificaciones (Ratings)', () {
@@ -119,7 +176,10 @@ void main() {
         final summary = await repo.getRatingSummary(validMaterialUuid);
 
         expect(adapter.request?.method, 'GET');
-        expect(adapter.request?.path, '/quality/materials/$validMaterialUuid/ratings/summary');
+        expect(
+          adapter.request?.path,
+          '/quality/materials/$validMaterialUuid/ratings/summary',
+        );
         expect(summary.count, 12);
         expect(summary.average, 4.5);
       });
@@ -138,39 +198,49 @@ void main() {
         expect(summary.average, isNull);
       });
 
-      test('getMyRating devuelve Rating cuando existe calificación propia', () async {
-        final adapter = QualityResponseAdapter({
-          'id': '77777777-6666-4555-8444-333333333333',
-          'materialId': validMaterialUuid,
-          'userId': '88888888-7777-4666-8555-444444444444',
-          'score': 5,
-          'comment': 'Excelente contenido.',
-          'createdAt': '2026-11-13T10:00:00Z',
-          'updatedAt': '2026-11-13T10:00:00Z',
-        });
-        final repo = createRepo(adapter);
+      test(
+        'getMyRating devuelve Rating cuando existe calificación propia',
+        () async {
+          final adapter = QualityResponseAdapter({
+            'id': '77777777-6666-4555-8444-333333333333',
+            'materialId': validMaterialUuid,
+            'userId': '88888888-7777-4666-8555-444444444444',
+            'score': 5,
+            'comment': 'Excelente contenido.',
+            'createdAt': '2026-11-13T10:00:00Z',
+            'updatedAt': '2026-11-13T10:00:00Z',
+          });
+          final repo = createRepo(adapter);
 
-        final rating = await repo.getMyRating(validMaterialUuid);
+          final rating = await repo.getMyRating(validMaterialUuid);
 
-        expect(adapter.request?.path, '/quality/materials/$validMaterialUuid/ratings/me');
-        expect(rating, isNotNull);
-        expect(rating!.score, 5);
-        expect(rating.comment, 'Excelente contenido.');
-      });
+          expect(
+            adapter.request?.path,
+            '/quality/materials/$validMaterialUuid/ratings/me',
+          );
+          expect(rating, isNotNull);
+          expect(rating!.score, 5);
+          expect(rating.comment, 'Excelente contenido.');
+        },
+      );
 
-      test('getMyRating retorna null ante 404 (usuario no ha calificado aún)', () async {
-        final adapter = QualityResponseAdapter({
-          'statusCode': 404,
-          'code': 'RATING_NOT_FOUND',
-          'message': 'No se encontró calificación del usuario para este material.',
-          'requestId': '11111111-1111-4111-8111-111111111111',
-        }, statusCode: 404);
-        final repo = createRepo(adapter);
+      test(
+        'getMyRating retorna null ante 404 (usuario no ha calificado aún)',
+        () async {
+          final adapter = QualityResponseAdapter({
+            'statusCode': 404,
+            'code': 'RATING_NOT_FOUND',
+            'message':
+                'No se encontró calificación del usuario para este material.',
+            'requestId': '11111111-1111-4111-8111-111111111111',
+          }, statusCode: 404);
+          final repo = createRepo(adapter);
 
-        final rating = await repo.getMyRating(validMaterialUuid);
+          final rating = await repo.getMyRating(validMaterialUuid);
 
-        expect(rating, isNull);
-      });
+          expect(rating, isNull);
+        },
+      );
 
       test('upsertRating realiza PUT /quality/materials/:id/ratings/me con score y comment', () async {
         final adapter = QualityResponseAdapter({
@@ -190,20 +260,29 @@ void main() {
         );
 
         expect(adapter.request?.method, 'PUT');
-        expect(adapter.request?.path, '/quality/materials/$validMaterialUuid/ratings/me');
+        expect(
+          adapter.request?.path,
+          '/quality/materials/$validMaterialUuid/ratings/me',
+        );
         expect(adapter.request?.data, {'score': 4, 'comment': 'Buen material'});
         expect(result.score, 4);
       });
 
-      test('deleteMyRating realiza DELETE /quality/materials/:id/ratings/me', () async {
-        final adapter = QualityResponseAdapter(null, statusCode: 204);
-        final repo = createRepo(adapter);
+      test(
+        'deleteMyRating realiza DELETE /quality/materials/:id/ratings/me',
+        () async {
+          final adapter = QualityResponseAdapter(null, statusCode: 204);
+          final repo = createRepo(adapter);
 
-        await repo.deleteMyRating(validMaterialUuid);
+          await repo.deleteMyRating(validMaterialUuid);
 
-        expect(adapter.request?.method, 'DELETE');
-        expect(adapter.request?.path, '/quality/materials/$validMaterialUuid/ratings/me');
-      });
+          expect(adapter.request?.method, 'DELETE');
+          expect(
+            adapter.request?.path,
+            '/quality/materials/$validMaterialUuid/ratings/me',
+          );
+        },
+      );
     });
 
     group('Reportes (Reports)', () {
@@ -247,7 +326,10 @@ void main() {
         final retryKey = adapter.request?.headers['Idempotency-Key'] as String?;
 
         expect(adapter.request?.method, 'POST');
-        expect(adapter.request?.path, '/quality/materials/$validMaterialUuid/reports');
+        expect(
+          adapter.request?.path,
+          '/quality/materials/$validMaterialUuid/reports',
+        );
         expect(retryKey, equals(firstKey));
         expect(result.id, validReportUuid);
       });
@@ -286,30 +368,39 @@ void main() {
           'updatedAt': '2026-11-14T12:05:00Z',
         };
 
-        final updated = await repo.updateReportStatus(validReportUuid, requestDto);
+        final updated = await repo.updateReportStatus(
+          validReportUuid,
+          requestDto,
+        );
         final retryKey = adapter.request?.headers['Idempotency-Key'] as String?;
 
         expect(adapter.request?.method, 'PATCH');
-        expect(adapter.request?.path, '/quality/moderation/reports/$validReportUuid');
+        expect(
+          adapter.request?.path,
+          '/quality/moderation/reports/$validReportUuid',
+        );
         expect(retryKey, equals(firstKey));
         expect(updated.status, ReportStatus.resolved);
       });
 
-      test('getMyReports realiza GET /quality/reports/me con paginación', () async {
-        final adapter = QualityResponseAdapter({
-          'items': [],
-          'page': 1,
-          'pageSize': 20,
-          'total': 0,
-        });
-        final repo = createRepo(adapter);
+      test(
+        'getMyReports realiza GET /quality/reports/me con paginación',
+        () async {
+          final adapter = QualityResponseAdapter({
+            'items': [],
+            'page': 1,
+            'pageSize': 20,
+            'total': 0,
+          });
+          final repo = createRepo(adapter);
 
-        final page = await repo.getMyReports();
+          final page = await repo.getMyReports();
 
-        expect(adapter.request?.path, '/quality/reports/me');
-        expect(page.items, isEmpty);
-        expect(page.total, 0);
-      });
+          expect(adapter.request?.path, '/quality/reports/me');
+          expect(page.items, isEmpty);
+          expect(page.total, 0);
+        },
+      );
     });
 
     group('Moderación (Moderation)', () {
@@ -391,7 +482,10 @@ void main() {
           request,
         );
 
-        expect(adapter.request?.path, '/quality/moderation/materials/$validMaterialUuid/decisions');
+        expect(
+          adapter.request?.path,
+          '/quality/moderation/materials/$validMaterialUuid/decisions',
+        );
         expect(adapter.request?.headers['Idempotency-Key'], equals(firstKey));
         expect(op.id, validOperationUuid);
         expect(op.state, ModerationOperationState.applied);
@@ -399,30 +493,37 @@ void main() {
     });
 
     group('Criterio 3 & 4: Preservación de errores utilizables y sin éxito simulado', () {
-      test('Error 400 de validación conserva statusCode, errorCode y field', () async {
-        final adapter = QualityResponseAdapter({
-          'statusCode': 400,
-          'code': 'VALIDATION_ERROR',
-          'message': 'El motivo de reporte es obligatorio.',
-          'field': 'reason',
-          'requestId': '11111111-1111-4111-8111-111111111111',
-        }, statusCode: 400);
-        final repo = createRepo(adapter);
+      test(
+        'Error 400 de validación conserva statusCode, errorCode y field',
+        () async {
+          final adapter = QualityResponseAdapter({
+            'statusCode': 400,
+            'code': 'VALIDATION_ERROR',
+            'message': 'El motivo de reporte es obligatorio.',
+            'field': 'reason',
+            'requestId': '11111111-1111-4111-8111-111111111111',
+          }, statusCode: 400);
+          final repo = createRepo(adapter);
 
-        expect(
-          () => repo.createReport(
-            validMaterialUuid,
-            const ReportCreate(reason: ReportReason.other),
-          ),
-          throwsA(
-            isA<QualityApiException>()
-                .having((e) => e.statusCode, 'statusCode', 400)
-                .having((e) => e.errorCode, 'errorCode', 'VALIDATION_ERROR')
-                .having((e) => e.field, 'field', 'reason')
-                .having((e) => e.message, 'message', 'El motivo de reporte es obligatorio.'),
-          ),
-        );
-      });
+          expect(
+            () => repo.createReport(
+              validMaterialUuid,
+              const ReportCreate(reason: ReportReason.other),
+            ),
+            throwsA(
+              isA<QualityApiException>()
+                  .having((e) => e.statusCode, 'statusCode', 400)
+                  .having((e) => e.errorCode, 'errorCode', 'VALIDATION_ERROR')
+                  .having((e) => e.field, 'field', 'reason')
+                  .having(
+                    (e) => e.message,
+                    'message',
+                    'El motivo de reporte es obligatorio.',
+                  ),
+            ),
+          );
+        },
+      );
 
       test('Error 401 Unauthorized se propaga sin simular éxito', () async {
         final adapter = QualityResponseAdapter({
@@ -436,30 +537,36 @@ void main() {
         expect(
           () => repo.getFavorites(),
           throwsA(
-            isA<QualityApiException>()
-                .having((e) => e.statusCode, 'statusCode', 401),
+            isA<QualityApiException>().having(
+              (e) => e.statusCode,
+              'statusCode',
+              401,
+            ),
           ),
         );
       });
 
-      test('Error 403 Forbidden para estudiante intentando moderación', () async {
-        final adapter = QualityResponseAdapter({
-          'statusCode': 403,
-          'code': 'FORBIDDEN',
-          'message': 'No tienes permisos de moderación.',
-          'requestId': '11111111-1111-4111-8111-111111111111',
-        }, statusCode: 403);
-        final repo = createRepo(adapter);
+      test(
+        'Error 403 Forbidden para estudiante intentando moderación',
+        () async {
+          final adapter = QualityResponseAdapter({
+            'statusCode': 403,
+            'code': 'FORBIDDEN',
+            'message': 'No tienes permisos de moderación.',
+            'requestId': '11111111-1111-4111-8111-111111111111',
+          }, statusCode: 403);
+          final repo = createRepo(adapter);
 
-        expect(
-          () => repo.listModerationMaterials(),
-          throwsA(
-            isA<QualityApiException>()
-                .having((e) => e.statusCode, 'statusCode', 403)
-                .having((e) => e.errorCode, 'errorCode', 'FORBIDDEN'),
-          ),
-        );
-      });
+          expect(
+            () => repo.listModerationMaterials(),
+            throwsA(
+              isA<QualityApiException>()
+                  .having((e) => e.statusCode, 'statusCode', 403)
+                  .having((e) => e.errorCode, 'errorCode', 'FORBIDDEN'),
+            ),
+          );
+        },
+      );
 
       test('Error 409 STALE_REVISION se propaga fielmente', () async {
         final adapter = QualityResponseAdapter({
@@ -486,21 +593,27 @@ void main() {
         );
       });
 
-      test('Error 502 Bad Gateway no se reemplaza por datos ficticios', () async {
-        final adapter = QualityResponseAdapter({
-          'statusCode': 502,
-          'message': 'Quality Service no disponible en Gateway.',
-        }, statusCode: 502);
-        final repo = createRepo(adapter);
+      test(
+        'Error 502 Bad Gateway no se reemplaza por datos ficticios',
+        () async {
+          final adapter = QualityResponseAdapter({
+            'statusCode': 502,
+            'message': 'Quality Service no disponible en Gateway.',
+          }, statusCode: 502);
+          final repo = createRepo(adapter);
 
-        expect(
-          () => repo.getRatingSummary(validMaterialUuid),
-          throwsA(
-            isA<QualityApiException>()
-                .having((e) => e.statusCode, 'statusCode', 502),
-          ),
-        );
-      });
+          expect(
+            () => repo.getRatingSummary(validMaterialUuid),
+            throwsA(
+              isA<QualityApiException>().having(
+                (e) => e.statusCode,
+                'statusCode',
+                502,
+              ),
+            ),
+          );
+        },
+      );
     });
 
     group('MockQualityRepository para pruebas locales y UI', () {

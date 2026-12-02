@@ -2,9 +2,15 @@ import 'quality_json.dart';
 
 /// Motivo contractual de reporte (`ReportReason` en OpenAPI / `ReportCreateDto.reason`).
 enum ReportReason {
-  inappropriateContent('INAPPROPRIATE_CONTENT', 'Contenido inapropiado u ofensivo'),
+  inappropriateContent(
+    'INAPPROPRIATE_CONTENT',
+    'Contenido inapropiado u ofensivo',
+  ),
   copyright('COPYRIGHT', 'Infracción de derechos de autor'),
-  incorrectInformation('INCORRECT_INFORMATION', 'Información errónea o desactualizada'),
+  incorrectInformation(
+    'INCORRECT_INFORMATION',
+    'Información errónea o desactualizada',
+  ),
   brokenResource('BROKEN_RESOURCE', 'Recurso dañado o enlace roto'),
   other('OTHER', 'Otro motivo');
 
@@ -157,7 +163,8 @@ class ReportCreate {
 
   Map<String, dynamic> toJson() => {
     'reason': reason.toJson(),
-    if (details != null && details!.trim().isNotEmpty) 'details': details!.trim(),
+    if (details != null && details!.trim().isNotEmpty)
+      'details': details!.trim(),
   };
 }
 
@@ -181,7 +188,10 @@ class ReportUpdate {
   factory ReportUpdate.fromJson(Map<String, dynamic> json) {
     return ReportUpdate(
       status: ReportStatus.fromJson(json['status']),
-      expectedUpdatedAt: QualityJson.requiredTimestamp(json, 'expectedUpdatedAt'),
+      expectedUpdatedAt: QualityJson.requiredTimestamp(
+        json,
+        'expectedUpdatedAt',
+      ),
       resolutionNote: QualityJson.text(json, 'resolutionNote'),
     );
   }
@@ -215,7 +225,12 @@ class ReportPage {
 
   factory ReportPage.fromJson(Map<String, dynamic> json) {
     final page = QualityJson.requiredInteger(json, 'page', min: 1);
-    final pageSize = QualityJson.requiredInteger(json, 'pageSize', min: 1, max: 100);
+    final pageSize = QualityJson.requiredInteger(
+      json,
+      'pageSize',
+      min: 1,
+      max: 100,
+    );
     final total = QualityJson.requiredInteger(json, 'total', min: 0);
     final items = QualityJson.list(
       json,

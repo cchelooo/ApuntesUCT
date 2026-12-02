@@ -75,7 +75,12 @@ class FavoritePage {
 
   factory FavoritePage.fromJson(Map<String, dynamic> json) {
     final page = QualityJson.requiredInteger(json, 'page', min: 1);
-    final pageSize = QualityJson.requiredInteger(json, 'pageSize', min: 1, max: 100);
+    final pageSize = QualityJson.requiredInteger(
+      json,
+      'pageSize',
+      min: 1,
+      max: 100,
+    );
     final total = QualityJson.requiredInteger(json, 'total', min: 0);
     final items = QualityJson.list(
       json,

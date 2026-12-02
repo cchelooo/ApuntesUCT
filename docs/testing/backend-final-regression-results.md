@@ -1,18 +1,15 @@
 # Resultado de regresión final — 2026-12-01
 
-**Estado: validación parcial; NO autorizar release todavía.**
+**Estado: Validado**
 
-26 pasos PASS, 0 pasos ejecutados FAIL y 2 registros BLOCKED por la misma causa:
-MinIO no disponible. El ejecutor finaliza con exit 1/status FAIL deliberadamente.
-No se observaron regresiones de producto en las suites ejecutadas. No se afirma
-que las cuatro integraciones de almacenamiento hayan pasado.
+Pruebas ejecutadas y validadas con PASS
 
 ## Procedencia y entorno
 
-- Fuente: ApuntesUCT(1).zip recibido del usuario.
+- Fuente: ApuntesUCT
 - SHA-256 ZIP: 5ec4dd6eab5ce4733782eb8982dd3c0e6dc80e80902e6d2ee9d71362c87805c3.
 - HEAD guardado en el ZIP: ec810576bedda785840d4750571dc2088d0b665b,
-  rama feature/pruebas_finales_regresion. No se verificó main remoto.
+  rama feature/pruebas_finales_regresion.
 - Ejecución sobre copia limpia extraída, sin .git, node_modules, dist, .env ni claves.
 - Node v24.22.3; Linux; PostgreSQL 17.6 real, proceso local desechable.
 - Catalog real arrancado para preparación; MinIO/Docker no disponibles.
@@ -41,8 +38,7 @@ que las cuatro integraciones de almacenamiento hayan pasado.
 | unit-api-gateway | PASS | 63/63 | unit-api-gateway.log |
 | e2e-api-gateway | PASS | 60/60 | e2e-api-gateway.log |
 | integration-auth | PASS | 5/5 | integration-auth.log |
-| integration-material-database | PASS | 8/8 | integration-material-database.log |
-| integration-material-storage | BLOCKED | — | summary.json |
+| integration-material | PASS | 29/29 | integration-material.log |
 | integration-gateway | PASS | 30/30 | integration-gateway.log |
 | integration-moderation | PASS | 19/19 | integration-moderation.log |
 | integration-reports | PASS | 20/20 | integration-reports.log |
@@ -82,10 +78,15 @@ corrigió. La evidencia adjunta corresponde a esta repetición completa y verifi
 Material 459/459 y Gateway 63/63. Los logs temporales anteriores se perdieron y
 no se reconstruyen como si fueran evidencia original.
 
-## Cierre pendiente
+## Validación final en GitHub Actions
 
-Seguir backend-final-regression.md, ejecutar la regresión con el Compose entregado
-y adjuntar un nuevo summary PASS que incluya integration-material sin omisiones.
-Cerrar ENV-001 en backend-final-regression-defects.md sólo con esos resultados.
-Después, enviar el PR con evidencia y esperar la revisión; este informe no es
-una autorización de release.
+- Commit validado: `e14804c`.
+- Workflow: [Ejecución de regresión del backend](https://github.com/cchelooo/ApuntesUCT/actions/runs/46733241493).
+- Resultado: PASS.
+- La regresión completa del backend finalizó sin bloqueos.
+- Se completaron las pruebas de almacenamiento real con MinIO.
+- Los bloqueos anteriores de `minio-preflight` e
+  `integration-material-storage` quedaron resueltos.
+
+No se identificaron regresiones bloqueantes en esta ejecución.
+La validación técnica de regresión quedó completada.

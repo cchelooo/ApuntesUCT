@@ -1,30 +1,17 @@
 # Defectos y bloqueos — regresión final
 
-## ENV-001 — Almacenamiento real no ejecutado
+### ENV-001 — Entorno local sin MinIO disponible
 
-**Abierto. Bloquea autorizar el release con esta evidencia.**
+- Estado: CERRADO.
+- Antecedente: la ejecución local anterior no pudo completar las
+  pruebas de almacenamiento real por falta de disponibilidad de MinIO.
+- Resolución: la regresión completa se ejecutó satisfactoriamente
+  en GitHub Actions, incluyendo PostgreSQL y almacenamiento real
+  con MinIO.
+- Commit validado: `e14804c`.
+- Evidencia: [Ejecución del workflow](https://github.com/cchelooo/ApuntesUCT/actions/runs/46733241493).
+- Impacto pendiente: ninguno para la ejecución validada.
 
-El entorno de ejecución no dispone de Docker y no tiene MinIO escuchando. El
-preflight HTTP falla; las cuatro suites de almacenamiento se registran BLOCKED.
-No es evidencia de un defecto de producto: falta la validación real de esa parte.
-
-Suites pendientes:
-
-- material-service/test/create-material.integration.cjs
-- material-service/test/material-admin.integration.cjs
-- material-service/test/material-version-minio.integration.cjs
-- material-service/test/storage.integration.cjs
-
-La ejecución previa al reinicio intentó compilar MinIO desde el código fijado por
-el Dockerfile; el arranque devolvió `Unable to get IP addresses of this host` y
-`netlinkrib: operation not permitted`. Es una observación del intento anterior;
-sus logs temporales no se conservaron tras el reinicio y no se presentan como
-archivos de evidencia de la repetición final.
-
-Acción para cerrar: ejecutar el Compose y `npm run test:regression` en un equipo
-con Docker o en GitHub Actions. Adjuntar summary PASS y el log de las siete
-integraciones Material con cero fallos/omisiones. El workflow/Compose entregados
-se validaron sintácticamente; no se ejecutaron con Docker en este entorno.
 
 ## TEST-001 — Contaminación de entorno del ejecutor
 
