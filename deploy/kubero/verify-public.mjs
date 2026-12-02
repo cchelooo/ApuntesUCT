@@ -37,14 +37,12 @@ function parseArgs(argv) {
       options.privateUrls.push(
         ...value.split(',').map((item) => item.trim()).filter(Boolean),
       );
-    } else if (
-      key === 'web' ||
-      key === 'gateway' ||
-      key === 'timeout' ||
-      key === 'expect-material-id' ||
-      key === 'expect-query'
-    ) {
+    } else if (key === 'web' || key === 'gateway' || key === 'timeout') {
       options[key] = value;
+    } else if (key === 'expect-material-id') {
+      options.expectMaterialId = value;
+    } else if (key === 'expect-query') {
+      options.expectQuery = value;
     } else {
       throw new Error(`Opción no reconocida: --${key}`);
     }

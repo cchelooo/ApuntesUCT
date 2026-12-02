@@ -13,6 +13,7 @@ import { runPublicChecks } from './verify-public.mjs';
 
 const directory = path.dirname(fileURLToPath(import.meta.url));
 const internalScript = path.join(directory, 'verify-internal.mjs');
+const publicScript = path.join(directory, 'verify-public.mjs');
 const EXPECT_MATERIAL_ID = '11111111-1111-4111-8111-111111111111';
 const opensslAvailable = (() => {
   try {
@@ -98,6 +99,54 @@ async function runInternal(env) {
   const [code] = await once(child, 'close');
   return { code, stdout, stderr };
 }
+
+async function runPublicCli(args) {
+  const child = spawn(process.execPath, [publicScript, ...args], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let stdout = '';
+  let stderr = '';
+  child.stdout.setEncoding('utf8');
+  child.stderr.setEncoding('utf8');
+  child.stdout.on('data', (chunk) => { stdout += chunk; });
+  child.stderr.on('data', (chunk) => { stderr += chunk; });
+  const [code] = await once(child, 'close');
+  return { code, stdout, stderr };
+}
+
+test('verify-public CLI acepta --expect-material-id y --expect-query', async () => {
+  const web = await startServer(publicWebHandler);
+  const gateway = await startServer(publicGatewayHandler);
+  try {
+    const result = await runPublicCli([
+      '--web', web.url,
+      '--gateway', gateway.url,
+      '--expect-material-id', EXPECT_MATERIAL_ID,
+      '--expect-query', 'qa',
+      '--allow-http',
+    ]);
+    assert.equal(result.code, 0, result.stderr);
+    assert.match(result.stdout, /PASS: borde público/);
+  } finally {
+    await Promise.all([web.close(), gateway.close()]);
+  }
+});
+
+test('verify-public CLI falla si falta --expect-material-id', async () => {
+  const web = await startServer(publicWebHandler);
+  const gateway = await startServer(publicGatewayHandler);
+  try {
+    const result = await runPublicCli([
+      '--web', web.url,
+      '--gateway', gateway.url,
+      '--allow-http',
+    ]);
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /Se requiere --expect-material-id/);
+  } finally {
+    await Promise.all([web.close(), gateway.close()]);
+  }
+});
 
 test('verify-public valida HTTPS/HTTP, Gateway, Quality e ingress privado', async () => {
   const web = await startServer(publicWebHandler);
