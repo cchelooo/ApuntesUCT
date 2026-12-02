@@ -409,3 +409,56 @@ export async function downloadModerationVersion(
     ),
   };
 }
+
+export async function previewModerationVersion(
+  accessToken: string,
+  role: string,
+  materialId: string,
+  version: ModerationVersion,
+  signal?: AbortSignal
+): Promise<Blob> {
+  assertCanModerate(role);
+
+  if (!accessToken.trim()) {
+    throw new ModerationRequestError(401, moderationErrorMessage(401));
+  }
+
+  if (version.mimeType !== 'application/pdf') {
+    throw new ModerationRequestError(
+      415,
+      'El archivo seleccionado no es un PDF.'
+    );
+  }
+
+  const query = new URLSearchParams({
+    versionId: version.id,
+  });
+
+  const response = await moderationFetch(
+    `${getApiBaseUrl()}/materials/admin/${encodeURIComponent(materialId)}/preview?${query}`,
+    {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        Accept: 'application/pdf',
+      },
+      cache: 'no-store',
+      signal,
+    }
+  );
+
+  if (!response.ok) {
+    throw await responseError(response);
+  }
+
+  const blob = await response.blob();
+
+  if (blob.type !== 'application/pdf') {
+    throw new ModerationRequestError(
+      502,
+      'El servicio no devolvió un archivo PDF válido.'
+    );
+  }
+
+  return blob;
+}
