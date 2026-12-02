@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   buildSearchParams,
@@ -40,6 +40,7 @@ function SearchPageView() {
   const state = parseSearchUrl(params);
   const { q, sort, page, filters } = state;
 
+  const formRef = useRef<HTMLFormElement>(null);
   const [draft, setDraft] = useState(q);
   const [yearDraft, setYearDraft] = useState<string | null>(null);
   const [yearError, setYearError] = useState<string | null>(null);
@@ -77,6 +78,9 @@ function SearchPageView() {
       year = parseSearchYear(rawYear);
       if (year === undefined) {
         setYearError(YEAR_ERROR);
+        formRef.current
+          ?.querySelector<HTMLInputElement>('[name="year"]')
+          ?.focus();
         return;
       }
     }
@@ -134,6 +138,7 @@ function SearchPageView() {
         </header>
 
         <form
+          ref={formRef}
           role="search"
           className="mb-6 flex flex-col gap-5"
           onSubmit={handleSubmit}
@@ -164,7 +169,7 @@ function SearchPageView() {
             <legend className="px-2 font-display text-lg text-catalog-ink">
               Filtros
             </legend>
-            <p className="mb-4 text-sm text-catalog-ink/60">
+            <p className="mb-4 text-sm text-catalog-ink/70">
               Elige universidad, carrera, asignatura y profesor en ese orden;
               cada nivel acota las opciones del siguiente.
             </p>
@@ -245,7 +250,7 @@ function SearchPageView() {
             <p className="font-display text-lg text-catalog-ink">
               Escribe lo que buscas
             </p>
-            <p className="mx-auto mt-1 max-w-md text-sm text-catalog-ink/60">
+            <p className="mx-auto mt-1 max-w-md text-sm text-catalog-ink/70">
               También puedes empezar eligiendo filtros. Los resultados
               aparecerán aquí, con opciones de orden y páginas.
             </p>

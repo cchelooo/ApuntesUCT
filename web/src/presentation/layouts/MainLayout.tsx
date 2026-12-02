@@ -7,6 +7,13 @@ export function MainLayout() {
   const { session, logout, notice } = useSession();
   return (
     <div className="flex min-h-screen flex-col bg-catalog-bg">
+      <a
+        className="skip-link"
+        href="#main-content"
+        onClick={() => document.getElementById('main-content')?.focus()}
+      >
+        Saltar al contenido
+      </a>
       <header className="flex flex-wrap items-center justify-between border-b-4 border-uct-yellow bg-catalog-paper px-4 py-3 sm:px-6">
         <Link
           to="/"
@@ -14,34 +21,37 @@ export function MainLayout() {
         >
           ApuntesUCT
         </Link>
-        <nav className="mt-3 grid w-full grid-cols-4 items-center gap-1 text-center sm:mt-0 sm:flex sm:w-auto sm:flex-wrap sm:justify-end sm:gap-6">
+        <nav
+          aria-label="Navegación principal"
+          className="main-navigation mt-3 grid w-full grid-cols-2 items-center gap-1 text-center sm:mt-0 sm:flex sm:w-auto sm:flex-wrap sm:justify-end sm:gap-6"
+        >
           <Link
             to="/materials/upload"
-            className="col-span-4 mb-2 inline-flex min-h-11 items-center justify-center rounded-xl bg-uct-blue px-4 py-2 text-sm font-semibold text-white hover:bg-uct-blueDark focus:outline-hidden focus:ring-2 focus:ring-uct-sky focus:ring-offset-2 sm:mb-0"
+            className="col-span-2 mb-2 inline-flex min-h-11 items-center justify-center rounded-xl bg-uct-blue px-4 py-2 text-sm font-semibold text-white hover:bg-uct-blueDark focus:outline-hidden focus:ring-2 focus:ring-uct-sky focus:ring-offset-2 sm:mb-0"
           >
             Subir material
           </Link>
           <Link
             to="/catalog"
-            className="p-1.5 sm:p-2 text-xs sm:text-sm font-medium text-catalog-ink/80 hover:text-catalog-ink focus:outline-hidden focus:ring-2 focus:ring-catalog-primary rounded-xs truncate"
+            className="p-1.5 sm:p-2 text-xs sm:text-sm font-medium text-catalog-ink/80 hover:text-catalog-ink focus:outline-hidden focus:ring-2 focus:ring-catalog-primary rounded-xs"
           >
             Catálogo
           </Link>
           <Link
             to="/search"
-            className="p-1.5 sm:p-2 text-xs sm:text-sm font-medium text-catalog-ink/80 hover:text-catalog-ink focus:outline-hidden focus:ring-2 focus:ring-catalog-primary rounded-xs truncate"
+            className="p-1.5 sm:p-2 text-xs sm:text-sm font-medium text-catalog-ink/80 hover:text-catalog-ink focus:outline-hidden focus:ring-2 focus:ring-catalog-primary rounded-xs"
           >
             Búsqueda
           </Link>
           <Link
             to="/library"
-            className="p-1.5 sm:p-2 text-xs sm:text-sm font-medium text-catalog-ink/80 hover:text-catalog-ink focus:outline-hidden focus:ring-2 focus:ring-catalog-primary rounded-xs truncate"
+            className="p-1.5 sm:p-2 text-xs sm:text-sm font-medium text-catalog-ink/80 hover:text-catalog-ink focus:outline-hidden focus:ring-2 focus:ring-catalog-primary rounded-xs"
           >
             Biblioteca
           </Link>
           <Link
             to={session ? '/profile' : '/login'}
-            className="p-1.5 sm:p-2 text-xs sm:text-sm font-medium text-catalog-ink/80 hover:text-catalog-ink focus:outline-hidden focus:ring-2 focus:ring-catalog-primary rounded-xs truncate"
+            className="p-1.5 sm:p-2 text-xs sm:text-sm font-medium text-catalog-ink/80 hover:text-catalog-ink focus:outline-hidden focus:ring-2 focus:ring-catalog-primary rounded-xs"
           >
             {session ? 'Perfil' : 'Ingresar'}
           </Link>
@@ -58,7 +68,7 @@ export function MainLayout() {
         </nav>
       </header>
 
-      <main className="flex-1 w-full">
+      <main id="main-content" tabIndex={-1} className="min-w-0 flex-1 w-full">
         {notice && <Alert variant="info" message={notice} />}
         <Outlet />
       </main>
@@ -69,7 +79,7 @@ export function MainLayout() {
             <span className="font-display text-base font-bold text-catalog-ink">
               ApuntesUCT
             </span>
-            <small className="text-xs text-catalog-ink/60">
+            <small className="text-xs text-catalog-ink/70">
               © 2026 ApuntesUCT · Comunidad académica y repositorio
               colaborativo.
             </small>

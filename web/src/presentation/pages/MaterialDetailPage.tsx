@@ -90,7 +90,7 @@ export function MaterialDetailPage({
                   className="mt-3"
                 />
               )}
-              <p className="mt-1 font-mono text-xs text-catalog-ink/50">
+              <p className="mt-1 font-mono text-xs text-catalog-ink/70">
                 ID: <span data-testid="material-id">{materialId}</span>
               </p>
             </header>

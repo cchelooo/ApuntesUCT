@@ -75,6 +75,10 @@ function MaterialReportForSession({
     if (isSubmitted) confirmationRef.current?.focus();
   }, [isSubmitted]);
 
+  useEffect(() => {
+    if (isOpen && isSubmitting) dialogRef.current?.focus();
+  }, [isOpen, isSubmitting]);
+
   function closeDialog() {
     if (isSubmitting) return;
     setIsOpen(false);
@@ -99,6 +103,16 @@ function MaterialReportForSession({
         'button:not(:disabled), select:not(:disabled), textarea:not(:disabled)'
       )
     );
+    if (!focusable.length) {
+      event.preventDefault();
+      dialog.focus();
+      return;
+    }
+    if (!focusable.includes(document.activeElement as HTMLElement)) {
+      event.preventDefault();
+      (event.shiftKey ? focusable[focusable.length - 1] : focusable[0]).focus();
+      return;
+    }
     const first = focusable[0];
     const last = focusable[focusable.length - 1];
 
@@ -178,11 +192,13 @@ function MaterialReportForSession({
           <div
             ref={dialogRef}
             role="dialog"
+            tabIndex={-1}
+            aria-busy={isSubmitting}
             aria-modal="true"
             aria-labelledby={`${id}-title`}
             aria-describedby={`${id}-description`}
             onKeyDown={handleDialogKeyDown}
-            className="w-full max-w-lg rounded-xs border border-catalog-line bg-catalog-paper p-6 text-catalog-ink shadow-xl"
+            className="max-h-[calc(100dvh-2rem)] overflow-y-auto w-full max-w-lg rounded-xs border border-catalog-line bg-catalog-paper p-6 text-catalog-ink shadow-xl"
           >
             <h2 id={`${id}-title`} className="font-display text-2xl">
               Reportar material
@@ -220,6 +236,7 @@ function MaterialReportForSession({
                   </label>
                   <select
                     ref={reasonRef}
+                    disabled={isSubmitting}
                     id={`${id}-reason`}
                     required
                     value={reason}
@@ -249,6 +266,7 @@ function MaterialReportForSession({
                   </label>
                   <textarea
                     id={`${id}-details`}
+                    disabled={isSubmitting}
                     value={details}
                     required={reason === 'other'}
                     maxLength={2000}
@@ -256,7 +274,7 @@ function MaterialReportForSession({
                     onChange={(event) => setDetails(event.target.value)}
                     className="w-full resize-y rounded-xs border border-catalog-line bg-white px-3 py-2 focus-visible:outline-2 focus-visible:outline-catalog-primary"
                   />
-                  <p className="mt-1 text-right text-xs text-catalog-ink/60">
+                  <p className="mt-1 text-right text-xs text-catalog-ink/70">
                     {details.length}/2000
                   </p>
                 </div>

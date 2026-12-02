@@ -21,3 +21,30 @@
     cursor: pointer;
   }
 }
+
+/* Respaldo común de foco para los controles de los recorridos Web. */
+:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 3px solid #01568e;
+  outline-offset: 3px;
+}
+.skip-link {
+  position: fixed;
+  top: 0.5rem;
+  left: 0.5rem;
+  z-index: 100;
+  transform: translateY(-200%);
+  background: white;
+  color: #01568e;
+  padding: 0.75rem;
+}
+.skip-link:focus {
+  transform: translateY(0);
+}
+.main-navigation > a,
+.main-navigation > button {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  overflow-wrap: anywhere;
+}

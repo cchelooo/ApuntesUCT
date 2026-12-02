@@ -168,6 +168,14 @@ describe('SearchPage: filtros académicos', () => {
     expect(
       await screen.findByText('El año debe estar entre 1900 y 2099.')
     ).toBeInTheDocument();
+    expect(screen.getByLabelText('Año')).toHaveFocus();
+    expect(screen.getByLabelText('Año')).toHaveAttribute(
+      'aria-invalid',
+      'true'
+    );
+    expect(screen.getByLabelText('Año')).toHaveAccessibleDescription(
+      'El año debe estar entre 1900 y 2099.'
+    );
     expect(searchCalls()).toHaveLength(before);
   });
 

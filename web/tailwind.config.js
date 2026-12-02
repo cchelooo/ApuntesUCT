@@ -23,7 +23,7 @@ export default {
           paperMuted: '#E3F1FA',
           bg: '#F3F7FA',
           line: '#DCE7F0',
-          primary: '#0078BC',
+          primary: '#01568E',
         },
       },
       fontFamily: {
