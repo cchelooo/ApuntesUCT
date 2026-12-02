@@ -4,9 +4,14 @@ import { CatalogCard } from './CatalogCard';
 interface CatalogGridProps {
   subjects: Subject[];
   query: string;
+  hasFilters?: boolean;
 }
 
-export function CatalogGrid({ subjects, query }: CatalogGridProps) {
+export function CatalogGrid({
+  subjects,
+  query,
+  hasFilters = false,
+}: CatalogGridProps) {
   if (subjects.length === 0) {
     return (
       <div
@@ -14,14 +19,18 @@ export function CatalogGrid({ subjects, query }: CatalogGridProps) {
         className="rounded-xs border border-dashed border-catalog-line bg-catalog-paperMuted px-6 py-12 text-center"
       >
         <p className="font-display text-lg text-catalog-ink break-words">
-          {query.trim()
-            ? `No hay asignaturas para “${query}”`
-            : 'Todavía no hay asignaturas disponibles'}
+          {hasFilters
+            ? 'No hay asignaturas que coincidan con los filtros'
+            : query.trim()
+              ? `No hay asignaturas para “${query}”`
+              : 'Todavía no hay asignaturas disponibles'}
         </p>
         <p className="mt-1 text-sm text-catalog-ink/60">
-          {query.trim()
-            ? 'Prueba buscando por otro nombre o por el código de la asignatura.'
-            : 'Las asignaturas aparecerán aquí cuando estén disponibles en el catálogo.'}
+          {hasFilters
+            ? 'Prueba modificando o limpiando los filtros.'
+            : query.trim()
+              ? 'Prueba buscando por otro nombre o por el código de la asignatura.'
+              : 'Las asignaturas aparecerán aquí cuando estén disponibles en el catálogo.'}
         </p>
       </div>
     );

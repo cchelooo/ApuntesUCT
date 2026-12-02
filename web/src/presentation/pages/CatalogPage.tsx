@@ -6,8 +6,18 @@ import { Alert } from '../components/Alert';
 import { Button } from '../components/Button';
 
 export function CatalogPage() {
-  const { subjects, query, setQuery, total, isLoading, isError, retry } =
-    useCatalogSubjects();
+  const {
+    subjects,
+    query,
+    setQuery,
+    filters,
+    setFilters,
+    options,
+    total,
+    isLoading,
+    isError,
+    retry,
+  } = useCatalogSubjects();
 
   return (
     <section className="bg-catalog-bg px-4 py-8 font-body text-catalog-ink sm:px-6 md:px-10 md:py-10">
@@ -52,7 +62,11 @@ export function CatalogPage() {
       </header>
 
       <div className="mx-auto flex max-w-7xl flex-col gap-8 lg:flex-row">
-        <CatalogFilterSidebar />
+        <CatalogFilterSidebar
+          options={options}
+          filters={filters}
+          setFilters={setFilters}
+        />
         <div className="min-w-0 flex-1">
           {isError ? (
             <div className="space-y-3">
@@ -82,7 +96,16 @@ export function CatalogPage() {
               </div>
             </div>
           ) : (
-            <CatalogGrid subjects={subjects} query={query} />
+            <CatalogGrid
+              subjects={subjects}
+              query={query}
+              hasFilters={
+                filters.universities.size +
+                  filters.careers.size +
+                  filters.professors.size >
+                0
+              }
+            />
           )}
         </div>
       </div>
