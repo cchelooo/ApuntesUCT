@@ -154,6 +154,31 @@ describe('mapRawSearchPage', () => {
     expect(page.items[1]).not.toHaveProperty('authorReputation');
   });
 
+  it('acepta las señales de calidad omitidas o nulas sin fabricarlas', () => {
+    const page = mapRawSearchPage(
+      {
+        results: [
+          { id: 'omitted-quality', status: 'PUBLISHED' },
+          {
+            id: 'null-quality',
+            status: 'PUBLISHED',
+            ratingCount: null,
+            ratingAverage: null,
+            authorReputation: null,
+          },
+        ],
+      },
+      requested
+    );
+
+    expect(page.items[0]).not.toHaveProperty('ratingCount');
+    expect(page.items[0]).not.toHaveProperty('ratingAverage');
+    expect(page.items[0]).not.toHaveProperty('authorReputation');
+    expect(page.items[1]).toMatchObject({ ratingAverage: null });
+    expect(page.items[1]).not.toHaveProperty('ratingCount');
+    expect(page.items[1]).not.toHaveProperty('authorReputation');
+  });
+
   it('acepta el stub actual (results vacío) y calcula totalPages', () => {
     const stub = mapRawSearchPage({ results: [], total: 0 }, requested);
     expect(stub).toMatchObject({ items: [], total: 0, totalPages: 1 });

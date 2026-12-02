@@ -41,22 +41,33 @@ export function MaterialQualityIndicators({
   children,
   className = '',
 }: MaterialQualityIndicatorsProps) {
+  const validRatingCount =
+    Number.isSafeInteger(ratingCount) && Number(ratingCount) >= 0
+      ? Number(ratingCount)
+      : undefined;
+  const validRatingAverage =
+    typeof ratingAverage === 'number' &&
+    Number.isFinite(ratingAverage) &&
+    ratingAverage >= 1 &&
+    ratingAverage <= 5
+      ? ratingAverage
+      : null;
   const hasRatingData =
-    ratingCount !== undefined || ratingAverage !== undefined;
+    validRatingCount !== undefined || validRatingAverage !== null;
   const ratingLabel =
-    ratingCount === 0
+    validRatingCount === 0
       ? 'Sin valoraciones'
-      : ratingAverage !== undefined && ratingAverage !== null
-        ? `Calificación promedio: ${formatQualityNumber(ratingAverage)} / 5${
-            ratingCount === undefined
+      : validRatingAverage !== null
+        ? `Calificación promedio: ${formatQualityNumber(validRatingAverage)} / 5${
+            validRatingCount === undefined
               ? ''
-              : ` · ${ratingCount} ${
-                  ratingCount === 1 ? 'valoración' : 'valoraciones'
+              : ` · ${validRatingCount} ${
+                  validRatingCount === 1 ? 'valoración' : 'valoraciones'
                 }`
           }`
-        : ratingCount !== undefined
-          ? `Promedio no disponible · ${ratingCount} ${
-              ratingCount === 1 ? 'valoración' : 'valoraciones'
+        : validRatingCount !== undefined
+          ? `Promedio no disponible · ${validRatingCount} ${
+              validRatingCount === 1 ? 'valoración' : 'valoraciones'
             }`
           : null;
   const validReputation =

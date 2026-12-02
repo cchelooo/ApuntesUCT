@@ -105,6 +105,16 @@ describe('MaterialCard', () => {
     expect(container.textContent).not.toMatch(/[1-5],[0-9]+\s*\/\s*5/);
   });
 
+  it('omite las señales de calificación cuando Search solo devuelve métricas nulas', () => {
+    renderCard(buildMaterial({ ratingAverage: null }));
+
+    expect(
+      screen.queryByRole('group', { name: 'Estado y señales de calidad' })
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText(/Calificación promedio/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Reputación del autor/)).not.toBeInTheDocument();
+  });
+
   it('funciona sin datos opcionales ni información de Quality Service', () => {
     renderCard(
       buildMaterial({

@@ -163,6 +163,36 @@ describe('Búsqueda: integración texto + filtros + resultados', () => {
       ).toBeInTheDocument();
     });
 
+    it('mantiene una tarjeta limpia si Search omite o devuelve nulas las señales', async () => {
+      mockBackend(() =>
+        json(
+          pageOf([
+            {
+              ...item('without-quality', 'Material sin métricas'),
+              status: 'PUBLISHED',
+              verified: false,
+              ratingAverage: null,
+              ratingCount: null,
+              authorReputation: null,
+            },
+          ])
+        )
+      );
+      renderPage('/search?q=biologia');
+
+      expect(
+        await screen.findByText('Material sin métricas')
+      ).toBeInTheDocument();
+      expect(screen.getByText('Publicado')).toBeInTheDocument();
+      expect(screen.queryByText(/Material verificado/)).not.toBeInTheDocument();
+      expect(
+        screen.queryByText(/Calificación promedio|valoraciones/)
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByText(/Reputación del autor/)
+      ).not.toBeInTheDocument();
+    });
+
     it('recorta los espacios del texto antes de enviarlo', async () => {
       const user = userEvent.setup();
       mockBackend(() => json(pageOf([item('m-1', 'Resultado')])));
