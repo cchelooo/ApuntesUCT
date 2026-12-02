@@ -57,7 +57,9 @@ INSERT INTO catalog_teacher_multi_import VALUES
 ('UCT', 'ICI', 'INFO1171', 'Taller de Integración II', 'ilincolao@uct.cl', 'Ignacio Lincolao Venegas', 'https://www.researchgate.net/publication/375686091_An_ad-hoc_algorithm_to_find_the_minimum_winning_coalition', 'Asociación docente informada por estudiante UCT; fuente enlazada respalda identidad o correo, no asignación de curso'),
 ('UCT', 'ICI', 'INFO1156', 'Diseño de Software', 'gmellado@uct.cl', 'Guido Mellado Bravo', 'https://inf.uct.cl/academicos/guido-mellado-bravo/', 'Asociación docente confirmada por estudiante UCT; fuente enlazada respalda identidad y correo, no asignación de curso');
 
--- Validar claves y nombres antes de insertar: los códigos LOCAL se repiten.
+-- Resolver por la clave universidad/carrera/código: los códigos LOCAL se repiten.
+-- Nombres y estados previos se conservan, igual que en la carga del catálogo.
+-- Una asignatura inactiva puede conservar asociaciones históricas sin reactivarse.
 DO $$
 DECLARE missing TEXT;
 BEGIN
@@ -69,11 +71,10 @@ BEGIN
         JOIN "careers" c ON c."id" = s."career_id"
         JOIN "universities" u ON u."id" = c."university_id"
         WHERE u."code" = d.university_code AND c."code" = d.career_code
-          AND s."code" = d.subject_code AND s."name" = d.subject_name
-          AND s."active" AND c."active" AND u."active"
+          AND s."code" = d.subject_code
     );
     IF missing IS NOT NULL THEN
-        RAISE EXCEPTION 'Faltan asignaturas activas o no coincide su nombre: %', missing;
+        RAISE EXCEPTION 'Faltan asignaturas para las claves del catálogo: %', missing;
     END IF;
 END $$;
 
@@ -89,6 +90,5 @@ JOIN "professors" p ON p."email" = d.email
 JOIN "universities" u ON u."code" = d.university_code
 JOIN "careers" c ON c."university_id" = u."id" AND c."code" = d.career_code
 JOIN "subjects" s ON s."career_id" = c."id" AND s."code" = d.subject_code
-    AND s."name" = d.subject_name
 ON CONFLICT ("A", "B") DO NOTHING;
 COMMIT;
