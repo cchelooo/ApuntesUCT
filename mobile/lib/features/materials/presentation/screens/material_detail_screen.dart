@@ -5,16 +5,19 @@ import 'package:apuntesuct_mobile/core/widgets/empty_state.dart';
 import 'package:apuntesuct_mobile/core/errors/api_exception.dart';
 import 'package:apuntesuct_mobile/core/widgets/error_state.dart';
 import 'package:apuntesuct_mobile/core/widgets/loading_state.dart';
+import 'package:apuntesuct_mobile/features/materials/domain/material_content_policy.dart';
 import 'package:apuntesuct_mobile/features/materials/domain/models/material_detail.dart';
 import 'package:apuntesuct_mobile/features/materials/domain/models/material_status.dart';
 import 'package:apuntesuct_mobile/features/materials/domain/models/material_summary.dart';
 import 'package:apuntesuct_mobile/features/materials/presentation/providers/material_detail_provider.dart';
 import 'package:apuntesuct_mobile/features/materials/presentation/validation/material_upload_validation.dart';
 import 'package:apuntesuct_mobile/features/materials/presentation/widgets/material_download_actions.dart';
+import 'package:apuntesuct_mobile/features/materials/presentation/widgets/material_external_link_section.dart';
 import 'package:apuntesuct_mobile/features/materials/presentation/screens/material_pdf_preview_screen.dart';
 import 'package:apuntesuct_mobile/features/materials/presentation/widgets/material_version_history.dart';
 import 'package:apuntesuct_mobile/features/materials/presentation/widgets/material_version_upload_sheet.dart';
 import 'package:apuntesuct_mobile/features/quality/presentation/widgets/material_favorite_button.dart';
+import 'package:apuntesuct_mobile/features/quality/presentation/widgets/material_rating_section.dart';
 import 'package:apuntesuct_mobile/features/quality/presentation/widgets/material_report_form.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -161,6 +164,8 @@ class MaterialDetailScreen extends StatelessWidget {
     final colorScheme = theme.colorScheme;
     final summary = data.summary;
     final currentVersion = data.currentVersion;
+    final contentKind = classifyMaterialContent(data);
+    final isLink = isExternalLinkMaterial(data);
 
     return SingleChildScrollView(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
@@ -340,14 +345,22 @@ class MaterialDetailScreen extends StatelessWidget {
                     ),
                   ),
                   Expanded(
-                    child: _buildStatColumn(
-                      'Tamaño',
-                      _formatBytes(
-                        currentVersion?.fileSizeBytes ?? data.fileSizeBytes,
-                      ),
-                      Icons.folder_zip,
-                      colorScheme.secondary,
-                    ),
+                    child: isLink
+                        ? _buildStatColumn(
+                            'Recurso',
+                            'Enlace',
+                            Icons.link_rounded,
+                            colorScheme.secondary,
+                          )
+                        : _buildStatColumn(
+                            'Tamaño',
+                            _formatBytes(
+                              currentVersion?.fileSizeBytes ??
+                                  data.fileSizeBytes,
+                            ),
+                            Icons.folder_zip,
+                            colorScheme.secondary,
+                          ),
                   ),
                 ],
               ),
@@ -363,8 +376,24 @@ class MaterialDetailScreen extends StatelessWidget {
             ),
             const SizedBox(height: 12),
           ],
+          if (summary.isPublished) ...[
+            MaterialRatingSection(
+              materialId: materialId,
+              uploaderId: summary.uploaderId,
+              isPublished: summary.isPublished,
+            ),
+            const SizedBox(height: 16),
+          ],
+          if (contentKind == MaterialContentKind.externalLink) ...[
+            MaterialExternalLinkSection(
+              materialId: materialId,
+              externalLink: data.externalLink,
+              isPrimaryLink: true,
+            ),
+            const SizedBox(height: 12),
+          ],
           if (summary.canDownload) ...[
-            if (data.isPdfPreviewable) ...[
+            if (contentKind == MaterialContentKind.pdfPreviewable) ...[
               SizedBox(
                 width: double.infinity,
                 height: 48,
@@ -385,11 +414,26 @@ class MaterialDetailScreen extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 12),
+            ] else ...[
+              _buildNonPreviewableFormatNotice(
+                context: context,
+                formatLabel: materialDetailFormatLabel(data),
+              ),
+              const SizedBox(height: 12),
             ],
             MaterialDownloadActions(
               materialId: materialId,
               versionId: currentVersion?.id,
             ),
+            if (data.externalLink != null &&
+                data.externalLink!.trim().isNotEmpty) ...[
+              const SizedBox(height: 12),
+              MaterialExternalLinkSection(
+                materialId: materialId,
+                externalLink: data.externalLink,
+                isPrimaryLink: false,
+              ),
+            ],
             const SizedBox(height: 12),
             Consumer(
               builder: (context, ref, _) {
@@ -454,6 +498,56 @@ class MaterialDetailScreen extends StatelessWidget {
                 ? summary.title
                 : 'Material #$resolvedId',
           ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildNonPreviewableFormatNotice({
+    required BuildContext context,
+    required String formatLabel,
+  }) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    return Card(
+      key: ValueKey('non-previewable-format-notice-$materialId'),
+      elevation: 0,
+      color: colorScheme.surfaceContainerLow,
+      shape: RoundedRectangleBorder(
+        side: BorderSide(color: colorScheme.outlineVariant),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(
+              Icons.description_outlined,
+              color: colorScheme.primary,
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Vista previa no disponible para $formatLabel',
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'La previsualización dentro de la app solo está disponible para archivos PDF. Descarga este material para abrirlo con una aplicación externa compatible.',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ),
       ),
     );

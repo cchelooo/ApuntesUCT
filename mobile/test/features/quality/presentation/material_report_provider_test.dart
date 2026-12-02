@@ -31,6 +31,15 @@ class _ReportGatewayAdapter implements HttpClientAdapter {
     Stream<List<int>>? requestStream,
     Future<void>? cancelFuture,
   ) async {
+    if (options.method == 'GET' && options.path.endsWith('/ratings/me')) {
+      return ResponseBody.fromString(
+        jsonEncode({'statusCode': 404, 'code': 'NOT_FOUND', 'message': 'Sin calificación.'}),
+        404,
+        headers: {
+          Headers.contentTypeHeader: [Headers.jsonContentType],
+        },
+      );
+    }
     requests.add(options);
     final bodyString = data != null ? jsonEncode(data) : '';
     return ResponseBody.fromString(

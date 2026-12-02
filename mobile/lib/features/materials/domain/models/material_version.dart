@@ -26,7 +26,7 @@ class MaterialVersion {
   });
 
   bool get isPdf {
-    final mime = (mimeType ?? '').trim().toLowerCase();
+    final mime = (mimeType ?? '').split(';').first.trim().toLowerCase();
     if (mime.isNotEmpty) {
       return mime == 'application/pdf' || mime.endsWith('/pdf');
     }
@@ -34,7 +34,7 @@ class MaterialVersion {
     if (fileName.isNotEmpty) {
       return fileName.endsWith('.pdf');
     }
-    return true;
+    return false;
   }
 
   factory MaterialVersion.fromJson(Map<String, dynamic> json) {

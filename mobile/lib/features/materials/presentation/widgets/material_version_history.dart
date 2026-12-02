@@ -1,5 +1,4 @@
-import 'package:apuntesuct_mobile/core/errors/api_exception.dart';
-import 'package:apuntesuct_mobile/features/materials/data/material_file_handler.dart';
+import 'package:apuntesuct_mobile/features/materials/domain/material_content_policy.dart';
 import 'package:apuntesuct_mobile/features/materials/domain/models/material_detail.dart';
 import 'package:apuntesuct_mobile/features/materials/domain/models/material_version.dart';
 import 'package:apuntesuct_mobile/features/materials/presentation/providers/material_download_provider.dart';
@@ -83,19 +82,8 @@ class _MaterialVersionHistoryState
     }
   }
 
-  String _errorMessage(Object error) {
-    if (error is MaterialFileException) return error.message;
-    if (error is ApiException) {
-      return switch (error.statusCode) {
-        401 => 'Tu sesión no es válida. Vuelve a iniciar sesión.',
-        403 => 'No tienes permisos para descargar esta versión.',
-        404 => 'Esa versión ya no está disponible.',
-        502 || 503 => 'El servicio no está disponible. Intenta nuevamente.',
-        _ => error.message,
-      };
-    }
-    return 'No se pudo descargar la versión. Intenta nuevamente.';
-  }
+  String _errorMessage(Object error) =>
+      materialFileErrorMessage(error, isVersion: true);
 
   @override
   Widget build(BuildContext context) {

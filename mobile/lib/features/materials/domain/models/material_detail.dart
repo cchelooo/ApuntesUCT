@@ -37,11 +37,15 @@ class MaterialDetail {
     return null;
   }
 
-  /// Determina si la versión actual (o el material) es un documento PDF elegible para previsualización (#403).
+  /// Determina si la versión actual (o el material) es un documento PDF elegible para previsualización (#403, #405).
   bool get isPdfPreviewable {
     if (!summary.canDownload) return false;
     final current = currentVersion;
-    final mime = (current?.mimeType ?? mimeType ?? '').trim().toLowerCase();
+    final mime = (current?.mimeType ?? mimeType ?? '')
+        .split(';')
+        .first
+        .trim()
+        .toLowerCase();
     final fileName = (current?.originalFileName ?? '').trim().toLowerCase();
     final fileType = summary.fileType.trim().toLowerCase();
     if (mime.isNotEmpty) {
@@ -53,9 +57,9 @@ class MaterialDetail {
     if (fileType.isNotEmpty) {
       return fileType == 'pdf' || fileType.endsWith('/pdf');
     }
-    // Si está publicado, es descargable y no especifica otro formato no-PDF,
-    // el contrato de previsualización de Material valida que sea PDF.
-    return true;
+    // Falla cerrado: si no hay evidencia de que el contenido real sea PDF,
+    // no se ofrece visor integrado y se mantiene la descarga externa (#405).
+    return false;
   }
 
   factory MaterialDetail.fromJson(Map<String, dynamic> json) {

@@ -126,6 +126,13 @@ class _ResilientGatewayNetworkAdapter implements HttpClientAdapter {
     Stream<List<int>>? requestStream,
     Future<void>? cancelFuture,
   ) async {
+    if (options.method == 'GET' && options.path.endsWith('/ratings/me')) {
+      return _json({
+        'statusCode': 404,
+        'code': 'NOT_FOUND',
+        'message': 'Sin calificación previa.',
+      }, 404);
+    }
     requests.add(options);
 
     final favMatch = RegExp(r'^/quality/materials/([0-9a-fA-F-]+)/favorite$')
