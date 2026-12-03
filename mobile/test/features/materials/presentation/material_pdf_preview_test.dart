@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:apuntesuct_mobile/core/network/api_client.dart';
@@ -19,6 +18,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:pdfrx/pdfrx.dart';
 
 import '../../../helpers/auth_session_fixture.dart';
 
@@ -32,64 +32,66 @@ Uint8List _buildSamplePdf({String text = 'Apuntes de Cálculo UCT'}) {
   return Uint8List.fromList(utf8.encode(content));
 }
 
-/// Construye un PDF de dos páginas donde la página 1 y la página 2 tienen distinta cantidad de bloques/líneas
-/// (p. ej. 1 línea en la página 1 y 3 líneas en la página 2) asociadas a sus propios `/Contents` comprimidos con `/FlateDecode`.
-Uint8List _buildTwoPageFlatePdf({
-  required List<String> page1Lines,
-  required List<String> page2Lines,
-}) {
-  Uint8List encodeTextStream(List<String> lines) {
-    final ops = lines
-        .map((line) => 'BT /F1 12 Tf 72 700 Td ($line) Tj ET')
-        .join('\n');
-    return Uint8List.fromList(zlib.encode(latin1.encode(ops)));
-  }
+class _TestPdfDocument extends Fake implements PdfDocument {
+  _TestPdfDocument(int pageCount)
+    : pages = List.generate(pageCount, (index) => _TestPdfPage(index + 1));
 
-  final stream1 = encodeTextStream(page1Lines);
-  final stream2 = encodeTextStream(page2Lines);
-  final stream1Latin1 = latin1.decode(stream1);
-  final stream2Latin1 = latin1.decode(stream2);
+  @override
+  final List<PdfPage> pages;
 
-  final pdf =
-      '%PDF-1.7\n'
-      '1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n'
-      '2 0 obj\n<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >>\nendobj\n'
-      '3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R >>\nendobj\n'
-      '4 0 obj\n<< /Filter /FlateDecode /Length ${stream1.length} >>\nstream\n'
-      '$stream1Latin1\n'
-      'endstream\nendobj\n'
-      '5 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 6 0 R >>\nendobj\n'
-      '6 0 obj\n<< /Filter /FlateDecode /Length ${stream2.length} >>\nstream\n'
-      '$stream2Latin1\n'
-      'endstream\nendobj\n'
-      '%%EOF\n';
-  return Uint8List.fromList(latin1.encode(pdf));
+  @override
+  Stream<PdfDocumentEvent> get events => const Stream.empty();
+
+  @override
+  Future<void> loadPagesProgressively<T>({
+    PdfPageLoadingCallback<T>? onPageLoadProgress,
+    T? data,
+    Duration loadUnitDuration = const Duration(milliseconds: 250),
+    int? startPageNumber,
+  }) async {}
+
+  @override
+  Future<void> dispose() async {}
 }
 
-/// Construye un PDF escaneado válido cuya página contiene un `/Subtype /Image` en espacio
-/// `/DeviceRGB` crudo comprimido con `/FlateDecode` (sin cabecera PNG/JPEG previa).
-Uint8List _buildScannedImagePdf() {
-  // Imagen RGB cruda de 2x2 píxeles (2 * 2 * 3 = 12 bytes) comprimida con FlateDecode (zlib)
-  final rawRgbPixels = Uint8List.fromList([
-    30, 64, 175, // Azul UCT
-    245, 158, 11, // Ámbar UCT
-    255, 255, 255, // Blanco
-    15, 23, 42, // Pizarra
-  ]);
-  final compressedRgb = Uint8List.fromList(zlib.encode(rawRgbPixels));
-  final compressedLatin1 = latin1.decode(compressedRgb);
+class _TestPdfPage extends Fake implements PdfPage {
+  _TestPdfPage(this.pageNumber);
 
-  final pdf =
-      '%PDF-1.7\n'
-      '1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n'
-      '2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n'
-      '3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /XObject << /Im1 5 0 R >> >> /Contents 4 0 R >>\nendobj\n'
-      '4 0 obj\n<< /Length 25 >>\nstream\nq 595 0 0 842 0 0 cm /Im1 Do Q\nendstream\nendobj\n'
-      '5 0 obj\n<< /Type /XObject /Subtype /Image /Width 2 /Height 2 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode /Length ${compressedRgb.length} >>\nstream\n'
-      '$compressedLatin1\n'
-      'endstream\nendobj\n'
-      '%%EOF\n';
-  return Uint8List.fromList(latin1.encode(pdf));
+  @override
+  final int pageNumber;
+  @override
+  double get width => 595;
+  @override
+  double get height => 842;
+  @override
+  PdfPageRotation get rotation => PdfPageRotation.none;
+
+  @override
+  PdfPageRenderCancellationToken createCancellationToken() =>
+      _TestRenderCancellationToken();
+
+  @override
+  Future<PdfImage?> render({
+    int x = 0,
+    int y = 0,
+    int? width,
+    int? height,
+    double? fullWidth,
+    double? fullHeight,
+    int? backgroundColor,
+    PdfPageRotation? rotationOverride,
+    PdfAnnotationRenderingMode annotationRenderingMode =
+        PdfAnnotationRenderingMode.annotationAndForms,
+    int flags = PdfPageRenderFlags.none,
+    PdfPageRenderCancellationToken? cancellationToken,
+    PdfPageRenderPriority? priority,
+  }) async => null;
+}
+
+class _TestRenderCancellationToken extends Fake
+    implements PdfPageRenderCancellationToken {
+  @override
+  void cancel() {}
 }
 
 class _PreviewGatewayAdapter implements HttpClientAdapter {
@@ -214,12 +216,12 @@ void main() {
     required _PreviewGatewayAdapter adapter,
     _FakeFileHandler? files,
     SessionController? session,
+    int pageCount = 1,
   }) {
     final sessionController =
         session ?? SessionController(MemorySessionStorage());
-    final dio = Dio(
-      BaseOptions(baseUrl: 'https://gateway.example.test/api/v1'),
-    )..httpClientAdapter = adapter;
+    final dio = Dio(BaseOptions(baseUrl: 'https://gateway.example.test/api/v1'))
+      ..httpClientAdapter = adapter;
     final apiClient = ApiClient(
       baseUrl: 'https://gateway.example.test/api/v1',
       customDio: dio,
@@ -232,6 +234,12 @@ void main() {
         sessionControllerProvider.overrideWithValue(sessionController),
         apiclientProvider.overrideWithValue(apiClient),
         materialFileHandlerProvider.overrideWithValue(fileHandler),
+        materialPdfDocumentRefProvider.overrideWith((ref, download) {
+          return PdfDocumentRefDirect(
+            _TestPdfDocument(pageCount),
+            key: PdfDocumentRefKey(download.fileName, [download]),
+          );
+        }),
       ],
     );
     addTearDown(() {
@@ -300,8 +308,8 @@ void main() {
           );
           expect(find.text('apuntes-calculo.pdf'), findsOneWidget);
           expect(
-            find.textContaining('Teorema Fundamental del Calculo Integral'),
-            findsOneWidget,
+            tester.widget<PdfPageView>(find.byType(PdfPageView)).pageNumber,
+            1,
           );
 
           // Volver a la pantalla anterior (Detalle)
@@ -442,124 +450,39 @@ void main() {
       );
 
       testWidgets(
-        'Renderiza correctamente un PDF de 2 páginas respetando los bloques de cada página y un PDF escaneado con imagen RGB comprimida (/FlateDecode) sin mostrar tarjeta genérica ni caracteres basura',
+        'Muestra una página completa del motor PDF a la vez y permite cambiar de página sin otra solicitud',
         (tester) async {
-          // 1. PDF de 2 páginas comprimido con FlateDecode donde la página 1 tiene 1 línea
-          // y la página 2 tiene 3 líneas (antes un reparto por cantidad metía la primera línea de la pág. 2 en la pág. 1).
-          final twoPagePdf = _buildTwoPageFlatePdf(
-            page1Lines: ['Portada Unica de la Pagina Uno'],
-            page2Lines: [
-              'Primera linea exclusiva de la Pagina Dos',
-              'Segunda linea de desarrollo en Pagina Dos',
-              'Conclusion final de la Pagina Dos',
-            ],
-          );
-          final adapter = _PreviewGatewayAdapter()
-            ..respondPdf(
-              bytes: twoPagePdf,
-              fileName: 'dos-paginas-flate.pdf',
-            );
-          final container = createContainer(adapter: adapter);
+          final adapter = _PreviewGatewayAdapter()..respondPdf();
+          final container = createContainer(adapter: adapter, pageCount: 2);
 
           await tester.pumpWidget(
             UncontrolledProviderScope(
               container: container,
               child: const MaterialApp(
-                home: MaterialPdfPreviewScreen(
-                  key: ValueKey('two-page-flate-pdf'),
-                  materialId: materialId,
-                  versionId: versionId,
-                ),
+                home: MaterialPdfPreviewScreen(materialId: materialId),
               ),
             ),
           );
           await tester.pumpAndSettle();
 
-          expect(
-            find.byKey(const Key('pdf_preview_document_canvas')),
-            findsOneWidget,
-          );
-          expect(find.text('dos-paginas-flate.pdf'), findsOneWidget);
+          final pageView = find.byType(PdfPageView);
+          expect(pageView, findsOneWidget);
+          expect(tester.widget<PdfPageView>(pageView).pageNumber, 1);
           expect(find.text('1 / 2'), findsOneWidget);
 
-          // En la página 1 SOLO aparece el contenido de la página 1 y NUNCA la primera línea de la página 2
-          expect(
-            find.textContaining('Portada Unica de la Pagina Uno'),
-            findsOneWidget,
-          );
-          expect(
-            find.textContaining('Primera linea exclusiva de la Pagina Dos'),
-            findsNothing,
-          );
-
-          // Navegar a la página 2
-          await tester.tap(
-            find.byKey(const Key('pdf_preview_next_page_button')),
-          );
+          await tester.tap(find.byKey(const Key('pdf_preview_next_page_button')));
           await tester.pumpAndSettle();
 
+          expect(pageView, findsOneWidget);
+          expect(tester.widget<PdfPageView>(pageView).pageNumber, 2);
           expect(find.text('2 / 2'), findsOneWidget);
-          expect(
-            find.textContaining('Portada Unica de la Pagina Uno'),
-            findsNothing,
-          );
-          expect(
-            find.textContaining('Primera linea exclusiva de la Pagina Dos'),
-            findsOneWidget,
-          );
-          expect(
-            find.textContaining('Segunda linea de desarrollo en Pagina Dos'),
-            findsOneWidget,
-          );
-          expect(
-            find.textContaining('Conclusion final de la Pagina Dos'),
-            findsOneWidget,
-          );
+          expect(adapter.requests, hasLength(1));
 
-          // 2. PDF escaneado con imagen RGB cruda comprimida (/DeviceRGB + /FlateDecode)
-          final scannedPdf = _buildScannedImagePdf();
-          adapter.respondPdf(
-            bytes: scannedPdf,
-            fileName: 'escaneado-certamen.pdf',
-          );
-          final scannedContainer = createContainer(adapter: adapter);
-
-          await tester.pumpWidget(
-            UncontrolledProviderScope(
-              container: scannedContainer,
-              child: const MaterialApp(
-                home: MaterialPdfPreviewScreen(
-                  key: ValueKey('scanned-pdf'),
-                  materialId: materialId,
-                  versionId: versionId,
-                ),
-              ),
-            ),
-          );
+          await tester.tap(find.byKey(const Key('pdf_preview_prev_page_button')));
           await tester.pumpAndSettle();
 
-          expect(
-            find.byKey(const Key('pdf_preview_document_canvas')),
-            findsOneWidget,
-          );
-          expect(find.text('escaneado-certamen.pdf'), findsOneWidget);
-          // Renderiza el widget Image real con los píxeles RGB decodificados a PNG y NO la tarjeta genérica
-          expect(
-            find.byKey(const Key('pdf_preview_rendered_image_1_0')),
-            findsOneWidget,
-          );
-          expect(
-            find.byKey(const Key('pdf_preview_scanned_surface_1')),
-            findsNothing,
-          );
-          final renderedImage = tester.widget<Image>(
-            find.byKey(const Key('pdf_preview_rendered_image_1_0')),
-          );
-          expect(renderedImage.image, isA<MemoryImage>());
-          final pngBytes = (renderedImage.image as MemoryImage).bytes;
-          // Firma PNG válida generada a partir del stream /DeviceRGB comprimido
-          expect(pngBytes.sublist(0, 4), [0x89, 0x50, 0x4E, 0x47]);
-          expect(tester.takeException(), isNull);
+          expect(tester.widget<PdfPageView>(pageView).pageNumber, 1);
+          expect(adapter.requests, hasLength(1));
         },
       );
     },
@@ -755,8 +678,8 @@ void main() {
           );
           expect(find.text('recuperado.pdf'), findsOneWidget);
           expect(
-            find.textContaining('Documento recuperado tras reintento'),
-            findsOneWidget,
+            tester.widget<PdfPageView>(find.byType(PdfPageView)).pageNumber,
+            1,
           );
         },
       );
@@ -852,6 +775,8 @@ void main() {
               find.byKey(const Key('pdf_preview_exit_button')),
               findsOneWidget,
             );
+            await tester.pumpWidget(const SizedBox.shrink());
+            await tester.pumpAndSettle();
           }
         },
       );
