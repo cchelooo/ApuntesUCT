@@ -10,6 +10,7 @@ import 'package:apuntesuct_mobile/features/quality/presentation/providers/modera
 import 'package:apuntesuct_mobile/features/quality/presentation/screens/moderation_queue_screen.dart';
 import 'package:apuntesuct_mobile/features/quality/presentation/screens/moderation_review_route.dart';
 import 'package:apuntesuct_mobile/features/quality/presentation/screens/moderation_review_screen.dart';
+import 'package:apuntesuct_mobile/features/quality/domain/models/moderation_model.dart';
 import 'package:apuntesuct_mobile/main.dart';
 import 'package:apuntesuct_mobile/models/user_model.dart';
 import 'package:flutter/material.dart';
@@ -75,6 +76,15 @@ class _FakeQualityModerationRepository implements QualityModerationRepository {
       fileName: 'pendiente.pdf',
       mimeType: 'application/pdf',
     );
+  }
+
+  @override
+  Future<PendingModerationPage> listModerationByStatus({
+    required QualityMaterialStatus status,
+    int page = 1,
+    int pageSize = 10,
+  }) {
+    return listPendingModeration(page: page, pageSize: pageSize);
   }
 }
 

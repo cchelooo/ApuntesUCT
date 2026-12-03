@@ -69,6 +69,15 @@ class _FakeQualityModerationRepository implements QualityModerationRepository {
       mimeType: 'application/pdf',
     );
   }
+
+  @override
+  Future<PendingModerationPage> listModerationByStatus({
+    required QualityMaterialStatus status,
+    int page = 1,
+    int pageSize = 10,
+  }) {
+    return listPendingModeration(page: page, pageSize: pageSize);
+  }
 }
 
 class _SpyDecisionQualityRepository extends MockQualityRepository {

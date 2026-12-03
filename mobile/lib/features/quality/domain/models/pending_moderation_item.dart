@@ -1,6 +1,6 @@
 import '../../../materials/domain/models/material_summary.dart';
 
-/// Entidad de dominio para un material en la cola privada de moderación de Quality.
+/// Entidad de dominio para un material en el panel privado de moderación de Quality.
 class PendingModerationItem {
   final String? reviewId;
   final String materialId;
@@ -16,6 +16,7 @@ class PendingModerationItem {
   final String materialType;
   final int? academicYear;
   final String status;
+  final bool verified;
   final DateTime? submittedAt;
 
   const PendingModerationItem({
@@ -33,6 +34,7 @@ class PendingModerationItem {
     this.materialType = '',
     this.academicYear,
     this.status = 'PENDING_REVIEW',
+    this.verified = false,
     this.submittedAt,
   });
 
@@ -51,6 +53,7 @@ class PendingModerationItem {
       academicYear: academicYear,
       materialType: materialType,
       status: status,
+      verified: verified,
       createdAt: submittedAt,
     );
   }

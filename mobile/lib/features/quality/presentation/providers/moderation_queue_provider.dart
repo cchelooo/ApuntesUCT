@@ -4,10 +4,11 @@ import '../../../../core/errors/api_exception.dart';
 import '../../../../core/network/api_client.dart';
 import '../../../auth/data/mock_auth_repository.dart' show authStateProvider;
 import '../../data/dio_quality_moderation_repository.dart';
+import '../../domain/models/moderation_model.dart';
 import '../../domain/models/pending_moderation_item.dart';
 import '../../domain/repositories/quality_moderation_repository.dart';
 
-/// Evalúa si el rol de sesión tiene permisos de moderación.
+/// Evalúa si el rol de sesión tiene permisos de moderación y verificación.
 bool isModeratorRole(String? role) {
   if (role == null) return false;
   final normalized = role.trim().toUpperCase();
@@ -24,6 +25,26 @@ final canAccessModerationProvider = Provider<bool>((ref) {
   return isModeratorRole(ref.watch(moderationUserRoleProvider));
 });
 
+/// Filtro de estado seleccionado en la cola de moderación durante la sesión (#421).
+final moderationQueueStatusFilterProvider =
+    NotifierProvider<
+      _ModerationQueueStatusFilterNotifier,
+      QualityMaterialStatus
+    >(_ModerationQueueStatusFilterNotifier.new);
+
+class _ModerationQueueStatusFilterNotifier
+    extends Notifier<QualityMaterialStatus> {
+  @override
+  QualityMaterialStatus build() {
+    ref.watch(authStateProvider);
+    return QualityMaterialStatus.pendingReview;
+  }
+
+  void setFilter(QualityMaterialStatus status) {
+    state = status;
+  }
+}
+
 /// Repositorio privado de Quality conectado al cliente del Gateway.
 final qualityModerationRepositoryProvider =
     Provider<QualityModerationRepository>((ref) {
@@ -33,6 +54,7 @@ final qualityModerationRepositoryProvider =
 class ModerationQueueState {
   static const Object _undefined = Object();
 
+  final QualityMaterialStatus statusFilter;
   final List<PendingModerationItem> items;
   final bool isLoading;
   final bool isLoadingMore;
@@ -43,6 +65,7 @@ class ModerationQueueState {
   final Object? error;
 
   const ModerationQueueState({
+    this.statusFilter = QualityMaterialStatus.pendingReview,
     this.items = const [],
     this.isLoading = false,
     this.isLoadingMore = false,
@@ -56,6 +79,7 @@ class ModerationQueueState {
   bool get hasNextPage => currentPage < totalPages;
 
   ModerationQueueState copyWith({
+    QualityMaterialStatus? statusFilter,
     List<PendingModerationItem>? items,
     bool? isLoading,
     bool? isLoadingMore,
@@ -66,6 +90,7 @@ class ModerationQueueState {
     Object? error = _undefined,
   }) {
     return ModerationQueueState(
+      statusFilter: statusFilter ?? this.statusFilter,
       items: items ?? this.items,
       isLoading: isLoading ?? this.isLoading,
       isLoadingMore: isLoadingMore ?? this.isLoadingMore,
@@ -83,17 +108,35 @@ class ModerationQueueState {
 class ModerationQueueNotifier extends Notifier<ModerationQueueState> {
   static const int _defaultPageSize = 10;
   bool _disposed = false;
+  int _requestGeneration = 0;
 
   @override
   ModerationQueueState build() {
     _disposed = false;
     ref.onDispose(() => _disposed = true);
-    Future.microtask(() => loadInitial());
-    return const ModerationQueueState(isLoading: true);
+    final initialStatus = ref.read(moderationQueueStatusFilterProvider);
+    Future.microtask(() => loadInitial(status: initialStatus));
+    return ModerationQueueState(statusFilter: initialStatus, isLoading: true);
   }
 
-  Future<void> loadInitial({int pageSize = _defaultPageSize}) async {
+  Future<void> setStatusFilter(QualityMaterialStatus status) async {
+    if (state.statusFilter == status && !state.isLoading) return;
+    ref.read(moderationQueueStatusFilterProvider.notifier).setFilter(status);
+    await loadInitial(status: status);
+  }
+
+  Future<void> loadInitial({
+    QualityMaterialStatus? status,
+    int pageSize = _defaultPageSize,
+  }) async {
+    final targetStatus = status ?? state.statusFilter;
+    ref
+        .read(moderationQueueStatusFilterProvider.notifier)
+        .setFilter(targetStatus);
+    final requestId = ++_requestGeneration;
+
     state = state.copyWith(
+      statusFilter: targetStatus,
       isLoading: true,
       isLoadingMore: false,
       errorMessage: null,
@@ -101,12 +144,18 @@ class ModerationQueueNotifier extends Notifier<ModerationQueueState> {
     );
 
     try {
-      final page = await ref
-          .read(qualityModerationRepositoryProvider)
-          .listPendingModeration(page: 1, pageSize: pageSize);
-      if (_disposed) return;
+      final repo = ref.read(qualityModerationRepositoryProvider);
+      final page = targetStatus == QualityMaterialStatus.pendingReview
+          ? await repo.listPendingModeration(page: 1, pageSize: pageSize)
+          : await repo.listModerationByStatus(
+              status: targetStatus,
+              page: 1,
+              pageSize: pageSize,
+            );
+      if (_disposed || requestId != _requestGeneration) return;
 
       state = state.copyWith(
+        statusFilter: targetStatus,
         items: page.items,
         isLoading: false,
         currentPage: page.page,
@@ -116,8 +165,9 @@ class ModerationQueueNotifier extends Notifier<ModerationQueueState> {
         error: null,
       );
     } catch (error) {
-      if (_disposed) return;
+      if (_disposed || requestId != _requestGeneration) return;
       state = state.copyWith(
+        statusFilter: targetStatus,
         isLoading: false,
         errorMessage: _resolveErrorMessage(error),
         error: error,
@@ -125,19 +175,26 @@ class ModerationQueueNotifier extends Notifier<ModerationQueueState> {
     }
   }
 
-  Future<void> refresh() => loadInitial();
+  Future<void> refresh() => loadInitial(status: state.statusFilter);
 
   Future<void> loadNextPage({int pageSize = _defaultPageSize}) async {
     if (state.isLoading || state.isLoadingMore || !state.hasNextPage) return;
 
+    final targetStatus = state.statusFilter;
+    final requestId = _requestGeneration;
     state = state.copyWith(isLoadingMore: true);
     final nextPage = state.currentPage + 1;
 
     try {
-      final page = await ref
-          .read(qualityModerationRepositoryProvider)
-          .listPendingModeration(page: nextPage, pageSize: pageSize);
-      if (_disposed) return;
+      final repo = ref.read(qualityModerationRepositoryProvider);
+      final page = targetStatus == QualityMaterialStatus.pendingReview
+          ? await repo.listPendingModeration(page: nextPage, pageSize: pageSize)
+          : await repo.listModerationByStatus(
+              status: targetStatus,
+              page: nextPage,
+              pageSize: pageSize,
+            );
+      if (_disposed || requestId != _requestGeneration) return;
 
       state = state.copyWith(
         items: [...state.items, ...page.items],
@@ -147,7 +204,7 @@ class ModerationQueueNotifier extends Notifier<ModerationQueueState> {
         total: page.total,
       );
     } catch (_) {
-      if (_disposed) return;
+      if (_disposed || requestId != _requestGeneration) return;
       state = state.copyWith(isLoadingMore: false);
     }
   }

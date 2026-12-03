@@ -2,12 +2,13 @@ import 'package:apuntesuct_mobile/core/widgets/empty_state.dart';
 import 'package:apuntesuct_mobile/core/widgets/error_state.dart';
 import 'package:apuntesuct_mobile/core/widgets/loading_state.dart';
 import 'package:apuntesuct_mobile/features/materials/presentation/widgets/material_summary_card.dart';
+import 'package:apuntesuct_mobile/features/quality/domain/models/moderation_model.dart';
 import 'package:apuntesuct_mobile/features/quality/presentation/providers/moderation_queue_provider.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-/// Vista privada para que personas moderadoras revisen materiales pendientes (#409).
+/// Vista privada para que personas moderadoras revisen y verifiquen materiales (#409, #421).
 class ModerationQueueScreen extends ConsumerStatefulWidget {
   final String? userRole;
 
@@ -91,6 +92,8 @@ class _ModerationQueueScreenState extends ConsumerState<ModerationQueueScreen> {
     }
 
     final state = ref.watch(moderationQueueProvider);
+    final isPendingFilter =
+        state.statusFilter == QualityMaterialStatus.pendingReview;
 
     return Scaffold(
       appBar: AppBar(
@@ -109,6 +112,33 @@ class _ModerationQueueScreenState extends ConsumerState<ModerationQueueScreen> {
       ),
       body: Column(
         children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+            child: SegmentedButton<QualityMaterialStatus>(
+              key: const Key('moderation_status_filter'),
+              segments: const [
+                ButtonSegment<QualityMaterialStatus>(
+                  value: QualityMaterialStatus.pendingReview,
+                  icon: Icon(Icons.pending_actions_outlined),
+                  label: Text('Pendientes'),
+                ),
+                ButtonSegment<QualityMaterialStatus>(
+                  value: QualityMaterialStatus.published,
+                  icon: Icon(Icons.verified_outlined),
+                  label: Text('Publicados'),
+                ),
+              ],
+              selected: {state.statusFilter},
+              onSelectionChanged: state.isLoading
+                  ? null
+                  : (selection) {
+                      if (selection.isEmpty) return;
+                      ref
+                          .read(moderationQueueProvider.notifier)
+                          .setStatusFilter(selection.first);
+                    },
+            ),
+          ),
           if (!state.isLoading &&
               state.errorMessage == null &&
               state.items.isNotEmpty)
@@ -117,7 +147,9 @@ class _ModerationQueueScreenState extends ConsumerState<ModerationQueueScreen> {
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
               color: Theme.of(context).colorScheme.surfaceContainerHighest,
               child: Text(
-                'Pendientes por revisar: ${state.total}',
+                isPendingFilter
+                    ? 'Pendientes por revisar: ${state.total}'
+                    : 'Publicados disponibles para verificación: ${state.total}',
                 style: Theme.of(context).textTheme.labelMedium
                     ?.copyWith(fontWeight: FontWeight.w600),
               ),
@@ -153,14 +185,20 @@ class _ModerationQueueScreenState extends ConsumerState<ModerationQueueScreen> {
     }
 
     if (state.items.isEmpty) {
-      return const Center(
+      final isPendingFilter =
+          state.statusFilter == QualityMaterialStatus.pendingReview;
+      return Center(
         child: SingleChildScrollView(
-          physics: AlwaysScrollableScrollPhysics(),
+          physics: const AlwaysScrollableScrollPhysics(),
           child: Padding(
-            padding: EdgeInsets.all(24),
+            padding: const EdgeInsets.all(24),
             child: EmptyState(
-              title: 'Sin materiales pendientes',
-              subtitle: 'No hay materiales esperando revisión en este momento.',
+              title: isPendingFilter
+                  ? 'Sin materiales pendientes'
+                  : 'Sin materiales publicados',
+              subtitle: isPendingFilter
+                  ? 'No hay materiales esperando revisión en este momento.'
+                  : 'No hay materiales publicados para gestionar su verificación.',
             ),
           ),
         ),
