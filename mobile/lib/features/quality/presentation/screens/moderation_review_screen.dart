@@ -148,6 +148,7 @@ class _ModerationReviewScreenState
       ModerationAction.verify => 'Material marcado como verificado.',
       ModerationAction.revokeVerification =>
         'Verificación revocada. El material sigue publicado.',
+      ModerationAction.retire => 'Material retirado de publicación.',
       ModerationAction.reject => 'Material rechazado correctamente.',
       _ =>
         applied.status == QualityMaterialStatus.published
@@ -174,6 +175,7 @@ class _ModerationReviewScreenState
       ModerationAction.verify => effectiveDetail.canVerify,
       ModerationAction.revokeVerification =>
         effectiveDetail.canRevokeVerification,
+      ModerationAction.retire => effectiveDetail.canRetire,
       _ => false,
     };
     if (!isAllowedState) return;
@@ -473,6 +475,16 @@ class _ModerationReviewScreenState
                 isSelfMaterial: isSelfMaterial,
               ),
             ],
+            if (detail.canRetire) ...[
+              const SizedBox(height: 16),
+              _buildRetireSection(
+                context,
+                detail: detail,
+                decisionState: decisionState,
+                isRoleAuthorized: isRoleAuthorized,
+                isSelfMaterial: isSelfMaterial,
+              ),
+            ],
             const SizedBox(height: 16),
             OutlinedButton.icon(
               key: const Key('moderation_review_back_button'),
@@ -601,6 +613,7 @@ class _ModerationReviewScreenState
     final pendingActionLabel = switch (decisionState.pendingAction) {
       ModerationAction.reject => 'rechazo',
       ModerationAction.verify => 'verificación',
+      ModerationAction.retire => 'retiro',
       ModerationAction.revokeVerification => 'revocación de verificación',
       _ => 'aprobación',
     };
@@ -611,6 +624,7 @@ class _ModerationReviewScreenState
       ModerationAction.verify =>
         'Verificación confirmada: material PUBLICADO y VERIFICADO.',
       ModerationAction.revokeVerification => 'Verificación revocada: el material continúa PUBLICADO sin sello de verificación.',
+      ModerationAction.retire => 'Resolución confirmada: material RETIRADO.',
       ModerationAction.reject => 'Resolución confirmada: material RECHAZADO.',
       _ =>
         detail.status.toUpperCase() == 'PUBLISHED'
@@ -879,7 +893,8 @@ class _ModerationReviewScreenState
                     : const Icon(Icons.verified_outlined, size: 18),
                 label: Text(isVerifyLoading ? 'Verificando...' : 'Verificar'),
               )
-            else if (detail.canRevokeVerification)
+            else if (detail
+                .canRevokeVerification) // <--- Se cambió 'else' por 'else if'
               OutlinedButton.icon(
                 key: const Key('moderation_revoke_verification_button'),
                 style: OutlinedButton.styleFrom(
@@ -1090,6 +1105,73 @@ class _ModerationReviewScreenState
                 ),
               ),
             ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildRetireSection(
+    BuildContext context, {
+    required ModerationMaterialDetail detail,
+    required ModerationDecisionState decisionState,
+    required bool isRoleAuthorized,
+    required bool isSelfMaterial,
+  }) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final isSubmitting = decisionState.isSubmitting;
+    final isRetireLoading =
+        isSubmitting && decisionState.activeAction == ModerationAction.retire;
+    final canMutate = isRoleAuthorized && !isSelfMaterial;
+
+    return Card(
+      margin: EdgeInsets.zero,
+      color: colorScheme.surfaceContainerLow,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: colorScheme.outlineVariant),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        child: Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 12,
+          runSpacing: 8,
+          children: [
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.block_outlined, size: 20, color: colorScheme.error),
+                const SizedBox(width: 10),
+                Flexible(
+                  child: Text(
+                    'Retiro definitivo de publicación',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            OutlinedButton.icon(
+              key: const Key('moderation_retire_button'),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: colorScheme.error,
+                side: BorderSide(color: colorScheme.error),
+              ),
+              onPressed: isSubmitting || !canMutate
+                  ? null
+                  : () => _handleDecision(ModerationAction.retire, detail),
+              icon: isRetireLoading
+                  ? const SizedBox.square(
+                      dimension: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.block_outlined, size: 18),
+              label: Text(isRetireLoading ? 'Retirando...' : 'Retirar'),
+            ),
           ],
         ),
       ),
