@@ -146,7 +146,8 @@ class _ConnectedMaterialRatingSectionState
         isAuthenticated &&
         !isAuthor &&
         !state.isLoadingMyRating &&
-        !state.isSubmitting;
+        !state.isSubmitting &&
+        !state.loadFailed;
 
     return Card(
       key: ValueKey('material-rating-section-${widget.materialId}'),

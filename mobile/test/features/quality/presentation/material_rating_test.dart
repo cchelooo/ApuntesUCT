@@ -625,6 +625,95 @@ void main() {
     );
 
     testWidgets(
+      'Si falla el GET /ratings/me inicial deshabilita las estrellas hasta reintentar para no sobrescribir comentario',
+      (tester) async {
+        const existingComment = 'Comentario que no debe perderse.';
+        var failGet = true;
+        final adapter = _RatingGatewayAdapter();
+        adapter.handler = (options) async {
+          if (options.method == 'GET' &&
+              options.path == '/quality/materials/$materialUuid/ratings/me') {
+            if (failGet) {
+              return adapter.jsonResponse({
+                'statusCode': 503,
+                'code': 'DEPENDENCY_UNAVAILABLE',
+                'message': 'Servicio temporalmente caído.',
+                'requestId': '00000000-0000-4000-8000-000000000006',
+              }, 503);
+            }
+            return adapter.jsonResponse(
+              ratingJson(score: 3, comment: existingComment),
+              200,
+            );
+          }
+          if (options.method == 'PUT' &&
+              options.path == '/quality/materials/$materialUuid/ratings/me') {
+            final body = options.data as Map<String, dynamic>;
+            return adapter.jsonResponse(
+              ratingJson(
+                score: body['score'] as int,
+                comment: body['comment'] as String?,
+              ),
+              200,
+            );
+          }
+          throw StateError('Ruta inesperada: ${options.method} ${options.path}');
+        };
+
+        final container = await createContainer(adapter);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              home: MaterialDetailScreen(detail: sampleDetail()),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Con fallo de carga inicial, el control queda deshabilitado y ofrece Reintentar
+        expect(
+          tester
+              .widget<MaterialRatingControl>(find.byType(MaterialRatingControl))
+              .isEnabled,
+          isFalse,
+        );
+        final retryBtn = find.byKey(
+          const ValueKey('rating-retry-$materialUuid'),
+        );
+        expect(retryBtn, findsOneWidget);
+
+        // Al reintentar y cargar la calificación previa, habilita el control y conserva el comentario al actualizar
+        failGet = false;
+        await tester.ensureVisible(retryBtn);
+        await tester.tap(retryBtn);
+        await tester.pumpAndSettle();
+
+        expect(find.text('3 / 5'), findsOneWidget);
+        expect(
+          tester
+              .widget<MaterialRatingControl>(find.byType(MaterialRatingControl))
+              .isEnabled,
+          isTrue,
+        );
+
+        final star5 = find.byTooltip('5 estrellas');
+        await tester.ensureVisible(star5);
+        await tester.tap(star5);
+        await tester.pumpAndSettle();
+
+        expect(adapter.requests.last.method, 'PUT');
+        expect(adapter.requests.last.data, {
+          'score': 5,
+          'comment': existingComment,
+        });
+        expect(find.text('5 / 5'), findsOneWidget);
+        await container.read(sessionControllerProvider).clear();
+      },
+    );
+
+    testWidgets(
       'Al salir y volver a entrar al detalle con la misma sesión vuelve a consultar GET /ratings/me y actualiza la calificación',
       (tester) async {
         int? serverScore = 3;
