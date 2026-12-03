@@ -25,6 +25,26 @@ final canAccessModerationProvider = Provider<bool>((ref) {
   return isModeratorRole(ref.watch(moderationUserRoleProvider));
 });
 
+/// Filtro de estado seleccionado en la cola de moderación durante la sesión (#421).
+final moderationQueueStatusFilterProvider =
+    NotifierProvider<
+      _ModerationQueueStatusFilterNotifier,
+      QualityMaterialStatus
+    >(_ModerationQueueStatusFilterNotifier.new);
+
+class _ModerationQueueStatusFilterNotifier
+    extends Notifier<QualityMaterialStatus> {
+  @override
+  QualityMaterialStatus build() {
+    ref.watch(authStateProvider);
+    return QualityMaterialStatus.pendingReview;
+  }
+
+  void setFilter(QualityMaterialStatus status) {
+    state = status;
+  }
+}
+
 /// Repositorio privado de Quality conectado al cliente del Gateway.
 final qualityModerationRepositoryProvider =
     Provider<QualityModerationRepository>((ref) {
@@ -94,12 +114,14 @@ class ModerationQueueNotifier extends Notifier<ModerationQueueState> {
   ModerationQueueState build() {
     _disposed = false;
     ref.onDispose(() => _disposed = true);
-    Future.microtask(() => loadInitial());
-    return const ModerationQueueState(isLoading: true);
+    final initialStatus = ref.read(moderationQueueStatusFilterProvider);
+    Future.microtask(() => loadInitial(status: initialStatus));
+    return ModerationQueueState(statusFilter: initialStatus, isLoading: true);
   }
 
   Future<void> setStatusFilter(QualityMaterialStatus status) async {
     if (state.statusFilter == status && !state.isLoading) return;
+    ref.read(moderationQueueStatusFilterProvider.notifier).setFilter(status);
     await loadInitial(status: status);
   }
 
@@ -108,6 +130,9 @@ class ModerationQueueNotifier extends Notifier<ModerationQueueState> {
     int pageSize = _defaultPageSize,
   }) async {
     final targetStatus = status ?? state.statusFilter;
+    ref
+        .read(moderationQueueStatusFilterProvider.notifier)
+        .setFilter(targetStatus);
     final requestId = ++_requestGeneration;
 
     state = state.copyWith(

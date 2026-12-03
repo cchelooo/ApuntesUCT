@@ -8,6 +8,7 @@ import 'package:apuntesuct_mobile/features/quality/presentation/providers/modera
 import 'package:apuntesuct_mobile/features/quality/presentation/providers/quality_repository_provider.dart';
 import 'package:apuntesuct_mobile/features/quality/presentation/screens/moderation_queue_screen.dart';
 import 'package:apuntesuct_mobile/features/quality/presentation/screens/moderation_review_route.dart';
+import 'package:apuntesuct_mobile/features/quality/domain/models/moderation_model.dart';
 import 'package:apuntesuct_mobile/models/user_model.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
@@ -689,6 +690,140 @@ void main() {
           find.byKey(const Key('moderation_verify_button')),
           findsOneWidget,
         );
+      },
+    );
+
+    testWidgets(
+      'Regresión filtro Publicados (#421): al verificar y revocar un material y volver a la cola conserva el filtro Publicados',
+      (tester) async {
+        configureMobileViewport(tester);
+        final captured = <_CapturedRequest>[];
+        var currentVerified = false;
+        var currentRevision = 2;
+
+        final client = buildMockApiClient(
+          captured: captured,
+          handler: (options) async {
+            if (options.method == 'GET' &&
+                options.path.endsWith('/quality/moderation/materials')) {
+              final status = options.queryParameters['status'];
+              if (status == 'PUBLISHED') {
+                return Response(
+                  requestOptions: options,
+                  statusCode: 200,
+                  data: {
+                    'items': [
+                      materialJson(
+                        status: 'PUBLISHED',
+                        verified: currentVerified,
+                        revision: currentRevision,
+                      ),
+                    ],
+                    'page': 1,
+                    'pageSize': 10,
+                    'total': 1,
+                  },
+                );
+              }
+              return Response(
+                requestOptions: options,
+                statusCode: 200,
+                data: {
+                  'items': const [],
+                  'page': 1,
+                  'pageSize': 10,
+                  'total': 0,
+                },
+              );
+            }
+            if (options.method == 'GET' &&
+                options.path.endsWith(
+                  '/quality/moderation/materials/$materialId',
+                )) {
+              return Response(
+                requestOptions: options,
+                statusCode: 200,
+                data: materialJson(
+                  status: 'PUBLISHED',
+                  verified: currentVerified,
+                  revision: currentRevision,
+                ),
+              );
+            }
+            if (options.method == 'POST' &&
+                options.path.endsWith(
+                  '/quality/moderation/materials/$materialId/decisions',
+                )) {
+              final body = options.data as Map<String, dynamic>;
+              final action = body['action'] as String;
+              currentVerified = action == 'VERIFY';
+              currentRevision += 1;
+              return Response(
+                requestOptions: options,
+                statusCode: 200,
+                data: operationJson(
+                  action: action,
+                  expectedRevision: body['expectedRevision'] as int,
+                  state: 'APPLIED',
+                  reason: body['reason'] as String?,
+                  result: {
+                    'materialId': materialId,
+                    'status': 'PUBLISHED',
+                    'verified': currentVerified,
+                    'revision': currentRevision,
+                  },
+                ),
+              );
+            }
+            return Response(requestOptions: options, statusCode: 200, data: {});
+          },
+        );
+
+        await tester.pumpWidget(
+          buildApp(
+            client: client,
+            user: const UserModel(
+              id: moderatorId,
+              name: 'Moderador UCT',
+              email: 'mod@uct.cl',
+              role: 'MODERATOR',
+              active: true,
+            ),
+            initialLocation: '/moderation',
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Cambia al filtro Publicados y entra al detalle
+        await tester.tap(find.text('Publicados'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Guía Completa de Cálculo Integral'));
+        await tester.pumpAndSettle();
+
+        // Verifica el material
+        await tester.ensureVisible(
+          find.byKey(const Key('moderation_verify_button')),
+        );
+        await tester.tap(find.byKey(const Key('moderation_verify_button')));
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const Key('moderation_decision_confirm_button')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('VERIFICADO'), findsOneWidget);
+
+        // Vuelve a la cola y comprueba que sigue en Publicados (no en Pendientes)
+        await tester.tap(
+          find.byKey(const Key('moderation_review_appbar_back_button')),
+        );
+        await tester.pumpAndSettle();
+
+        final segmented = tester.widget<SegmentedButton<QualityMaterialStatus>>(
+          find.byKey(const Key('moderation_status_filter')),
+        );
+        expect(segmented.selected, {QualityMaterialStatus.published});
+        expect(find.text('Guía Completa de Cálculo Integral'), findsOneWidget);
+        expect(find.text('Sin materiales pendientes'), findsNothing);
       },
     );
   });
