@@ -36,6 +36,11 @@ class NativeMaterialFileHandler implements MaterialFileHandler {
 
   @override
   Future<String> save(MaterialDownload download) async {
+    if (download.bytes.isEmpty) {
+      throw const MaterialFileException(
+        'El archivo descargado está vacío o dañado. Intenta descargarlo nuevamente.',
+      );
+    }
     Directory? directory;
     try {
       final cache = await _temporaryDirectory();
@@ -51,6 +56,8 @@ class NativeMaterialFileHandler implements MaterialFileHandler {
       final file = File('${directory.path}/$name');
       await file.writeAsBytes(download.bytes, flush: true);
       return file.path;
+    } on MaterialFileException {
+      rethrow;
     } catch (_) {
       if (directory != null) {
         try {
@@ -67,8 +74,12 @@ class NativeMaterialFileHandler implements MaterialFileHandler {
 
   @override
   Future<void> open(String path, String mimeType) async {
+    final normalizedMime = mimeType.split(';').first.trim().toLowerCase();
+    final safeMime = normalizedMime.isEmpty
+        ? 'application/octet-stream'
+        : normalizedMime;
     try {
-      final result = await _opener(path, mimeType);
+      final result = await _opener(path, safeMime);
       if (result.type == ResultType.done) return;
       throw MaterialFileException(switch (result.type) {
         ResultType.noAppToOpen =>

@@ -185,13 +185,27 @@ class DioMaterialRepository implements MaterialRepository {
       cancelToken: cancelToken,
       onReceiveProgress: onReceiveProgress,
     );
+    final bytes = response.data ?? <int>[];
+    if (bytes.isEmpty) {
+      throw ApiException(
+        message:
+            'El archivo descargado está vacío o dañado. Intenta descargarlo nuevamente.',
+      );
+    }
+    final normalizedMime =
+        (response.headers.value('content-type') ?? '')
+            .split(';')
+            .first
+            .trim()
+            .toLowerCase();
     return MaterialDownload(
-      bytes: response.data ?? <int>[],
+      bytes: bytes,
       fileName: _extractFilename(
         response.headers.value('content-disposition') ?? '',
       ),
-      mimeType:
-          response.headers.value('content-type') ?? 'application/octet-stream',
+      mimeType: normalizedMime.isEmpty
+          ? 'application/octet-stream'
+          : normalizedMime,
     );
   });
 

@@ -1,8 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../../core/errors/api_exception.dart';
-import '../../data/material_file_handler.dart';
+import '../../domain/material_content_policy.dart';
 import '../providers/material_download_provider.dart';
 
 class MaterialDownloadActions extends ConsumerStatefulWidget {
@@ -61,19 +60,7 @@ class _MaterialDownloadActionsState
       ..showSnackBar(SnackBar(content: Text(message)));
   }
 
-  String _errorMessage(Object error) {
-    if (error is MaterialFileException) return error.message;
-    if (error is ApiException) {
-      return switch (error.statusCode) {
-        401 => 'Tu sesión no es válida. Vuelve a iniciar sesión.',
-        403 => 'No tienes permisos para descargar este material.',
-        404 => 'El archivo ya no está disponible.',
-        502 || 503 => 'El servicio no está disponible. Intenta nuevamente.',
-        _ => error.message,
-      };
-    }
-    return 'No se pudo descargar el material. Intenta nuevamente.';
-  }
+  String _errorMessage(Object error) => materialFileErrorMessage(error);
 
   @override
   Widget build(BuildContext context) {

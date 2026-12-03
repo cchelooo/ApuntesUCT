@@ -6,6 +6,8 @@ import 'package:pdfrx/pdfrx.dart';
 import '../../../../core/widgets/form_error_banner.dart';
 import '../../../../core/widgets/loading_state.dart';
 import '../../../auth/presentation/login_screen.dart';
+import '../../domain/material_content_policy.dart';
+import '../providers/material_download_provider.dart';
 import '../providers/material_preview_provider.dart';
 
 /// Pantalla de previsualización de PDF en Mobile (#403, #404).
@@ -43,6 +45,10 @@ class MaterialPdfPreviewScreen extends ConsumerStatefulWidget {
 
 class _MaterialPdfPreviewScreenState
     extends ConsumerState<MaterialPdfPreviewScreen> {
+  bool _downloadingFallback = false;
+  String? _fallbackError;
+  String? _fallbackSavedMessage;
+
   @override
   void initState() {
     super.initState();
@@ -74,6 +80,47 @@ class _MaterialPdfPreviewScreenState
         }
       }
     } catch (_) {}
+  }
+
+  Future<void> _downloadAndOpenFallback() async {
+    if (_downloadingFallback) return;
+    setState(() {
+      _downloadingFallback = true;
+      _fallbackError = null;
+      _fallbackSavedMessage = null;
+    });
+    try {
+      final result = await ref
+          .read(materialDownloadProvider.notifier)
+          .download(widget.materialId, versionId: widget.versionId);
+      if (!mounted || result == null) return;
+      try {
+        await ref
+            .read(materialFileHandlerProvider)
+            .open(result.savedPath, result.download.mimeType);
+        if (!mounted) return;
+        setState(() {
+          _fallbackSavedMessage =
+              'Archivo descargado: ${result.download.fileName}';
+        });
+      } catch (openError) {
+        if (!mounted) return;
+        setState(() {
+          _fallbackSavedMessage =
+              'Archivo descargado: ${result.download.fileName}';
+          _fallbackError = materialFileErrorMessage(openError);
+        });
+      }
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _fallbackError = materialFileErrorMessage(error);
+      });
+    } finally {
+      if (mounted) {
+        setState(() => _downloadingFallback = false);
+      }
+    }
   }
 
   void _recoverSession(BuildContext context) {
@@ -257,10 +304,53 @@ class _MaterialPdfPreviewScreenState
               if (state.canRetry) ...[
                 FilledButton.tonalIcon(
                   key: const Key('pdf_preview_retry_button'),
-                  onPressed: notifier.retry,
+                  onPressed: _downloadingFallback ? null : notifier.retry,
                   icon: const Icon(Icons.refresh_rounded),
                   label: const Text('Reintentar previsualización'),
                 ),
+                const SizedBox(height: 10),
+              ],
+              if (!widget.isAdmin &&
+                  (state.failureKind ==
+                          MaterialPreviewFailureKind.invalidDocument ||
+                      state.failureKind ==
+                          MaterialPreviewFailureKind.serviceUnavailable)) ...[
+                FilledButton.icon(
+                  key: const Key('pdf_preview_download_fallback_button'),
+                  onPressed: _downloadingFallback
+                      ? null
+                      : _downloadAndOpenFallback,
+                  icon: _downloadingFallback
+                      ? const SizedBox.square(
+                          dimension: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.download_rounded),
+                  label: Text(
+                    _downloadingFallback
+                        ? 'Descargando archivo...'
+                        : 'Descargar y abrir externamente',
+                  ),
+                ),
+                if (_fallbackSavedMessage != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    _fallbackSavedMessage!,
+                    key: const Key('pdf_preview_download_fallback_status'),
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: colorScheme.primary,
+                      fontWeight: FontWeight.w500,
+                    ),
+                    textAlign: TextAlign.center,
+                  ),
+                ],
+                if (_fallbackError != null) ...[
+                  const SizedBox(height: 8),
+                  FormErrorBanner(
+                    key: const Key('pdf_preview_download_fallback_error'),
+                    message: _fallbackError,
+                  ),
+                ],
                 const SizedBox(height: 10),
               ],
               OutlinedButton.icon(
