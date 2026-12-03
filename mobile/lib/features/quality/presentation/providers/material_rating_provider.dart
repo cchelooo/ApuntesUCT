@@ -470,7 +470,7 @@ class MaterialRatingNotifier extends Notifier<MaterialRatingState> {
       final repository = ref.read(qualityRepositoryProvider);
       final confirmed = await repository.upsertRating(
         materialId,
-        RatingUpsert(score: score),
+        RatingUpsert(score: score, comment: previousRating?.comment),
         cancelToken: cancelToken,
       );
 

@@ -64,6 +64,7 @@ void main() {
 
   Map<String, dynamic> ratingJson({
     required int score,
+    String? comment,
     String userId = studentUuid,
     String updatedAt = '2026-12-01T15:00:00.000Z',
   }) => {
@@ -71,7 +72,7 @@ void main() {
     'materialId': materialUuid,
     'userId': userId,
     'score': score,
-    'comment': null,
+    'comment': comment,
     'createdAt': '2026-12-01T14:00:00.000Z',
     'updatedAt': updatedAt,
   };
@@ -167,6 +168,60 @@ void main() {
         expect(state.confirmationMessage, contains('Calificación actualizada'));
         expect(adapter.requests, hasLength(2));
         expect(adapter.requests.last.data, {'score': 5});
+      },
+    );
+
+    test(
+      'Al cambiar las estrellas conserva el comentario existente en PUT /ratings/me',
+      () async {
+        const existingComment = 'Muy buenos ejercicios resueltos para el certamen.';
+        final adapter = _RatingGatewayAdapter();
+        adapter.handler = (options) async {
+          if (options.method == 'GET' &&
+              options.path == '/quality/materials/$materialUuid/ratings/me') {
+            return adapter.jsonResponse(
+              ratingJson(score: 3, comment: existingComment),
+              200,
+            );
+          }
+          if (options.method == 'PUT' &&
+              options.path == '/quality/materials/$materialUuid/ratings/me') {
+            final body = options.data as Map<String, dynamic>;
+            return adapter.jsonResponse(
+              ratingJson(
+                score: body['score'] as int,
+                comment: body['comment'] as String?,
+              ),
+              200,
+            );
+          }
+          throw StateError('Ruta inesperada: ${options.method} ${options.path}');
+        };
+
+        final container = await createContainer(adapter);
+        final notifier = container.read(
+          materialRatingProvider(materialUuid).notifier,
+        );
+
+        await notifier.loadMyRating(uploaderId: authorUuid);
+        expect(
+          container.read(materialRatingProvider(materialUuid)).myRating?.comment,
+          existingComment,
+        );
+
+        final updated = await notifier.submitRating(5, uploaderId: authorUuid);
+        expect(updated, isTrue);
+
+        final putRequest = adapter.requests.last;
+        expect(putRequest.method, 'PUT');
+        expect(putRequest.data, {
+          'score': 5,
+          'comment': existingComment,
+        });
+
+        final state = container.read(materialRatingProvider(materialUuid));
+        expect(state.confirmedScore, 5);
+        expect(state.myRating?.comment, existingComment);
       },
     );
 
