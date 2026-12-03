@@ -570,6 +570,111 @@ void main() {
     );
 
     testWidgets(
+      'Al salir y volver a entrar al detalle con la misma sesión vuelve a consultar GET /ratings/me y actualiza la calificación',
+      (tester) async {
+        int? serverScore = 3;
+        var getCount = 0;
+        final adapter = _RatingGatewayAdapter();
+        adapter.handler = (options) async {
+          if (options.method == 'GET' &&
+              options.path == '/quality/materials/$materialUuid/ratings/me') {
+            getCount++;
+            if (serverScore == null) {
+              return adapter.jsonResponse({
+                'statusCode': 404,
+                'code': 'NOT_FOUND',
+                'message': 'Sin calificación previa.',
+                'requestId': '00000000-0000-4000-8000-000000000005',
+              }, 404);
+            }
+            return adapter.jsonResponse(ratingJson(score: serverScore), 200);
+          }
+          throw StateError('Ruta inesperada: ${options.method} ${options.path}');
+        };
+
+        final container = await createContainer(adapter);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              home: Builder(
+                builder: (context) => Scaffold(
+                  body: Center(
+                    child: ElevatedButton(
+                      onPressed: () {
+                        Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) =>
+                                MaterialDetailScreen(detail: sampleDetail()),
+                          ),
+                        );
+                      },
+                      child: const Text('Abrir material'),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        // 1. Primera entrada al detalle: carga 3/5
+        await tester.tap(find.text('Abrir material'));
+        await tester.pumpAndSettle();
+
+        expect(getCount, 1);
+        expect(find.text('3 / 5'), findsOneWidget);
+        expect(
+          tester
+              .widget<MaterialRatingControl>(find.byType(MaterialRatingControl))
+              .rating,
+          3,
+        );
+
+        // 2. Salir del detalle manteniendo la misma sesión y cambiar respuesta en el servidor a 5/5
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        expect(find.text('Abrir material'), findsOneWidget);
+
+        serverScore = 5;
+
+        // 3. Volver a abrir el material: debe hacer otro GET y mostrar 5/5
+        await tester.tap(find.text('Abrir material'));
+        await tester.pumpAndSettle();
+
+        expect(getCount, 2);
+        expect(find.text('5 / 5'), findsOneWidget);
+        expect(find.text('3 / 5'), findsNothing);
+        expect(
+          tester
+              .widget<MaterialRatingControl>(find.byType(MaterialRatingControl))
+              .rating,
+          5,
+        );
+
+        // 4. Salir y volver cuando el servidor ya no tiene calificación (404): limpia el estado
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        serverScore = null;
+
+        await tester.tap(find.text('Abrir material'));
+        await tester.pumpAndSettle();
+
+        expect(getCount, 3);
+        expect(find.text('5 / 5'), findsNothing);
+        expect(
+          tester
+              .widget<MaterialRatingControl>(find.byType(MaterialRatingControl))
+              .rating,
+          isNull,
+        );
+        expect(tester.takeException(), isNull);
+        await container.read(sessionControllerProvider).clear();
+      },
+    );
+
+    testWidgets(
       'MaterialRatingSection no produce overflow en 320px en tema claro y oscuro',
       (tester) async {
         await tester.binding.setSurfaceSize(const Size(320, 800));

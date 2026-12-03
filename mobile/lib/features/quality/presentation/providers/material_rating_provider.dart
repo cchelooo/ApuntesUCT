@@ -299,6 +299,7 @@ class MaterialRatingNotifier extends Notifier<MaterialRatingState> {
     state = state.copyWith(
       isLoadingMyRating: true,
       clearError: true,
+      clearConfirmation: true,
       loadFailed: false,
       activeUserId: userId,
     );

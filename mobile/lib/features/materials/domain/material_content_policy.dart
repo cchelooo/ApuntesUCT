@@ -225,9 +225,19 @@ ExternalLinkValidation validateMaterialExternalLink(String? rawUrl) {
     );
   }
 
-  if (_hasSignedStorageParams(uri)) {
+  try {
+    if (_hasSignedStorageParams(uri)) {
+      return const ExternalLinkValidation.unsafe(
+        'El enlace expone parámetros temporales de almacenamiento interno y se bloqueó por seguridad.',
+      );
+    }
+  } on FormatException {
     return const ExternalLinkValidation.unsafe(
-      'El enlace expone parámetros temporales de almacenamiento interno y se bloqueó por seguridad.',
+      'El enlace no se puede interpretar porque sus parámetros usan una codificación no compatible y no se abrirá.',
+    );
+  } on ArgumentError {
+    return const ExternalLinkValidation.unsafe(
+      'El enlace no se puede interpretar porque sus parámetros tienen un formato no válido y no se abrirá.',
     );
   }
 

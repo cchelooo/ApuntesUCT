@@ -141,6 +141,40 @@ void main() {
       expect(validateMaterialExternalLink('   ').isAbsent, isTrue);
     });
 
+    test(
+      'no lanza excepción y bloquea enlaces con query en codificación antigua no interpretable',
+      () {
+        const legacyQueryLinks = [
+          'https://docs.uct.cl/buscar?q=c%E1lculo',
+          'https://example.org/search?tema=%F1',
+          'https://example.org/search?%E9=1',
+          'https://example.org/search?X-Amz-Signature=abc&q=%E1',
+          'https://example.org/search?q=%FF',
+          'https://example.org/search?q=%80',
+        ];
+
+        for (final raw in legacyQueryLinks) {
+          final validation = validateMaterialExternalLink(raw);
+          expect(
+            validation.isUnsafe,
+            isTrue,
+            reason: 'Debe rechazar sin lanzar excepción: $raw',
+          );
+          expect(validation.uri, isNull);
+          expect(validation.reason, contains('no se puede interpretar'));
+        }
+
+        final utf8QueryResult = validateMaterialExternalLink(
+          'https://docs.uct.cl/buscar?q=c%C3%A1lculo',
+        );
+        expect(utf8QueryResult.isSafe, isTrue);
+        expect(
+          utf8QueryResult.uri.toString(),
+          'https://docs.uct.cl/buscar?q=c%C3%A1lculo',
+        );
+      },
+    );
+
     test('clasifica PDF, LINK, formatos sin visor y falla cerrado cuando falta MIME/nombre', () {
       final pdfDetail = materialDetailFromResponse({
         'id': materialUuid,
@@ -476,6 +510,55 @@ void main() {
         );
         expect(openerCalled, isFalse);
         expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'Enlace con texto de búsqueda en codificación antigua no rompe el detalle y muestra aviso',
+      (tester) async {
+        var openerCalled = false;
+        final detail = materialDetailFromResponse({
+          'id': materialUuid,
+          'title': 'Buscador legado de cálculo',
+          'description': 'Recurso externo con query en Latin-1.',
+          'materialType': 'LINK',
+          'status': 'PUBLISHED',
+          'externalLink': 'https://docs.uct.cl/buscar?q=c%E1lculo',
+          'currentVersion': null,
+        });
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              materialExternalLinkOpenerProvider.overrideWithValue((_) async {
+                openerCalled = true;
+                return true;
+              }),
+            ],
+            child: MaterialApp(home: MaterialDetailScreen(detail: detail)),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        expect(find.text('Buscador legado de cálculo'), findsOneWidget);
+        expect(
+          find.text('Recurso externo con query en Latin-1.'),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('external-link-blocked-$materialUuid')),
+          findsOneWidget,
+        );
+        expect(
+          find.textContaining('no se puede interpretar'),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('open-external-link-$materialUuid')),
+          findsNothing,
+        );
+        expect(openerCalled, isFalse);
       },
     );
 

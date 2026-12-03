@@ -69,7 +69,7 @@ class _ConnectedMaterialRatingSectionState
   @override
   void initState() {
     super.initState();
-    _scheduleLoadIfEligible();
+    _scheduleLoadIfEligible(force: true);
   }
 
   @override
@@ -78,31 +78,36 @@ class _ConnectedMaterialRatingSectionState
     if (oldWidget.materialId != widget.materialId ||
         oldWidget.isPublished != widget.isPublished ||
         oldWidget.uploaderId != widget.uploaderId) {
-      _scheduleLoadIfEligible();
+      _scheduleLoadIfEligible(
+        force:
+            oldWidget.materialId != widget.materialId ||
+            (!oldWidget.isPublished && widget.isPublished),
+      );
     }
   }
 
-  void _scheduleLoadIfEligible() {
+  void _scheduleLoadIfEligible({bool force = false}) {
     if (!widget.isPublished) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      _loadIfEligible();
+      _loadIfEligible(force: force);
     });
   }
 
-  void _loadIfEligible() {
+  void _loadIfEligible({bool force = false}) {
     if (!widget.isPublished) return;
     final state = ref.read(materialRatingProvider(widget.materialId));
     if (state.activeUserId == null ||
         state.isLoadingMyRating ||
-        state.isSubmitting ||
-        state.hasLoadedMyRating ||
-        state.loadFailed) {
+        state.isSubmitting) {
+      return;
+    }
+    if (!force && (state.hasLoadedMyRating || state.loadFailed)) {
       return;
     }
     ref
         .read(materialRatingProvider(widget.materialId).notifier)
-        .loadMyRating(uploaderId: widget.uploaderId);
+        .loadMyRating(force: force, uploaderId: widget.uploaderId);
   }
 
   bool _isAuthor(String? activeUserId) {
