@@ -10,6 +10,7 @@ export interface FavoriteButtonProps {
   materialId: string;
   accessToken?: string;
   initialFavorite?: boolean;
+  initialFavoriteVersion?: number;
   adapter?: QualityInteractionsAdapter;
 }
 
@@ -27,15 +28,39 @@ function FavoriteButtonForSession({
   materialId,
   accessToken,
   initialFavorite = false,
+  initialFavoriteVersion,
   adapter = localQualityAdapter,
 }: FavoriteButtonProps) {
   const messageId = useId();
-  const [isFavorite, setIsFavorite] = useState(initialFavorite);
   const [isSaving, setIsSaving] = useState(false);
+  const [favoriteState, setFavoriteState] = useState(() => ({
+    value: initialFavorite,
+    lastInitial: initialFavorite,
+    lastInitialVersion: initialFavoriteVersion,
+    pendingExternal: null as boolean | null,
+  }));
+  const isFavorite = favoriteState.value;
   const [feedback, setFeedback] = useState('');
   const [error, setError] = useState('');
   const isAuthenticated = hasValidAccessToken(accessToken);
+  const idleMessage =
+    adapter === localQualityAdapter
+      ? 'Demostración local: no se sincroniza con el servidor.'
+      : 'Tus cambios se guardarán en tu cuenta.';
   const operationIdRef = useRef(0);
+
+  if (
+    favoriteState.lastInitial !== initialFavorite ||
+    favoriteState.lastInitialVersion !== initialFavoriteVersion
+  ) {
+    setFavoriteState((current) => ({
+      ...current,
+      value: isSaving ? current.value : initialFavorite,
+      lastInitial: initialFavorite,
+      lastInitialVersion: initialFavoriteVersion,
+      pendingExternal: isSaving ? initialFavorite : null,
+    }));
+  }
 
   useEffect(
     () => () => {
@@ -60,7 +85,10 @@ function FavoriteButtonForSession({
         accessToken,
       });
       if (operationId !== operationIdRef.current) return;
-      setIsFavorite(nextFavorite);
+      setFavoriteState((current) => ({
+        ...current,
+        value: nextFavorite,
+      }));
       setFeedback(
         getOperationFeedback(
           receipt,
@@ -74,11 +102,23 @@ function FavoriteButtonForSession({
       );
     } catch {
       if (operationId !== operationIdRef.current) return;
+      setFavoriteState((current) => ({
+        ...current,
+        value: current.pendingExternal ?? current.value,
+        pendingExternal: null,
+      }));
       setError(
         'No se pudo actualizar favoritos. Inténtalo nuevamente más tarde.'
       );
     } finally {
-      if (operationId === operationIdRef.current) setIsSaving(false);
+      if (operationId === operationIdRef.current) {
+        setFavoriteState((current) => ({
+          ...current,
+          value: current.pendingExternal ?? current.value,
+          pendingExternal: null,
+        }));
+        setIsSaving(false);
+      }
     }
   }
 
@@ -120,8 +160,7 @@ function FavoriteButtonForSession({
           ? 'Inicia sesión para guardar favoritos.'
           : isSaving
             ? 'Actualizando favoritos…'
-            : feedback ||
-              'Demostración local: no se sincroniza con el servidor.'}
+            : feedback || idleMessage}
       </p>
       {error && (
         <p role="alert" className="text-sm text-red-700">

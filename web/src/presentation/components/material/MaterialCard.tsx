@@ -34,6 +34,9 @@ export function MaterialCard({ material }: MaterialCardProps) {
     type,
     status,
     verified,
+    ratingCount,
+    ratingAverage,
+    authorReputation,
   } = material;
 
   return (
@@ -51,6 +54,9 @@ export function MaterialCard({ material }: MaterialCardProps) {
           <MaterialQualityIndicators
             publicationStatus={status}
             verified={verified}
+            ratingCount={ratingCount}
+            ratingAverage={ratingAverage}
+            authorReputation={authorReputation}
             className="mt-2"
           />
 

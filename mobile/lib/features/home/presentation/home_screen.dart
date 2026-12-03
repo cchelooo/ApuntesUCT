@@ -39,7 +39,7 @@ class HomeScreen extends ConsumerWidget {
         });
         break;
       case AppNavigationDestination.library:
-        context.push('/library').then((_) {
+        context.push('/favorites').then((_) {
           ref.read(navTabProvider.notifier).selectTab(0);
         });
         break;

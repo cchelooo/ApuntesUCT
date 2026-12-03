@@ -1,5 +1,8 @@
 export type AdministrativeRole = 'MODERATOR' | 'ADMIN';
-export type ModerationAction = 'APPROVE' | 'REJECT';
+export type ModerationAction =
+  'APPROVE' | 'REJECT' | 'VERIFY' | 'REVOKE_VERIFICATION' | 'RETIRE' | 'REOPEN';
+export type ModerationQueueStatus =
+  'PENDING_REVIEW' | 'PUBLISHED' | 'REJECTED' | 'RETIRED';
 export type ModerationOperationState =
   'PENDING_APPLICATION' | 'APPLIED' | 'FAILED';
 
@@ -17,8 +20,8 @@ export interface ModerationDecisionReceipt {
   httpStatus: number;
   state: ModerationOperationState;
   operationId: string;
-  result: unknown | null;
-  failure: unknown | null;
+  result: ModerationOperation['result'];
+  failure: ModerationOperation['failure'];
 }
 
 export interface ModerationVersion {

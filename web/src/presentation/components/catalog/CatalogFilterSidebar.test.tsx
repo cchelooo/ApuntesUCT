@@ -1,3 +1,5 @@
+import { useState } from 'react';
+import { emptyCatalogSelection } from '../../../application/catalog/useCatalogSubjects';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
@@ -5,6 +7,21 @@ import { CatalogFilterSidebar } from './CatalogFilterSidebar';
 import { universitiesMock } from '../../../infrastructure/catalog/universities.mock';
 import { careersMock } from '../../../infrastructure/catalog/careers.mock';
 import { professorsMock } from '../../../infrastructure/catalog/professors.mock';
+
+function TestSidebar() {
+  const [filters, setFilters] = useState(emptyCatalogSelection);
+  return (
+    <CatalogFilterSidebar
+      options={{
+        universities: universitiesMock,
+        careers: careersMock,
+        professors: professorsMock,
+      }}
+      filters={filters}
+      setFilters={setFilters}
+    />
+  );
+}
 
 function careersOf(universityId: string) {
   return careersMock.filter((career) => career.universityId === universityId);
@@ -18,7 +35,7 @@ function getCareersPanel(universityId: string): HTMLElement {
 
 describe('CatalogFilterSidebar', () => {
   it('renderiza todas las universidades del mock', () => {
-    render(<CatalogFilterSidebar />);
+    render(<TestSidebar />);
 
     universitiesMock.forEach((university) => {
       expect(screen.getByText(university.name)).toBeInTheDocument();
@@ -26,7 +43,7 @@ describe('CatalogFilterSidebar', () => {
   });
 
   it('renderiza todos los profesores del mock', () => {
-    render(<CatalogFilterSidebar />);
+    render(<TestSidebar />);
 
     professorsMock.forEach((professor) => {
       expect(screen.getByText(professor.name)).toBeInTheDocument();
@@ -34,7 +51,7 @@ describe('CatalogFilterSidebar', () => {
   });
 
   it('muestra expandidas las carreras de la primera universidad y colapsadas las demás', () => {
-    render(<CatalogFilterSidebar />);
+    render(<TestSidebar />);
 
     const [firstUniversity, ...restUniversities] = universitiesMock;
     expect(restUniversities.length).toBeGreaterThan(0);
@@ -56,7 +73,7 @@ describe('CatalogFilterSidebar', () => {
 
   it('respeta la jerarquía Universidad -> Carrera: cada panel expandido muestra únicamente sus propias carreras', async () => {
     const user = userEvent.setup();
-    render(<CatalogFilterSidebar />);
+    render(<TestSidebar />);
 
     const [uct, ufro] = universitiesMock;
     expect(uct).toBeDefined();
@@ -87,7 +104,7 @@ describe('CatalogFilterSidebar', () => {
 
   it('permite expandir y colapsar las carreras de una universidad al hacer clic en el botón', async () => {
     const user = userEvent.setup();
-    render(<CatalogFilterSidebar />);
+    render(<TestSidebar />);
 
     const secondUniversity = universitiesMock[1];
     expect(secondUniversity).toBeDefined();
@@ -116,7 +133,7 @@ describe('CatalogFilterSidebar', () => {
   });
 
   it('no muestra el botón "Limpiar filtros" cuando no hay filtros activos', () => {
-    render(<CatalogFilterSidebar />);
+    render(<TestSidebar />);
 
     expect(
       screen.queryByRole('button', { name: 'Limpiar filtros' })
@@ -125,7 +142,7 @@ describe('CatalogFilterSidebar', () => {
 
   it('marca el checkbox de universidad al seleccionarlo y habilita "Limpiar filtros"', async () => {
     const user = userEvent.setup();
-    render(<CatalogFilterSidebar />);
+    render(<TestSidebar />);
 
     const firstUniversity = universitiesMock[0];
     expect(firstUniversity).toBeDefined();
@@ -143,7 +160,7 @@ describe('CatalogFilterSidebar', () => {
 
   it('marca el checkbox de una carrera visible dentro de la universidad expandida', async () => {
     const user = userEvent.setup();
-    render(<CatalogFilterSidebar />);
+    render(<TestSidebar />);
 
     const firstUniversity = universitiesMock[0];
     expect(firstUniversity).toBeDefined();
@@ -161,7 +178,7 @@ describe('CatalogFilterSidebar', () => {
 
   it('marca el checkbox de un profesor', async () => {
     const user = userEvent.setup();
-    render(<CatalogFilterSidebar />);
+    render(<TestSidebar />);
 
     const firstProfessor = professorsMock[0];
     expect(firstProfessor).toBeDefined();
@@ -176,7 +193,7 @@ describe('CatalogFilterSidebar', () => {
 
   it('limpia universidades, carreras y profesores seleccionados al hacer clic en "Limpiar filtros"', async () => {
     const user = userEvent.setup();
-    render(<CatalogFilterSidebar />);
+    render(<TestSidebar />);
 
     const firstUniversity = universitiesMock[0];
     expect(firstUniversity).toBeDefined();

@@ -1,11 +1,15 @@
 import { useState, type Dispatch, type SetStateAction } from 'react';
-import type { Career } from '../../../domain/catalog/career';
-import { careersMock } from '../../../infrastructure/catalog/careers.mock';
-import { professorsMock } from '../../../infrastructure/catalog/professors.mock';
-import { universitiesMock } from '../../../infrastructure/catalog/universities.mock';
+import {
+  emptyCatalogSelection,
+  type CatalogFilterOptions,
+  type CatalogSelection,
+} from '../../../application/catalog/useCatalogSubjects';
 import { Button } from '../Button';
-function careersByUniversity(universityId: string): Career[] {
-  return careersMock.filter((career) => career.universityId === universityId);
+
+interface CatalogFilterSidebarProps {
+  options: CatalogFilterOptions;
+  filters: CatalogSelection;
+  setFilters: Dispatch<SetStateAction<CatalogSelection>>;
 }
 
 function toggleInSet(
@@ -23,18 +27,43 @@ function toggleInSet(
   });
 }
 
-export function CatalogFilterSidebar() {
-  const [openUniversities, setOpenUniversities] = useState<Set<string>>(
-    () =>
-      new Set(universitiesMock.slice(0, 1).map((university) => university.id))
-  );
-  const [checkedUniversities, setCheckedUniversities] = useState<Set<string>>(
-    new Set()
-  );
-  const [checkedCareers, setCheckedCareers] = useState<Set<string>>(new Set());
-  const [checkedProfessors, setCheckedProfessors] = useState<Set<string>>(
-    new Set()
-  );
+export function CatalogFilterSidebar({
+  options,
+  filters,
+  setFilters,
+}: CatalogFilterSidebarProps) {
+  const [expanded, setExpanded] = useState<Set<string> | null>(null);
+  const openUniversities =
+    expanded ??
+    new Set(
+      options.universities.slice(0, 1).map((university) => university.id)
+    );
+  const setOpenUniversities: Dispatch<SetStateAction<Set<string>>> = (
+    value
+  ) => {
+    setExpanded((previous) => {
+      const current =
+        previous ??
+        new Set(
+          options.universities.slice(0, 1).map((university) => university.id)
+        );
+      return typeof value === 'function' ? value(current) : value;
+    });
+  };
+  const {
+    universities: checkedUniversities,
+    careers: checkedCareers,
+    professors: checkedProfessors,
+  } = filters;
+
+  function toggleFilter(group: keyof CatalogSelection, id: string) {
+    setFilters((previous) => {
+      const next = new Set(previous[group]);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return { ...previous, [group]: next };
+    });
+  }
   const [isMobileOpen, setIsMobileOpen] = useState(false);
 
   const hasActiveFilters =
@@ -43,9 +72,7 @@ export function CatalogFilterSidebar() {
     checkedProfessors.size > 0;
 
   function clearFilters() {
-    setCheckedUniversities(new Set());
-    setCheckedCareers(new Set());
-    setCheckedProfessors(new Set());
+    setFilters(emptyCatalogSelection());
   }
 
   return (
@@ -89,8 +116,10 @@ export function CatalogFilterSidebar() {
           </legend>
 
           <div className="mt-3 flex flex-col gap-3">
-            {universitiesMock.map((university) => {
-              const careers = careersByUniversity(university.id);
+            {options.universities.map((university) => {
+              const careers = options.careers.filter(
+                (career) => career.universityId === university.id
+              );
               const isOpen = openUniversities.has(university.id);
               const panelId = `careers-${university.id}`;
 
@@ -102,7 +131,7 @@ export function CatalogFilterSidebar() {
                         type="checkbox"
                         checked={checkedUniversities.has(university.id)}
                         onChange={() =>
-                          toggleInSet(setCheckedUniversities, university.id)
+                          toggleFilter('universities', university.id)
                         }
                         className="h-4 w-4 rounded-xs border-catalog-line accent-catalog-primary"
                       />
@@ -154,9 +183,7 @@ export function CatalogFilterSidebar() {
                           <input
                             type="checkbox"
                             checked={checkedCareers.has(career.id)}
-                            onChange={() =>
-                              toggleInSet(setCheckedCareers, career.id)
-                            }
+                            onChange={() => toggleFilter('careers', career.id)}
                             className="h-4 w-4 rounded-xs border-catalog-line accent-catalog-primary"
                           />
                           <span>{career.name}</span>
@@ -176,7 +203,12 @@ export function CatalogFilterSidebar() {
           </legend>
 
           <div className="mt-3 flex max-h-56 flex-col gap-2 overflow-y-auto pr-1">
-            {professorsMock.map((professor) => (
+            {options.professors.length === 0 && (
+              <p className="text-sm text-catalog-ink/60">
+                No hay profesores disponibles.
+              </p>
+            )}
+            {options.professors.map((professor) => (
               <label
                 key={professor.id}
                 className="flex items-center gap-2 text-sm text-catalog-ink/80"
@@ -184,9 +216,7 @@ export function CatalogFilterSidebar() {
                 <input
                   type="checkbox"
                   checked={checkedProfessors.has(professor.id)}
-                  onChange={() =>
-                    toggleInSet(setCheckedProfessors, professor.id)
-                  }
+                  onChange={() => toggleFilter('professors', professor.id)}
                   className="h-4 w-4 rounded-xs border-catalog-line accent-catalog-primary"
                 />
                 <span>{professor.name}</span>
