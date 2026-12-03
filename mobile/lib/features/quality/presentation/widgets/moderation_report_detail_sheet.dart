@@ -81,6 +81,12 @@ class _ModerationReportDetailSheetState
       moderationReportResolutionProvider(widget.initialReport.id),
     );
     final report = resolutionState.updatedReport ?? widget.initialReport;
+    if (resolutionState.isConflict &&
+        report.resolutionNote != null &&
+        report.resolutionNote!.trim().isNotEmpty &&
+        _noteController.text.trim() != report.resolutionNote!.trim()) {
+      _noteController.text = report.resolutionNote!;
+    }
     final closed = _isClosed(report);
     final isSubmitting = resolutionState.isSubmitting;
 

@@ -354,17 +354,35 @@ class ModerationReportResolutionNotifier
       if (!ref.mounted || requestSession != _sessionGeneration) return null;
       _lastAttempt = null;
 
-      ref.read(moderationReportsProvider.notifier).applyUpdatedReport(updated);
+      final reportsNotifier = ref.read(moderationReportsProvider.notifier);
+      final currentFilter = ref.read(moderationReportsProvider).statusFilter;
+      final removedFromFilteredList =
+          currentFilter != null && updated.status != currentFilter;
 
+      if (removedFromFilteredList) {
+        await reportsNotifier.refresh();
+      } else {
+        reportsNotifier.applyUpdatedReport(updated);
+      }
+
+      if (!ref.mounted || requestSession != _sessionGeneration) return null;
       state = ModerationReportResolutionState(updatedReport: updated);
       return updated;
     } catch (error) {
       if (!ref.mounted || requestSession != _sessionGeneration) return null;
-      return _handleError(error);
+      return _handleError(
+        error,
+        report: report,
+        requestSession: requestSession,
+      );
     }
   }
 
-  Report? _handleError(Object error) {
+  Future<Report?> _handleError(
+    Object error, {
+    required Report report,
+    required int requestSession,
+  }) async {
     if (error is QualityApiException) {
       final code = error.errorCode?.trim().toUpperCase();
       final isConflict =
@@ -373,19 +391,30 @@ class ModerationReportResolutionNotifier
           code == 'INVALID_TRANSITION' ||
           code == 'REPORT_ALREADY_RESOLVED' ||
           code == 'IDEMPOTENCY_CONFLICT';
+
+      Report? latestReport = state.updatedReport;
       if (isConflict) {
         _lastAttempt = null;
-        ref.read(moderationReportsProvider.notifier).refresh();
+        try {
+          final repo = ref.read(qualityRepositoryProvider);
+          latestReport = await repo.getReportById(report.id);
+        } catch (_) {
+          // Si no se puede recuperar el snapshot individual, se conserva el último conocido.
+        }
+        if (!ref.mounted || requestSession != _sessionGeneration) return null;
+        await ref.read(moderationReportsProvider.notifier).refresh();
+        if (!ref.mounted || requestSession != _sessionGeneration) return null;
       }
+
       final message = switch (error.statusCode) {
         401 => 'Tu sesión venció o no es válida. Vuelve a iniciar sesión para resolver el reporte.',
         403 => 'No tienes permisos para resolver reportes de moderación.',
         404 => 'El reporte ya no existe o no está disponible.',
-        409 => 'El reporte ya fue actualizado o resuelto previamente. Actualiza el listado.',
+        409 => 'El reporte ya fue actualizado o resuelto previamente. Se cargó su estado vigente.',
         _ => error.message,
       };
       state = ModerationReportResolutionState(
-        updatedReport: state.updatedReport,
+        updatedReport: latestReport,
         errorMessage: message,
         isConflict: isConflict,
       );
