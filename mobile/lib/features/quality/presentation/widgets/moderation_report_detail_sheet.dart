@@ -2,10 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../../models/user_model.dart';
+import '../../../auth/data/mock_auth_repository.dart';
 import '../../domain/models/report_model.dart';
 import '../providers/moderation_reports_provider.dart';
 
-/// Detalle y resolución controlada de un reporte en moderación (#422).
+/// Detalle y resolución controlada de un reporte en moderación (#422, #423).
 class ModerationReportDetailSheet extends ConsumerStatefulWidget {
   final Report initialReport;
 
@@ -20,6 +22,7 @@ class _ModerationReportDetailSheetState
     extends ConsumerState<ModerationReportDetailSheet> {
   final TextEditingController _noteController = TextEditingController();
   String? _localValidationError;
+  bool _autoDismissScheduled = false;
 
   @override
   void initState() {
@@ -35,11 +38,20 @@ class _ModerationReportDetailSheetState
     super.dispose();
   }
 
+  bool _canModerate(UserModel? user) {
+    if (user == null) return false;
+    final role = user.role.trim().toUpperCase();
+    return role == 'MODERATOR' || role == 'ADMIN';
+  }
+
   bool _isClosed(Report report) =>
       report.status == ReportStatus.resolved ||
       report.status == ReportStatus.dismissed;
 
   Future<void> _submitStatus(Report report, ReportStatus targetStatus) async {
+    final user = ref.read(authStateProvider).value;
+    if (!_canModerate(user)) return;
+
     final note = _noteController.text.trim();
     final requiresNote =
         targetStatus == ReportStatus.resolved ||
@@ -77,6 +89,26 @@ class _ModerationReportDetailSheetState
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
+    final authAsync = ref.watch(authStateProvider);
+    final currentUser = authAsync.value;
+
+    if (!authAsync.isLoading && !_canModerate(currentUser)) {
+      if (!_autoDismissScheduled) {
+        _autoDismissScheduled = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && Navigator.of(context).canPop()) {
+            Navigator.of(context).pop();
+          }
+        });
+      }
+      return const SafeArea(
+        child: Padding(
+          padding: EdgeInsets.all(24),
+          child: Center(child: Text('Acceso restringido')),
+        ),
+      );
+    }
+
     final resolutionState = ref.watch(
       moderationReportResolutionProvider(widget.initialReport.id),
     );
