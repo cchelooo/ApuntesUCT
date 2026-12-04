@@ -1,7 +1,10 @@
 import json
 import subprocess
+import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 from datetime import date
+from pathlib import Path
 from unittest.mock import patch
 
 import project_burndown as burndown
@@ -34,6 +37,30 @@ class SprintWindowsTest(unittest.TestCase):
         for command in ("capture", "render", "all"):
             self.assertEqual(parser.parse_args([command]).sprint, "S3")
             self.assertEqual(parser.parse_args([command, "--sprint", "S3"]).sprint, "S3")
+
+    def test_s3_observation_after_the_deadline_does_not_extend_the_ideal_line(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            report = Path(tmp)
+            snapshots = report / "snapshots.csv"
+            burndown.write_snapshot_rows(snapshots, [
+                burndown.snapshot_row(
+                    "2026-12-03", "S3", "Equipo", "INT2", "INT2", "INT2",
+                    burndown.Hours(assigned=120, used=85, remaining=35),
+                )
+            ])
+            burndown.render_all(snapshots, report, "S3", None, None)
+            chart = ET.parse(report / "charts" / "team-int2.svg")
+
+            def line_x(color):
+                line = chart.find(f".//{{*}}polyline[@stroke='{color}']")
+                return [float(point.split(",")[0]) for point in line.attrib["points"].split()]
+
+            start, observed_end = line_x("#2563eb")
+            _, ideal_end = line_x("#f97316")
+            self.assertAlmostEqual(ideal_end, start + (observed_end - start) * 28 / 29, places=2)
+            labels = {node.text: node for node in chart.findall(".//{*}text")}
+            self.assertEqual(labels["12/02"].attrib["text-anchor"], "end")
+            self.assertEqual(labels["12/03"].attrib["text-anchor"], "middle")
 
     def test_s2_has_five_weeks_and_each_teams_own_dates(self):
         for team, start, end in (

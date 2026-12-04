@@ -1,5 +1,14 @@
 # Burndown S3
 
+Corte del **03-12-2026**, con horas consultadas ese mismo día en
+[GitHub Projects #2](https://github.com/users/cchelooo/projects/2) en hora de Santiago.
+El dato de INT2 corresponde a una consulta posterior a su cierre planificado
+del 02-12. La línea ideal de INT2 termina el 02-12 y la de INT4, el 03-12.
+
+El corte del **30-11-2026** usa las horas consultadas en GitHub Projects #2 el
+**01-12-2026** (`America/Santiago`). Se conservaron los cortes anteriores.
+El gráfico de Yaninna mantiene la distribución retrospectiva de `series.csv`.
+
 ## Equipos
 
 ![Burndown INT2](charts/team-int2.svg)

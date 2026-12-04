@@ -425,7 +425,11 @@ def render_all(
             )
             first_date, last_date = chart_window(group_rows, start_date, end_date)
             chart_windows[window_key(scope, key)] = (first_date, last_date)
-            render_chart(chart_path, title, group_rows, first_date, last_date)
+            _, planned_end = configured_team_window(chart_team(group_rows), sprint)
+            ideal_end = parse_date(end_date) if end_date else planned_end
+            render_chart(
+                chart_path, title, group_rows, first_date, last_date, ideal_end=ideal_end
+            )
             chart_paths.append(chart_path)
 
     write_summary(output_dir, sprint, rows, chart_paths, chart_windows)
@@ -502,6 +506,8 @@ def render_chart(
     rows: list[dict],
     start: date,
     end: date,
+    *,
+    ideal_end: date | None = None,
 ) -> None:
     actual_rows = sorted(rows, key=lambda row: row["snapshot_date"])
     actual_series = rows_with_start_baseline(actual_rows, start)
@@ -532,7 +538,9 @@ def render_chart(
         point(parse_date(row["snapshot_date"]), float_value(row["horas_restantes"]))
         for row in actual_series
     ]
-    ideal_points = [point(start, assigned), point(end, 0)]
+    # A later observation expands the chart, while the plan keeps its original end.
+    plan_deadline = ideal_end if ideal_end and start < ideal_end <= end else end
+    ideal_points = [point(start, assigned), point(plan_deadline, 0)]
 
     grid_lines: list[str] = []
     labels: list[str] = []
@@ -550,9 +558,10 @@ def render_chart(
     tick_dates = choose_tick_dates(start, end)
     for tick in tick_dates:
         x = x_for(tick)
+        anchor = "end" if tick != end and x_for(end) - x < 44 else "middle"
         x_ticks.append(
             f'<line x1="{x:.2f}" y1="{top}" x2="{x:.2f}" y2="{height-bottom}" stroke="#f3f4f6" />'
-            f'<text x="{x:.2f}" y="{height-bottom+28}" text-anchor="middle" class="axis">{tick.strftime("%m/%d")}</text>'
+            f'<text x="{x:.2f}" y="{height-bottom+28}" text-anchor="{anchor}" class="axis">{tick.strftime("%m/%d")}</text>'
         )
 
     actual_polyline = ""
