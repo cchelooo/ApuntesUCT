@@ -11,8 +11,12 @@ import 'package:apuntesuct_mobile/features/materials/data/material_file_handler.
 import 'package:apuntesuct_mobile/features/materials/domain/models/material_requests.dart';
 import 'package:apuntesuct_mobile/features/materials/presentation/providers/material_download_provider.dart';
 import 'package:apuntesuct_mobile/features/materials/presentation/providers/material_preview_provider.dart';
+import 'package:apuntesuct_mobile/features/materials/presentation/screens/material_detail_route.dart';
 import 'package:apuntesuct_mobile/features/materials/presentation/screens/material_detail_screen.dart';
 import 'package:apuntesuct_mobile/features/materials/presentation/screens/material_pdf_preview_screen.dart';
+import 'package:apuntesuct_mobile/features/materials/presentation/widgets/material_rating_control.dart';
+import 'package:apuntesuct_mobile/features/quality/domain/models/report_motive.dart';
+import 'package:apuntesuct_mobile/features/quality/presentation/widgets/material_report_form.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -251,6 +255,207 @@ void main() {
     });
     return container;
   }
+
+  group('Issue #417: PDF y acciones de calidad en el mismo detalle', () {
+    testWidgets('vuelve del PDF, confirma nota y reporta el mismo material', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 920);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final session = SessionController(MemorySessionStorage());
+      addTearDown(session.dispose);
+      final fixture = loginFixture();
+      await session.accept(
+        AuthSession.fromLogin(fixture, DateTime.now().toUtc()),
+        session.beginLogin(),
+      );
+
+      ResponseBody json(Object body, int status) => ResponseBody.fromString(
+        jsonEncode(body),
+        status,
+        headers: {
+          Headers.contentTypeHeader: [Headers.jsonContentType],
+        },
+      );
+
+      const ratingPath = '/api/v1/quality/materials/$materialId/ratings/me';
+      const reportPath = '/api/v1/quality/materials/$materialId/reports';
+      const previewPath = '/api/v1/materials/$materialId/preview';
+      var rejectedRating = true;
+      final adapter = _PreviewGatewayAdapter()
+        ..handler = (options) async {
+          final path = options.uri.path;
+          if (options.method == 'GET' &&
+              path == '/api/v1/materials/$materialId') {
+            return json({
+              ...samplePdfDetailJson(),
+              'createdAt': '2026-10-05T14:00:00.000Z',
+            }, 200);
+          }
+          if (options.method == 'GET' && path == previewPath) {
+            return ResponseBody.fromBytes(
+              _buildSamplePdf(),
+              200,
+              headers: {
+                Headers.contentTypeHeader: ['application/pdf'],
+              },
+            );
+          }
+          if (options.method == 'GET' && path == ratingPath) {
+            return json({'message': 'Sin calificación personal'}, 404);
+          }
+          if (options.method == 'PUT' && path == ratingPath) {
+            if (rejectedRating) return json({'message': 'Error temporal'}, 503);
+            return json({
+              'id': '44444444-1111-4111-8111-444444444444',
+              'materialId': materialId,
+              'userId': (fixture['user'] as Map)['id'],
+              'score': (options.data as Map)['score'],
+              'createdAt': '2026-11-21T16:00:00.000Z',
+              'updatedAt': '2026-11-21T16:00:00.000Z',
+            }, 201);
+          }
+          if (options.method == 'POST' && path == reportPath) {
+            return json({
+              'code': 'FORBIDDEN',
+              'message': 'Acceso prohibido',
+            }, 403);
+          }
+          if (path.endsWith('/ratings/summary')) {
+            return json({
+              'materialId': materialId,
+              'count': 0,
+              'average': null,
+            }, 200);
+          }
+          return json({'message': 'Ruta sin respuesta configurada'}, 404);
+        };
+      final container = createContainer(adapter: adapter, session: session);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(
+            home: MaterialDetailRoute(materialId: materialId),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final preview = find.text('Previsualizar PDF');
+      await tester.ensureVisible(preview);
+      await tester.tap(preview);
+      await tester.pumpAndSettle();
+      expect(find.byType(MaterialPdfPreviewScreen), findsOneWidget);
+      final previewRequest = adapter.requests.singleWhere(
+        (r) => r.uri.path == previewPath,
+      );
+      expect(
+        previewRequest.uri,
+        Uri.parse(
+          'https://gateway.example.test$previewPath?versionId=$versionId',
+        ),
+      );
+      await tester.tap(find.byKey(const Key('pdf_preview_back_button')));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<MaterialDetailScreen>(find.byType(MaterialDetailScreen))
+            .materialId,
+        materialId,
+      );
+
+      final controlFinder = find.byType(MaterialRatingControl);
+      await tester.ensureVisible(controlFinder);
+      expect(
+        tester.widget<MaterialRatingControl>(controlFinder).rating,
+        isNull,
+      );
+      await tester.tap(find.byTooltip('4 estrellas'));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<MaterialRatingControl>(controlFinder).rating,
+        isNull,
+      );
+      expect(
+        find.byKey(const ValueKey('rating-error-banner-$materialId')),
+        findsOneWidget,
+      );
+
+      rejectedRating = false;
+      final retry = find.byKey(const ValueKey('rating-retry-$materialId'));
+      await tester.ensureVisible(retry);
+      await tester.tap(retry);
+      await tester.pumpAndSettle();
+      expect(tester.widget<MaterialRatingControl>(controlFinder).rating, 4);
+      expect(
+        adapter.requests.where(
+          (r) => r.method == 'PUT' && r.uri.path == ratingPath,
+        ),
+        hasLength(2),
+      );
+
+      final report = find.byKey(
+        const ValueKey('report-material-detail-$materialId'),
+      );
+      await tester.ensureVisible(report);
+      await tester.tap(report);
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<MaterialReportForm>(find.byType(MaterialReportForm))
+            .materialId,
+        materialId,
+      );
+
+      final motive = find.byType(DropdownButtonFormField<ReportMotive>);
+      await tester.ensureVisible(motive);
+      await tester.tap(motive);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Recurso dañado o enlace roto').last);
+      await tester.pumpAndSettle();
+      final send = find.text('Enviar Reporte');
+      await tester.ensureVisible(send);
+      await tester.tap(send);
+      await tester.pumpAndSettle();
+      expect(
+        adapter.requests.where(
+          (r) => r.method == 'POST' && r.uri.path == reportPath,
+        ),
+        hasLength(1),
+      );
+      expect(find.text('Acceso prohibido'), findsOneWidget);
+      expect(find.text('Reporte enviado'), findsNothing);
+      expect(find.byType(MaterialReportForm), findsOneWidget);
+
+      await session.clear();
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(send);
+      await tester.tap(send);
+      await tester.pumpAndSettle();
+      final signIn = find.text('Inicia sesión para enviar');
+      expect(signIn, findsOneWidget);
+      expect(
+        tester
+            .widget<ElevatedButton>(
+              find.ancestor(of: signIn, matching: find.byType(ElevatedButton)),
+            )
+            .onPressed,
+        isNull,
+      );
+      expect(
+        adapter.requests.where(
+          (r) => r.method == 'POST' && r.uri.path == reportPath,
+        ),
+        hasLength(1),
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    });
+  });
 
   group(
     'Issue #403: Integrar la previsualización de PDF en el detalle (S3-M16)',
