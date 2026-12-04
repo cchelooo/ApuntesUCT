@@ -34,6 +34,12 @@ abstract interface class QualityRepository {
     CancelToken? cancelToken,
   });
 
+  /// Consulta el puntaje público de reputación de un autor en la escala 0–100.
+  Future<double?> getAuthorReputationScore(
+    String authorId, {
+    CancelToken? cancelToken,
+  });
+
   /// Consulta la calificación emitida por el usuario autenticado para un material.
   /// Retorna `null` si el usuario no ha calificado dicho material (HTTP 404).
   Future<Rating?> getMyRating(String materialId, {CancelToken? cancelToken});
