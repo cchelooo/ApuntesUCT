@@ -34,8 +34,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Test smoke HTTP checks
-        run: node --test deploy/kubero/smoke-http.test.mjs deploy/kubero/recovery/entrypoint.test.mjs
+      - name: Test smoke HTTP and deployment checks
+        run: node --test deploy/kubero/smoke-http.test.mjs deploy/kubero/recovery/entrypoint.test.mjs deploy/kubero/verify-deployment.test.mjs
       - name: Generate disposable Auth and Quality TLS keys
         shell: bash
         run: |
@@ -46,6 +46,26 @@ jobs:
         run: docker compose -f deploy/kubero/compose.yaml up --build --wait --wait-timeout 180
       - name: Check Web, Gateway and services
         run: node deploy/kubero/smoke.mjs
+      - name: Prepare QA material for public verification
+        shell: bash
+        run: |
+          qa=$(docker compose -f deploy/kubero/compose.yaml exec -T -e QA_ACTION=create material node - < deploy/kubero/qa-material.mjs)
+          echo "QA_MATERIAL_ID=$(printf '%s' "$qa" | node -e 'process.stdout.write(JSON.parse(require("node:fs").readFileSync(0,"utf8")).id)')" >> "$GITHUB_ENV"
+          echo "QA_MATERIAL_QUERY=$(printf '%s' "$qa" | node -e 'process.stdout.write(JSON.parse(require("node:fs").readFileSync(0,"utf8")).token)')" >> "$GITHUB_ENV"
+      - name: Verify public boundary and internal topology (#473)
+        shell: bash
+        run: |
+          node deploy/kubero/verify-public.mjs \
+            --web http://127.0.0.1:18080 \
+            --gateway http://127.0.0.1:13000 \
+            --expect-material-id "$QA_MATERIAL_ID" \
+            --expect-query "$QA_MATERIAL_QUERY" \
+            --allow-http
+          for service in gateway material search quality; do
+            echo "Verificando red interna desde $service"
+            docker compose -f deploy/kubero/compose.yaml exec -T "$service" \
+              node --input-type=module - < deploy/kubero/verify-internal.mjs
+          done
       - name: Validate migrations, persistence and recovery (#468)
         run: node deploy/kubero/recovery/verify.mjs
       - name: Container logs on failure

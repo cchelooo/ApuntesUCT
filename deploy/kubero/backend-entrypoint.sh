@@ -14,15 +14,19 @@ if [ "$SERVICE_NAME" = auth-service ] && [ -n "${JWT_PRIVATE_KEY_B64:-}" ]; then
   export JWT_PRIVATE_KEY_PATH
 fi
 
-if [ "$SERVICE_NAME" = quality-service ] && [ -n "${QUALITY_TLS_CA_B64:-}" ]; then
-  if [ -n "${NODE_EXTRA_CA_CERTS:-}" ]; then
-    echo 'Configura solo QUALITY_TLS_CA_B64 o NODE_EXTRA_CA_CERTS' >&2
-    exit 1
+# Quality (proxies TLS salientes) y Search (orden por calidad por HTTPS) confían
+# en la CA interna. El entrypoint la materializa como NODE_EXTRA_CA_CERTS.
+if [ "$SERVICE_NAME" = quality-service ] || [ "$SERVICE_NAME" = search-service ]; then
+  if [ -n "${QUALITY_TLS_CA_B64:-}" ]; then
+    if [ -n "${NODE_EXTRA_CA_CERTS:-}" ]; then
+      echo 'Configura solo QUALITY_TLS_CA_B64 o NODE_EXTRA_CA_CERTS' >&2
+      exit 1
+    fi
+    NODE_EXTRA_CA_CERTS=$(mktemp /tmp/apuntesuct-internal-ca.XXXXXX)
+    printf '%s' "$QUALITY_TLS_CA_B64" | base64 -d > "$NODE_EXTRA_CA_CERTS"
+    openssl x509 -in "$NODE_EXTRA_CA_CERTS" -noout
+    export NODE_EXTRA_CA_CERTS
   fi
-  NODE_EXTRA_CA_CERTS=$(mktemp /tmp/apuntesuct-quality-ca.XXXXXX)
-  printf '%s' "$QUALITY_TLS_CA_B64" | base64 -d > "$NODE_EXTRA_CA_CERTS"
-  openssl x509 -in "$NODE_EXTRA_CA_CERTS" -noout
-  export NODE_EXTRA_CA_CERTS
 fi
 
 # Share only Auth's public verification key with downstream services.

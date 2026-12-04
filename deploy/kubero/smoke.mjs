@@ -188,6 +188,9 @@ try {
     assert.ok(list.items.some(item => item.id === id), 'List returns the persisted material');
     const search = await (await request(base, `/api/v1/search?q=${encodeURIComponent(title)}`)).json();
     assert.ok(search.results.some(item => item.id === id), 'Search queries Catalog and Material');
+    // El orden por calidad necesita Search -> Quality por HTTPS (QUALITY_SERVICE_URL).
+    const byRating = await (await request(base, '/api/v1/search?sortBy=rating')).json();
+    assert.ok(byRating.results.some(item => item.id === id), 'Rating sort reaches Quality over HTTPS and returns the fixture');
     const absent = await (await request(base, `/api/v1/search?q=${randomUUID()}`)).json();
     assert.equal(absent.total, 0, 'An unrelated query does not return the fixture');
     const detail = await (await request(base, `/api/v1/materials/${id}`)).json();
@@ -197,7 +200,7 @@ try {
     assert.match(download.headers.get('content-disposition'), /kubero-smoke.pdf/);
     assert.equal(await download.text(), content, 'Download streams the actual MinIO object');
   }
-  console.log('PASS: Web routes/assets, Gateway, real registration/login and RS256 verification, authenticated Quality favorites over HTTPS upstreams, Catalog, list/search/detail/download after PostgreSQL and MinIO recreation, production creation guard.');
+  console.log('PASS: Web routes/assets, Gateway, real registration/login and RS256 verification, authenticated Quality favorites over HTTPS upstreams, Catalog, list/search (text and sortBy=rating)/detail/download after PostgreSQL and MinIO recreation, production creation guard.');
 } finally {
   materialFixture('cleanup');
 }

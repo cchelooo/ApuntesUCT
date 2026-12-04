@@ -18,8 +18,10 @@ el código a otro repositorio llamado `ApuntesUCT-Kubero`.
 | `search` | `apuntesuct-kubero-search-service` | 3005 | `/api/v1/health` |
 | `minio` | `apuntesuct-kubero-minio` | 9000 | `/minio/health/live` |
 
-Quality se empaqueta con PostgreSQL independiente y migraciones. La integración
-funcional en Kubero sigue pendiente: ver [seguimiento #467](../../docs/deploy/467-auth-quality.md).
+Quality se empaqueta con PostgreSQL independiente y migraciones. La actualización
+de las apps existentes, las redes internas y HTTPS se ejecuta con el
+[runbook #473](../../docs/deploy/473-apps-redes-https.md); la preparación de Auth
+y Quality queda en el [seguimiento #467](../../docs/deploy/467-auth-quality.md).
 Search consulta Catalog y Material por HTTP; actualmente no necesita su propia DB.
 Auth, Catalog, Material y Quality tienen bases independientes. MinIO almacena archivos privados.
 
@@ -50,8 +52,20 @@ key_dir=$(mktemp -d "$HOME/apuntes-kubero-smoke.XXXXXX")
 sh deploy/kubero/smoke-keys.sh "$key_dir"
 export KUBERO_KEY_DIR="$key_dir"
 docker compose --env-file deploy/kubero/.env -f deploy/kubero/compose.yaml up --build --wait --wait-timeout 180
+node deploy/kubero/verify-public.mjs --web http://127.0.0.1:18080 --gateway http://127.0.0.1:13000 --allow-http
+for service in gateway material search quality; do
+  docker compose -f deploy/kubero/compose.yaml exec -T "$service" \
+    node --input-type=module - < deploy/kubero/verify-internal.mjs
+done
 node deploy/kubero/smoke.mjs
 ```
+
+La verificación #473 comprueba el borde público (incluido `sortBy=rating`), el DNS
+interno de Gateway, Material, Search y Quality, los proxies TLS de Auth/Material y
+el enlace Search → Quality por HTTPS. Cada pod declara en `VERIFY_REQUIRED` las
+conexiones obligatorias: si falta una, `verify-internal.mjs` falla en vez de
+omitirla y dar PASS. El smoke conserva las pruebas funcionales de Auth, Quality,
+Material y recuperación.
 
 Web: `http://localhost:18080`. Gateway para Mobile local:
 `http://localhost:13000/api/v1` (Android Emulator: `http://10.0.2.2:13000/api/v1`).
@@ -128,7 +142,10 @@ Las respuestas comprobadas solo por estado se consumen y los errores de conexió
 identifican método, ruta, código de transporte y estado esperado.
 
 Las pruebas del helper se ejecutan con
-`node --test deploy/kubero/smoke-http.test.mjs` y también forman parte del workflow.
+`node --test deploy/kubero/smoke-http.test.mjs deploy/kubero/verify-deployment.test.mjs`
+y también forman parte del workflow. La prueba de despliegue usa servidores HTTP
+locales y no necesita Docker; la comprobación real de red interna se ejecuta en
+los contenedores del Compose.
 
 En una reproducción local con Gateway actualizado y Web en Docker, usando
 Node 22.23.5 (Undici 6.29.1), el formulario original produjo `fetch failed` con
@@ -189,8 +206,11 @@ migraciones cuando exista un proceso de release propio.
 5. Crear un bucket privado `materials` con la consola interna o `mc`, y un usuario
    de servicio con lectura/escritura/borrado sobre ese bucket. Configurar sus
    credenciales en Material. No publicar las claves ni habilitar acceso anónimo.
-6. Crear `search`, los proxies TLS y `quality` según la [guía #467](../../docs/deploy/467-auth-quality.md),
-   luego `gateway` y finalmente `web`, usando puertos/health de la tabla. Las imágenes se ingresan sin `:tag`; poner la etiqueta en su campo.
+6. Actualizar `search`, los proxies TLS, `quality`, `gateway` y finalmente `web`
+   con el [runbook #473](../../docs/deploy/473-apps-redes-https.md). Si alguna app
+   todavía no existe, crearla allí con la preparación de
+   [Auth/Quality #467](../../docs/deploy/467-auth-quality.md), usando puertos y
+   health de la tabla. Las imágenes se ingresan sin `:tag`; poner la etiqueta en su campo.
 7. Publicar HTTPS solo para Web y Gateway, con subdominios disponibles del curso,
    por ejemplo `apuntesuct.inf.uct.cl` y `apuntesuct-api.inf.uct.cl`. Mantener los
    otros servicios sin dominio si la plataforma lo permite. La UI UCT
@@ -255,6 +275,7 @@ MINIO_BUCKET=materials
 MINIO_ACCESS_KEY=CLAVE_DEL_USUARIO_DE_SERVICIO
 MINIO_SECRET_KEY=SECRETO_DEL_USUARIO_DE_SERVICIO
 MATERIAL_LOCAL_AUTHOR_ENABLED=false
+VERIFY_REQUIRED=CATALOG_SERVICE_URL,MINIO_ENDPOINT
 ```
 
 **Search** (orígenes sin `/api/v1`):
@@ -262,7 +283,18 @@ MATERIAL_LOCAL_AUTHOR_ENABLED=false
 ```dotenv
 CATALOG_SERVICE_URL=http://catalog-kuberoapp
 MATERIAL_SERVICE_URL=http://material-kuberoapp
+QUALITY_SERVICE_URL=https://quality-tls-kuberoapp:80
+VERIFY_REQUIRED=CATALOG_SERVICE_URL,MATERIAL_SERVICE_URL,QUALITY_SERVICE_URL
 ```
+
+El orden por calidad (`sortBy=rating|verified|reputation`) exige que Search
+alcance Quality por **HTTPS**: en producción el adaptador rechaza una URL `http`.
+Apuntar `QUALITY_SERVICE_URL` al proxy TLS interno `quality-tls` (con el mismo
+certificado y CA que los proxies de Auth/Material) y cargar la CA interna en
+`QUALITY_TLS_CA_B64`; el entrypoint la expone como `NODE_EXTRA_CA_CERTS`. Search
+no necesita su propia DB. Quality, a su vez, necesita `QUALITY_SEARCH_MATERIAL_URL`
+(por HTTPS, vía `material-tls`) para servir `/api/v1/quality/search/signals`; sin
+esa variable el orden por calidad responde 503.
 
 **Gateway** (orígenes sin `/api/v1`):
 
@@ -271,6 +303,8 @@ AUTH_SERVICE_URL=http://auth-kuberoapp
 CATALOG_SERVICE_URL=http://catalog-kuberoapp
 MATERIAL_SERVICE_URL=http://material-kuberoapp
 SEARCH_SERVICE_URL=http://search-kuberoapp
+QUALITY_SERVICE_URL=http://quality-kuberoapp
+VERIFY_REQUIRED=AUTH_SERVICE_URL,CATALOG_SERVICE_URL,MATERIAL_SERVICE_URL,SEARCH_SERVICE_URL,QUALITY_SERVICE_URL
 ```
 
 Los enlaces del índice Swagger conservan sus valores locales por defecto. Para
@@ -300,6 +334,45 @@ Kubero, mantener solo lectura y configurar Web como no root, UID/GID `101`
 ```bash
 flutter run --dart-define=API_GATEWAY_URL=https://apuntesuct-api.inf.uct.cl/api/v1
 ```
+
+### Actualizar apps existentes, redes internas y HTTPS (#473)
+
+El procedimiento completo está en el
+[runbook #473](../../docs/deploy/473-apps-redes-https.md). Resumen operativo:
+
+- Usar un único tag inmutable `sha-<SHA completo>` en todas las apps y registrar
+  los digests antes de cambiar nada. No mezclar `latest` con tags de release.
+- Actualizar primero `auth`, `catalog`, `material`, `quality`, `search`, `minio`
+  y los proxies TLS; después `gateway`; al final `web`.
+- Mantener públicos solo `web` y `gateway`, ambos con TLS válido. Las apps
+  internas conservan ingress restringido (`127.0.0.1/32`) y responden `403` o
+  `404` desde fuera.
+- Verificar el DNS interno desde los pods y el borde HTTPS desde fuera:
+
+```bash
+node deploy/kubero/verify-public.mjs \
+  --web https://apuntesuct.inf.uct.cl \
+  --gateway https://apuntesuct-api.inf.uct.cl \
+  --expect-material-id <UUID_DEL_MATERIAL_QA_PUBLICADO> \
+  --private https://auth-apuntesuct.inf.uct.cl/api/v1/health \
+  --private https://catalog-apuntesuct.inf.uct.cl/health \
+  --private https://material-apuntesuct.inf.uct.cl/api/v1/health \
+  --private https://search-apuntesuct.inf.uct.cl/api/v1/health \
+  --private https://minio-apuntesuct.inf.uct.cl/minio/health/live
+
+kubectl -n <namespace> exec -i <gateway-pod> -- \
+  node --input-type=module - < deploy/kubero/verify-internal.mjs
+```
+
+`--expect-material-id` es obligatorio: la prueba pública exige que ese material QA
+aparezca en la búsqueda básica y en `sortBy=rating`; un 200 con cero resultados
+falla (Search podría estar omitiendo la llamada a Quality).
+
+Repetir la comprobación interna en pods de `material`, `search` y `quality` para
+cubrir MinIO, los proxies TLS de Quality y el enlace Search → Quality por HTTPS.
+El pod de Search declara `VERIFY_HTTPS_REQUIRED=QUALITY_SERVICE_URL`: si Quality se
+configura con HTTP en producción, el verificador falla (igual que el adaptador).
+No usar `localhost` ni abrir dominios públicos para hacer pasar la verificación.
 
 ### Datos y actualización
 
