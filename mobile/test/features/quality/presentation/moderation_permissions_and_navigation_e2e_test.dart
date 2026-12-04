@@ -49,6 +49,7 @@ void main() {
   const studentId = '77777777-6666-4555-8444-333333333333';
   const uploaderId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
   const pendingMatId = '11111111-2222-4333-8444-555555555555';
+  const rejectedMatId = '12121212-2323-4343-8484-565656565656';
   const publishedMatId = '22222222-3333-4444-8555-666666666666';
   const reportedMatId = '33333333-4444-4555-8666-777777777777';
   const reportId = '44444444-5555-4666-8777-888888888888';
@@ -366,7 +367,7 @@ void main() {
         expect(find.text('Material Confidencial Pendiente'), findsNothing);
         expect(find.text('Acceso restringido'), findsOneWidget);
 
-        // 5) Sesión ADMIN: accede directamente al detalle /moderation/materials/:id
+        // 5) Sesión ADMIN: accede directamente al detalle /moderation/materials/:id y abre "Confirmar aprobación"
         authNotifier.setSession(
           const UserModel(
             id: adminId,
@@ -379,6 +380,41 @@ void main() {
         appRouter.go('/moderation/materials/$pendingMatId');
         await tester.pumpAndSettle();
         expect(find.text('Material Confidencial Pendiente'), findsOneWidget);
+
+        final approveBtn = find.byKey(const Key('moderation_approve_button'));
+        await tester.scrollUntilVisible(
+          approveBtn,
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.tap(approveBtn);
+        await tester.pumpAndSettle();
+        expect(find.text('Confirmar aprobación de material'), findsOneWidget);
+        expect(
+          find.byKey(const Key('moderation_decision_confirm_button')),
+          findsOneWidget,
+        );
+
+        // 6) Cambio de sesión a STUDENT con "Confirmar aprobación" abierto: cierra el diálogo, oculta título y bloquea Confirmar
+        authNotifier.setSession(
+          const UserModel(
+            id: studentId,
+            name: 'Estudiante UCT',
+            email: 'estudiante@uct.cl',
+            role: 'STUDENT',
+            active: true,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Confirmar aprobación de material'), findsNothing);
+        expect(find.text('Material Confidencial Pendiente'), findsNothing);
+        expect(
+          find.byKey(const Key('moderation_decision_confirm_button')),
+          findsNothing,
+        );
+        expect(find.text('Acceso restringido'), findsOneWidget);
+        expect(captured.where((r) => r.method == 'POST'), isEmpty);
       },
     );
 
@@ -543,6 +579,7 @@ void main() {
 
         var pendingItems = [
           queueItemJson(id: pendingMatId, title: 'Material Pendiente Uno'),
+          queueItemJson(id: rejectedMatId, title: 'Material a Rechazar'),
         ];
         var publishedItems = [
           queueItemJson(
@@ -557,6 +594,8 @@ void main() {
 
         var pendingStatus = 'PENDING_REVIEW';
         var pendingRev = 1;
+        var rejectedStatus = 'PENDING_REVIEW';
+        var rejectedRev = 1;
         var publishedStatus = 'PUBLISHED';
         var publishedVerified = false;
         var publishedRev = 2;
@@ -598,6 +637,21 @@ void main() {
             }
             if (options.method == 'GET' &&
                 options.path.endsWith(
+                  '/quality/moderation/materials/$rejectedMatId',
+                )) {
+              return Response(
+                requestOptions: options,
+                statusCode: 200,
+                data: materialDetailJson(
+                  id: rejectedMatId,
+                  title: 'Material a Rechazar',
+                  status: rejectedStatus,
+                  revision: rejectedRev,
+                ),
+              );
+            }
+            if (options.method == 'GET' &&
+                options.path.endsWith(
                   '/quality/moderation/materials/$publishedMatId',
                 )) {
               return Response(
@@ -618,7 +672,9 @@ void main() {
                 )) {
               pendingStatus = 'PUBLISHED';
               pendingRev = 2;
-              pendingItems = [];
+              pendingItems = pendingItems
+                  .where((item) => item['materialId'] != pendingMatId)
+                  .toList();
               publishedItems = [
                 ...publishedItems,
                 queueItemJson(
@@ -647,6 +703,39 @@ void main() {
                   'failure': null,
                   'createdAt': '2026-11-20T11:00:00.000Z',
                   'updatedAt': '2026-11-20T11:00:01.000Z',
+                },
+              );
+            }
+            if (options.method == 'POST' &&
+                options.path.endsWith(
+                  '/quality/moderation/materials/$rejectedMatId/decisions',
+                )) {
+              final body = options.data as Map<String, dynamic>;
+              rejectedStatus = 'REJECTED';
+              rejectedRev = 2;
+              pendingItems = pendingItems
+                  .where((item) => item['materialId'] != rejectedMatId)
+                  .toList();
+              return Response(
+                requestOptions: options,
+                statusCode: 200,
+                data: {
+                  'id': '66666666-3333-4333-8333-111111111111',
+                  'materialId': rejectedMatId,
+                  'actorId': adminId,
+                  'action': 'REJECT',
+                  'reason': body['reason'],
+                  'expectedRevision': 1,
+                  'state': 'APPLIED',
+                  'result': {
+                    'materialId': rejectedMatId,
+                    'status': 'REJECTED',
+                    'verified': false,
+                    'revision': 2,
+                  },
+                  'failure': null,
+                  'createdAt': '2026-11-20T11:02:00.000Z',
+                  'updatedAt': '2026-11-20T11:02:01.000Z',
                 },
               );
             }
@@ -773,9 +862,58 @@ void main() {
         );
         await tester.tap(backBtn1);
         await tester.pumpAndSettle();
+        expect(find.text('Material Pendiente Uno'), findsNothing);
+        expect(find.text('Material a Rechazar'), findsOneWidget);
+
+        // 2) Rechazar material pendiente con motivo obligatorio y comprobar refresco de la cola
+        final rejectCard = find.byType(MaterialSummaryCard).first;
+        await tester.ensureVisible(rejectCard);
+        await tester.tap(rejectCard);
+        await tester.pumpAndSettle();
+        final rejectBtn = find.byKey(const Key('moderation_reject_button'));
+        await tester.scrollUntilVisible(
+          rejectBtn,
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.tap(rejectBtn);
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const Key('moderation_decision_reason_input')),
+          'Contenido ilegible y sin portada.',
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const Key('moderation_decision_confirm_button')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          captured.any(
+            (r) =>
+                r.method == 'POST' &&
+                r.path.endsWith(
+                  '/quality/moderation/materials/$rejectedMatId/decisions',
+                ) &&
+                (r.data as Map<String, dynamic>)['action'] == 'REJECT',
+          ),
+          isTrue,
+        );
+
+        final backBtnReject = find.byKey(
+          const Key('moderation_review_back_button'),
+        );
+        await tester.scrollUntilVisible(
+          backBtnReject,
+          -200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.tap(backBtnReject);
+        await tester.pumpAndSettle();
+        expect(find.text('Material a Rechazar'), findsNothing);
         expect(find.text('Sin materiales pendientes'), findsOneWidget);
 
-        // 2) Cambiar a filtro Publicados, verificar y luego retirar material publicado
+        // 3) Cambiar a filtro Publicados, verificar y comprobar cambio de estado a Verificado antes de retirar
         await tester.tap(find.text('Publicados'));
         await tester.pumpAndSettle();
         final publishedCard = find.byType(MaterialSummaryCard).first;
@@ -795,6 +933,15 @@ void main() {
           find.byKey(const Key('moderation_decision_confirm_button')),
         );
         await tester.pumpAndSettle();
+
+        expect(
+          find.text(
+            'Verificación confirmada: material PUBLICADO y VERIFICADO.',
+          ),
+          findsOneWidget,
+        );
+        expect(find.text('PUBLICADO'), findsOneWidget);
+        expect(find.text('VERIFICADO'), findsOneWidget);
 
         final retireBtn = find.byKey(const Key('moderation_retire_button'));
         await tester.scrollUntilVisible(
@@ -824,7 +971,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('Material Publicado Dos'), findsNothing);
 
-        // 3) Resolver reporte y comprobar refresco del listado
+        // 4) Resolver reporte y comprobar refresco del listado
         await tester.tap(find.text('Reportes'));
         await tester.pumpAndSettle();
         await tester.tap(
@@ -950,11 +1097,17 @@ void main() {
           find.byKey(const Key('moderation_decision_error_banner')),
           findsOneWidget,
         );
+        expect(
+          find.textContaining(
+            'No tienes permisos para ejecutar esta acción sobre el material.',
+          ),
+          findsOneWidget,
+        );
         // El botón sigue habilitado para reintentar o ejecutar otra acción
         final approveAfter403 = tester.widget<FilledButton>(approveBtn);
         expect(approveAfter403.onPressed, isNotNull);
 
-        // 2) Error 409 en segundo intento: muestra conflicto y permite volver a la cola sin quedar atrapado
+        // 2) Error 409 en segundo intento: muestra mensaje de conflicto y permite volver a la cola sin quedar atrapado
         await tester.tap(approveBtn);
         await tester.pumpAndSettle();
         await tester.tap(
@@ -964,6 +1117,12 @@ void main() {
 
         expect(
           find.byKey(const Key('moderation_decision_error_banner')),
+          findsOneWidget,
+        );
+        expect(
+          find.textContaining(
+            'Otro moderador ya resolvió este material o su revisión cambió en el servidor.',
+          ),
           findsOneWidget,
         );
         final backBtn = find.byKey(const Key('moderation_review_back_button'));

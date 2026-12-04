@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../models/user_model.dart';
+import '../../../auth/data/mock_auth_repository.dart';
 import '../../domain/models/moderation_model.dart';
 
-/// Resultado confirmado por el moderador en el diálogo de decisión (#411, #421).
+/// Resultado confirmado por el moderador en el diálogo de decisión (#411, #421, #423).
 class ModerationDecisionConfirmation {
   final ModerationAction action;
   final String? reason;
@@ -10,8 +13,8 @@ class ModerationDecisionConfirmation {
   const ModerationDecisionConfirmation({required this.action, this.reason});
 }
 
-/// Diálogo de confirmación y captura de motivo para decisiones de moderación (#411, #421).
-class ModerationDecisionDialog extends StatefulWidget {
+/// Diálogo de confirmación y captura de motivo para decisiones de moderación (#411, #421, #423).
+class ModerationDecisionDialog extends ConsumerStatefulWidget {
   final ModerationAction action;
   final String materialTitle;
 
@@ -37,13 +40,34 @@ class ModerationDecisionDialog extends StatefulWidget {
   }
 
   @override
-  State<ModerationDecisionDialog> createState() =>
+  ConsumerState<ModerationDecisionDialog> createState() =>
       _ModerationDecisionDialogState();
 }
 
-class _ModerationDecisionDialogState extends State<ModerationDecisionDialog> {
+class _ModerationDecisionDialogState
+    extends ConsumerState<ModerationDecisionDialog> {
   final _reasonController = TextEditingController();
   String? _validationError;
+  bool _autoDismissScheduled = false;
+  bool _hadAuthenticatedModerator = false;
+
+  bool _canModerate(UserModel? user) {
+    if (user == null) return false;
+    final role = user.role.trim().toUpperCase();
+    return role == 'MODERATOR' || role == 'ADMIN';
+  }
+
+  bool _isUnauthorizedSession(AsyncValue<UserModel?> authAsync) {
+    if (authAsync.isLoading) return false;
+    final user = authAsync.value;
+    if (_canModerate(user)) {
+      _hadAuthenticatedModerator = true;
+      return false;
+    }
+    // Bloquea si hay un usuario autenticado sin rol de moderación (ej. STUDENT)
+    // o si había un moderador activo y cerró sesión mientras el diálogo estaba abierto.
+    return user != null || _hadAuthenticatedModerator;
+  }
 
   bool get _requiresReason =>
       widget.action == ModerationAction.reject ||
@@ -67,6 +91,8 @@ class _ModerationDecisionDialogState extends State<ModerationDecisionDialog> {
   }
 
   void _handleConfirm() {
+    if (_isUnauthorizedSession(ref.read(authStateProvider))) return;
+
     final trimmed = _reasonController.text.trim();
     if (_requiresReason && trimmed.isEmpty) {
       setState(() {
@@ -88,6 +114,19 @@ class _ModerationDecisionDialogState extends State<ModerationDecisionDialog> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
+    final authAsync = ref.watch(authStateProvider);
+
+    if (_isUnauthorizedSession(authAsync)) {
+      if (!_autoDismissScheduled) {
+        _autoDismissScheduled = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && Navigator.of(context).canPop()) {
+            Navigator.of(context).pop();
+          }
+        });
+      }
+      return const AlertDialog(content: Text('Acceso restringido'));
+    }
 
     final (
       String dialogTitle,
