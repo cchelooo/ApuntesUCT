@@ -241,6 +241,21 @@ void main() {
                 ),
               );
             }
+            if (options.method == 'GET' &&
+                options.path.endsWith('/quality/moderation/reports')) {
+              return Response(
+                requestOptions: options,
+                statusCode: 200,
+                data: {
+                  'items': [
+                    reportJson(id: reportId, materialId: reportedMatId),
+                  ],
+                  'page': 1,
+                  'pageSize': 20,
+                  'total': 1,
+                },
+              );
+            }
             return Response(
               requestOptions: options,
               statusCode: 200,
@@ -296,7 +311,7 @@ void main() {
           isEmpty,
         );
 
-        // 3) Sesión MODERATOR: accede desde Home y carga cola privada
+        // 3) Sesión MODERATOR: accede desde Home, abre reporte privado y pierde permisos mientras está abierto
         authNotifier.setSession(
           const UserModel(
             id: moderatorId,
@@ -315,7 +330,20 @@ void main() {
 
         expect(find.text('Material Confidencial Pendiente'), findsOneWidget);
 
-        // 4) Cambio de sesión a STUDENT mientras el panel está abierto oculta datos de inmediato
+        // Abre el detalle privado de un reporte como MODERATOR
+        await tester.tap(find.text('Reportes'));
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const Key('moderation_report_card_$reportId')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Detalle de Reporte'), findsOneWidget);
+        expect(
+          find.byKey(const Key('moderation_report_resolve_button')),
+          findsOneWidget,
+        );
+
+        // 4) Cambio de sesión a STUDENT con el detalle de reporte abierto: cierra el modal, oculta datos y bloquea Resolver
         authNotifier.setSession(
           const UserModel(
             id: studentId,
@@ -326,6 +354,15 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
+        expect(find.text('Detalle de Reporte'), findsNothing);
+        expect(
+          find.text('Archivo corrupto reportado por estudiante.'),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const Key('moderation_report_resolve_button')),
+          findsNothing,
+        );
         expect(find.text('Material Confidencial Pendiente'), findsNothing);
         expect(find.text('Acceso restringido'), findsOneWidget);
 
