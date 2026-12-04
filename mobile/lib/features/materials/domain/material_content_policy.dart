@@ -25,11 +25,7 @@ enum ExternalLinkStatus { absent, safe, unsafe }
 
 /// Resultado de validar un enlace externo antes de permitir abrirlo (#405).
 class ExternalLinkValidation {
-  const ExternalLinkValidation._({
-    required this.status,
-    this.uri,
-    this.reason,
-  });
+  const ExternalLinkValidation._({required this.status, this.uri, this.reason});
 
   const ExternalLinkValidation.absent()
     : this._(status: ExternalLinkStatus.absent);
@@ -61,10 +57,7 @@ const Set<String> _blockedPrivateHostsOrTlds = {
   'home.arpa',
 };
 
-const Set<String> _blockedSignedQueryParams = {
-  'awsaccesskeyid',
-  'signature',
-};
+const Set<String> _blockedSignedQueryParams = {'awsaccesskeyid', 'signature'};
 
 const Set<String> _allowedDownloadableMimeTypes = {
   'application/pdf',
@@ -259,7 +252,9 @@ bool _isIpLiteralHost(String host) {
   if (labels.isEmpty) return false;
   // Rechaza IPv4 estándar, decimal entera, octal o hexadecimal (p. ej. 127.0.0.1, 0x7f000001, 0177.0.0.1)
   final numericPattern = RegExp(r'^(?:0x[0-9a-f]+|\d+)$', caseSensitive: false);
-  return labels.every((label) => label.isNotEmpty && numericPattern.hasMatch(label));
+  return labels.every(
+    (label) => label.isNotEmpty && numericPattern.hasMatch(label),
+  );
 }
 
 bool _hasSignedStorageParams(Uri uri) {
@@ -334,22 +329,21 @@ String materialFileErrorMessage(Object error, {bool isVersion = false}) {
         ? 'No se pudo descargar la versión. Intenta nuevamente.'
         : 'No se pudo descargar el material. Intenta nuevamente.';
     return switch (apiError.statusCode) {
-      400 =>
-        'La solicitud del archivo no es válida. Verifica el recurso e intenta nuevamente.',
+      400 => 'La solicitud del archivo no es válida. Verifica el recurso e intenta nuevamente.',
       401 => 'Tu sesión no es válida. Vuelve a iniciar sesión.',
-      403 => isVersion
-          ? 'No tienes permisos para descargar esta versión.'
-          : 'No tienes permisos para descargar este material.',
-      404 => isVersion
-          ? 'Esa versión ya no está disponible.'
-          : 'El archivo ya no está disponible.',
+      403 =>
+        isVersion
+            ? 'No tienes permisos para descargar esta versión.'
+            : 'No tienes permisos para descargar este material.',
+      404 =>
+        isVersion
+            ? 'Esa versión ya no está disponible.'
+            : 'El archivo ya no está disponible.',
       415 =>
         'Este formato de archivo no es compatible con la operación solicitada.',
-      500 =>
-        'Ocurrió un error en el servidor al entregar el archivo. Intenta nuevamente.',
+      500 => 'Ocurrió un error en el servidor al entregar el archivo. Intenta nuevamente.',
       502 || 503 => 'El servicio no está disponible. Intenta nuevamente.',
-      504 =>
-        'El servidor tardó demasiado en responder al descargar el archivo. Intenta nuevamente.',
+      504 => 'El servidor tardó demasiado en responder al descargar el archivo. Intenta nuevamente.',
       _ => sanitizeMaterialErrorMessage(apiError.message, fallback),
     };
   }

@@ -89,10 +89,7 @@ enum SearchSortOption {
   };
 
   /// Direcciones `order` publicadas oficialmente por Search Service en `SearchQueryDto`.
-  static const Set<String> publishedOrderValues = {
-    'asc',
-    'desc',
-  };
+  static const Set<String> publishedOrderValues = {'asc', 'desc'};
 
   /// Lista exclusiva de opciones publicadas por Search Service aptas para mostrarse en la UI.
   static List<SearchSortOption> get publishedOptions =>

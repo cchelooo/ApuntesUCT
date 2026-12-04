@@ -14,7 +14,7 @@ import '../providers/moderation_queue_provider.dart';
 import '../providers/moderation_review_provider.dart';
 import '../widgets/moderation_decision_dialog.dart';
 
-/// Vista de revisión, resolución y verificación de moderación (#410 / #411 / #421).
+/// Vista de revisión, resolución y verificación de moderación (#410 / #411 / #421 / #435).
 class ModerationReviewScreen extends ConsumerStatefulWidget {
   final ModerationMaterialDetail detail;
 
@@ -229,7 +229,6 @@ class _ModerationReviewScreenState
     }
   }
 
-  /// Determina si la resolución en memoria sigue vigente respecto al snapshot recibido.
   bool _isResolvedSnapshotCurrent(
     ModerationMaterialDetail baseDetail,
     AppliedMaterial? resolved,
@@ -284,6 +283,7 @@ class _ModerationReviewScreenState
         centerTitle: true,
         leading: IconButton(
           key: const Key('moderation_review_appbar_back_button'),
+          constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
           icon: const Icon(Icons.arrow_back),
           tooltip: 'Volver a la cola',
           onPressed: () => _goBackToQueue(context),
@@ -345,7 +345,7 @@ class _ModerationReviewScreenState
               key: Key('moderation_review_material_id_${detail.materialId}'),
               style: theme.textTheme.bodySmall?.copyWith(
                 fontFamily: 'monospace',
-                color: colorScheme.outline,
+                color: colorScheme.onSurfaceVariant,
               ),
             ),
             if (detail.reviewId != null) ...[
@@ -354,7 +354,7 @@ class _ModerationReviewScreenState
                 'Ticket de revisión: ${detail.reviewId}',
                 style: theme.textTheme.bodySmall?.copyWith(
                   fontFamily: 'monospace',
-                  color: colorScheme.outline,
+                  color: colorScheme.onSurfaceVariant,
                 ),
               ),
             ],
@@ -380,7 +380,7 @@ class _ModerationReviewScreenState
               Text(
                 'Enviado el ${_formatDate(detail.submittedAt!)}',
                 style: theme.textTheme.bodySmall?.copyWith(
-                  color: colorScheme.outline,
+                  color: colorScheme.onSurfaceVariant,
                 ),
               ),
             ],
@@ -441,10 +441,13 @@ class _ModerationReviewScreenState
               ),
             if (_actionError != null) ...[
               const SizedBox(height: 10),
-              Text(
-                _actionError!,
-                key: const Key('moderation_review_action_error'),
-                style: TextStyle(color: colorScheme.error),
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                  _actionError!,
+                  key: const Key('moderation_review_action_error'),
+                  style: TextStyle(color: colorScheme.error),
+                ),
               ),
             ],
             if (!detail.isExternalLink &&
@@ -486,11 +489,14 @@ class _ModerationReviewScreenState
               ),
             ],
             const SizedBox(height: 16),
-            OutlinedButton.icon(
-              key: const Key('moderation_review_back_button'),
-              onPressed: () => _goBackToQueue(context),
-              icon: const Icon(Icons.arrow_back),
-              label: const Text('Volver a la cola'),
+            ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 48),
+              child: OutlinedButton.icon(
+                key: const Key('moderation_review_back_button'),
+                onPressed: () => _goBackToQueue(context),
+                icon: const Icon(Icons.arrow_back),
+                label: const Text('Volver a la cola'),
+              ),
             ),
           ],
         ),
@@ -500,48 +506,69 @@ class _ModerationReviewScreenState
 
   Widget _buildStatusBadge(BuildContext context, String rawStatus) {
     final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
     final normalized = rawStatus.trim().toUpperCase();
 
-    final (String label, Color bg, Color fg) = switch (normalized) {
+    final (
+      String label,
+      IconData icon,
+      Color bg,
+      Color fg,
+    ) = switch (normalized) {
       'PUBLISHED' => (
         'PUBLICADO',
-        Colors.green.withValues(alpha: 0.16),
-        Colors.green.shade900,
+        Icons.check_circle_outline,
+        colorScheme.primaryContainer,
+        colorScheme.onPrimaryContainer,
       ),
       'REJECTED' => (
         'RECHAZADO',
-        Colors.red.withValues(alpha: 0.16),
-        Colors.red.shade900,
+        Icons.cancel_outlined,
+        colorScheme.errorContainer,
+        colorScheme.onErrorContainer,
       ),
       'RETIRED' => (
         'RETIRADO',
-        Colors.blueGrey.withValues(alpha: 0.16),
-        Colors.blueGrey.shade900,
+        Icons.block_outlined,
+        colorScheme.errorContainer,
+        colorScheme.onErrorContainer,
       ),
       'PENDING_REVIEW' => (
         'EN REVISIÓN',
-        Colors.amber.withValues(alpha: 0.18),
-        Colors.amber.shade900,
+        Icons.schedule_outlined,
+        colorScheme.tertiaryContainer,
+        colorScheme.onTertiaryContainer,
       ),
       _ => (
         normalized,
-        Colors.grey.withValues(alpha: 0.18),
-        Colors.grey.shade800,
+        Icons.info_outline,
+        colorScheme.surfaceContainerHighest,
+        colorScheme.onSurfaceVariant,
       ),
     };
 
-    return Container(
-      key: const Key('moderation_review_status_badge'),
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.circular(6),
-      ),
-      child: Text(
-        label,
-        style: theme.textTheme.labelSmall?.copyWith(
-          color: fg,
-          fontWeight: FontWeight.bold,
+    return Semantics(
+      label: 'Estado de publicación: $label',
+      child: Container(
+        key: const Key('moderation_review_status_badge'),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 14, color: fg),
+            const SizedBox(width: 4),
+            Text(
+              label,
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: fg,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -553,42 +580,46 @@ class _ModerationReviewScreenState
   }) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
+    final label = verified ? 'VERIFICADO' : 'SIN VERIFICAR';
 
-    return Container(
-      key: const Key('moderation_review_verification_badge'),
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      decoration: BoxDecoration(
-        color: verified
-            ? Colors.teal.withValues(alpha: 0.16)
-            : colorScheme.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(6),
-        border: Border.all(
+    return Semantics(
+      label: 'Estado de verificación: $label',
+      child: Container(
+        key: const Key('moderation_review_verification_badge'),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        decoration: BoxDecoration(
           color: verified
-              ? Colors.teal.withValues(alpha: 0.45)
-              : colorScheme.outlineVariant,
-        ),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            verified ? Icons.verified_rounded : Icons.verified_outlined,
-            size: 14,
+              ? colorScheme.secondaryContainer
+              : colorScheme.surfaceContainerHighest,
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(
             color: verified
-                ? Colors.teal.shade900
-                : colorScheme.onSurfaceVariant,
+                ? colorScheme.secondary
+                : colorScheme.outlineVariant,
           ),
-          const SizedBox(width: 4),
-          Text(
-            verified ? 'VERIFICADO' : 'SIN VERIFICAR',
-            style: theme.textTheme.labelSmall?.copyWith(
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              verified ? Icons.verified_rounded : Icons.verified_outlined,
+              size: 14,
               color: verified
-                  ? Colors.teal.shade900
+                  ? colorScheme.onSecondaryContainer
                   : colorScheme.onSurfaceVariant,
-              fontWeight: FontWeight.bold,
             ),
-          ),
-        ],
+            const SizedBox(width: 4),
+            Text(
+              label,
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: verified
+                    ? colorScheme.onSecondaryContainer
+                    : colorScheme.onSurfaceVariant,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -686,79 +717,105 @@ class _ModerationReviewScreenState
             ],
             if (decisionState.errorMessage != null) ...[
               const SizedBox(height: 12),
-              Container(
-                key: const Key('moderation_decision_error_banner'),
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: colorScheme.errorContainer,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Row(
-                  children: [
-                    Icon(
-                      decisionState.isStaleConflict
-                          ? Icons.sync_problem_outlined
-                          : Icons.error_outline,
-                      size: 18,
-                      color: colorScheme.onErrorContainer,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        decisionState.errorMessage!,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: colorScheme.onErrorContainer,
+              Semantics(
+                liveRegion: true,
+                child: Container(
+                  key: const Key('moderation_decision_error_banner'),
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: colorScheme.errorContainer,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(
+                        decisionState.isStaleConflict
+                            ? Icons.sync_problem_outlined
+                            : Icons.error_outline,
+                        size: 18,
+                        color: colorScheme.onErrorContainer,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          decisionState.errorMessage!,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: colorScheme.onErrorContainer,
+                          ),
                         ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ],
             if (showResolvedBanner) ...[
               const SizedBox(height: 12),
-              Container(
-                key: const Key('moderation_decision_success_banner'),
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: Colors.green.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(
-                    color: Colors.green.withValues(alpha: 0.4),
+              Semantics(
+                liveRegion: true,
+                child: Container(
+                  key: const Key('moderation_decision_success_banner'),
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: colorScheme.secondaryContainer,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: colorScheme.secondary),
                   ),
-                ),
-                child: Text(
-                  successBannerText,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: Colors.green.shade900,
-                    fontWeight: FontWeight.w600,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(
+                        Icons.check_circle_outline,
+                        size: 18,
+                        color: colorScheme.onSecondaryContainer,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          successBannerText,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: colorScheme.onSecondaryContainer,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),
             ],
             if (hasPendingOperation && !decisionState.isStaleConflict) ...[
               const SizedBox(height: 14),
-              FilledButton.icon(
-                key: const Key('moderation_check_status_button'),
-                onPressed: isSubmitting
-                    ? null
-                    : () => _handleCheckPendingStatus(detail),
-                icon: isSubmitting
-                    ? const SizedBox.square(
-                        dimension: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.refresh_rounded),
-                label: Text(
-                  isSubmitting ? 'Verificando estado...' : 'Verificar estado',
+              ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 48),
+                child: FilledButton.icon(
+                  key: const Key('moderation_check_status_button'),
+                  onPressed: isSubmitting
+                      ? null
+                      : () => _handleCheckPendingStatus(detail),
+                  icon: isSubmitting
+                      ? const SizedBox.square(
+                          dimension: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.refresh_rounded),
+                  label: Text(
+                    isSubmitting ? 'Verificando estado...' : 'Verificar estado',
+                  ),
                 ),
               ),
             ] else if (detail.isPendingReview &&
                 !decisionState.isStaleConflict) ...[
               const SizedBox(height: 14),
-              Row(
-                children: [
-                  Expanded(
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final textScale = MediaQuery.textScalerOf(context).scale(1);
+                  final stackButtons =
+                      constraints.maxWidth < 340 || textScale > 1.3;
+
+                  final rejectButton = ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 48),
                     child: OutlinedButton.icon(
                       key: const Key('moderation_reject_button'),
                       style: OutlinedButton.styleFrom(
@@ -781,9 +838,10 @@ class _ModerationReviewScreenState
                         isRejectLoading ? 'Rechazando...' : 'Rechazar',
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
+                  );
+
+                  final approveButton = ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 48),
                     child: FilledButton.icon(
                       key: const Key('moderation_approve_button'),
                       onPressed: isSubmitting || !canMutate
@@ -802,8 +860,27 @@ class _ModerationReviewScreenState
                         isApproveLoading ? 'Aprobando...' : 'Aprobar',
                       ),
                     ),
-                  ),
-                ],
+                  );
+
+                  if (stackButtons) {
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        approveButton,
+                        const SizedBox(height: 10),
+                        rejectButton,
+                      ],
+                    );
+                  }
+
+                  return Row(
+                    children: [
+                      Expanded(child: rejectButton),
+                      const SizedBox(width: 12),
+                      Expanded(child: approveButton),
+                    ],
+                  );
+                },
               ),
             ],
           ],
@@ -842,7 +919,7 @@ class _ModerationReviewScreenState
         borderRadius: BorderRadius.circular(12),
         side: BorderSide(
           color: detail.verified
-              ? Colors.teal.withValues(alpha: 0.5)
+              ? colorScheme.secondary
               : colorScheme.outlineVariant,
         ),
       ),
@@ -863,7 +940,7 @@ class _ModerationReviewScreenState
                       : Icons.verified_user_outlined,
                   size: 20,
                   color: detail.verified
-                      ? Colors.teal.shade800
+                      ? colorScheme.secondary
                       : colorScheme.primary,
                 ),
                 const SizedBox(width: 10),
@@ -880,40 +957,45 @@ class _ModerationReviewScreenState
               ],
             ),
             if (detail.canVerify)
-              FilledButton.icon(
-                key: const Key('moderation_verify_button'),
-                onPressed: isSubmitting || !canMutate
-                    ? null
-                    : () => _handleDecision(ModerationAction.verify, detail),
-                icon: isVerifyLoading
-                    ? const SizedBox.square(
-                        dimension: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.verified_outlined, size: 18),
-                label: Text(isVerifyLoading ? 'Verificando...' : 'Verificar'),
-              )
-            else if (detail
-                .canRevokeVerification) // <--- Se cambió 'else' por 'else if'
-              OutlinedButton.icon(
-                key: const Key('moderation_revoke_verification_button'),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: colorScheme.error,
-                  side: BorderSide(color: colorScheme.error),
+              ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 48),
+                child: FilledButton.icon(
+                  key: const Key('moderation_verify_button'),
+                  onPressed: isSubmitting || !canMutate
+                      ? null
+                      : () => _handleDecision(ModerationAction.verify, detail),
+                  icon: isVerifyLoading
+                      ? const SizedBox.square(
+                          dimension: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.verified_outlined, size: 18),
+                  label: Text(isVerifyLoading ? 'Verificando...' : 'Verificar'),
                 ),
-                onPressed: isSubmitting || !canMutate
-                    ? null
-                    : () => _handleDecision(
-                        ModerationAction.revokeVerification,
-                        detail,
-                      ),
-                icon: isRevokeLoading
-                    ? const SizedBox.square(
-                        dimension: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.remove_moderator_outlined, size: 18),
-                label: Text(isRevokeLoading ? 'Revocando...' : 'Revocar'),
+              )
+            else if (detail.canRevokeVerification)
+              ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 48),
+                child: OutlinedButton.icon(
+                  key: const Key('moderation_revoke_verification_button'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: colorScheme.error,
+                    side: BorderSide(color: colorScheme.error),
+                  ),
+                  onPressed: isSubmitting || !canMutate
+                      ? null
+                      : () => _handleDecision(
+                          ModerationAction.revokeVerification,
+                          detail,
+                        ),
+                  icon: isRevokeLoading
+                      ? const SizedBox.square(
+                          dimension: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.remove_moderator_outlined, size: 18),
+                  label: Text(isRevokeLoading ? 'Revocando...' : 'Revocar'),
+                ),
               ),
           ],
         ),
@@ -936,6 +1018,7 @@ class _ModerationReviewScreenState
         child: Padding(
           padding: const EdgeInsets.all(14),
           child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Icon(Icons.gpp_bad_outlined, color: colorScheme.onErrorContainer),
               const SizedBox(width: 10),
@@ -974,6 +1057,7 @@ class _ModerationReviewScreenState
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Icon(Icons.link_rounded, color: colorScheme.primary),
                 const SizedBox(width: 8),
@@ -994,17 +1078,23 @@ class _ModerationReviewScreenState
               spacing: 10,
               runSpacing: 8,
               children: [
-                FilledButton.icon(
-                  key: const Key('moderation_open_link_button'),
-                  onPressed: () => _openExternalLink(validUri),
-                  icon: const Icon(Icons.open_in_new_rounded),
-                  label: const Text('Abrir enlace externo'),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 48),
+                  child: FilledButton.icon(
+                    key: const Key('moderation_open_link_button'),
+                    onPressed: () => _openExternalLink(validUri),
+                    icon: const Icon(Icons.open_in_new_rounded),
+                    label: const Text('Abrir enlace externo'),
+                  ),
                 ),
-                OutlinedButton.icon(
-                  key: const Key('moderation_copy_link_button'),
-                  onPressed: () => _copyExternalLink(validUri),
-                  icon: const Icon(Icons.copy_rounded),
-                  label: const Text('Copiar enlace'),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 48),
+                  child: OutlinedButton.icon(
+                    key: const Key('moderation_copy_link_button'),
+                    onPressed: () => _copyExternalLink(validUri),
+                    icon: const Icon(Icons.copy_rounded),
+                    label: const Text('Copiar enlace'),
+                  ),
                 ),
               ],
             ),
@@ -1060,7 +1150,7 @@ class _ModerationReviewScreenState
                           if (effectiveSize > 0) _formatBytes(effectiveSize),
                         ].join(' · '),
                         style: theme.textTheme.bodySmall?.copyWith(
-                          color: colorScheme.outline,
+                          color: colorScheme.onSurfaceVariant,
                         ),
                       ),
                     ],
@@ -1069,8 +1159,8 @@ class _ModerationReviewScreenState
               ],
             ),
             const SizedBox(height: 14),
-            SizedBox(
-              height: 46,
+            ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 48),
               child: FilledButton.icon(
                 key: const Key('moderation_download_file_button'),
                 onPressed: downloadState.isLoading || _openingFile
@@ -1094,14 +1184,17 @@ class _ModerationReviewScreenState
             ),
             if (hasSavedFile && latestDownload != null) ...[
               const SizedBox(height: 10),
-              OutlinedButton.icon(
-                key: const Key('moderation_open_file_button'),
-                onPressed: _openingFile
-                    ? null
-                    : () => _openDownloadedFile(latestDownload),
-                icon: const Icon(Icons.open_in_new_rounded),
-                label: Text(
-                  _openingFile ? 'Abriendo archivo...' : 'Abrir archivo',
+              ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 48),
+                child: OutlinedButton.icon(
+                  key: const Key('moderation_open_file_button'),
+                  onPressed: _openingFile
+                      ? null
+                      : () => _openDownloadedFile(latestDownload),
+                  icon: const Icon(Icons.open_in_new_rounded),
+                  label: Text(
+                    _openingFile ? 'Abriendo archivo...' : 'Abrir archivo',
+                  ),
                 ),
               ),
             ],
@@ -1155,22 +1248,25 @@ class _ModerationReviewScreenState
                 ),
               ],
             ),
-            OutlinedButton.icon(
-              key: const Key('moderation_retire_button'),
-              style: OutlinedButton.styleFrom(
-                foregroundColor: colorScheme.error,
-                side: BorderSide(color: colorScheme.error),
+            ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 48),
+              child: OutlinedButton.icon(
+                key: const Key('moderation_retire_button'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: colorScheme.error,
+                  side: BorderSide(color: colorScheme.error),
+                ),
+                onPressed: isSubmitting || !canMutate
+                    ? null
+                    : () => _handleDecision(ModerationAction.retire, detail),
+                icon: isRetireLoading
+                    ? const SizedBox.square(
+                        dimension: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.block_outlined, size: 18),
+                label: Text(isRetireLoading ? 'Retirando...' : 'Retirar'),
               ),
-              onPressed: isSubmitting || !canMutate
-                  ? null
-                  : () => _handleDecision(ModerationAction.retire, detail),
-              icon: isRetireLoading
-                  ? const SizedBox.square(
-                      dimension: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.block_outlined, size: 18),
-              label: Text(isRetireLoading ? 'Retirando...' : 'Retirar'),
             ),
           ],
         ),
@@ -1246,7 +1342,7 @@ class _ModerationReviewScreenState
                               Text(
                                 _formatBytes(versions[i].fileSizeBytes!),
                                 style: theme.textTheme.bodySmall?.copyWith(
-                                  color: colorScheme.outline,
+                                  color: colorScheme.onSurfaceVariant,
                                 ),
                               ),
                           ],
@@ -1255,6 +1351,10 @@ class _ModerationReviewScreenState
                       IconButton(
                         key: Key(
                           'moderation_download_version_${versions[i].id}',
+                        ),
+                        constraints: const BoxConstraints(
+                          minWidth: 48,
+                          minHeight: 48,
                         ),
                         tooltip:
                             'Descargar versión ${versions[i].versionNumber}',

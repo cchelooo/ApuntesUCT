@@ -7,7 +7,7 @@ import '../../../auth/data/mock_auth_repository.dart';
 import '../../domain/models/report_model.dart';
 import '../providers/moderation_reports_provider.dart';
 
-/// Detalle y resolución controlada de un reporte en moderación (#422, #423).
+/// Detalle y resolución controlada de un reporte en moderación (#422, #423, #435).
 class ModerationReportDetailSheet extends ConsumerStatefulWidget {
   final Report initialReport;
 
@@ -47,6 +47,13 @@ class _ModerationReportDetailSheetState
   bool _isClosed(Report report) =>
       report.status == ReportStatus.resolved ||
       report.status == ReportStatus.dismissed;
+
+  IconData _statusIcon(ReportStatus status) => switch (status) {
+    ReportStatus.open => Icons.flag_outlined,
+    ReportStatus.inReview => Icons.visibility_outlined,
+    ReportStatus.resolved => Icons.check_circle_outline,
+    ReportStatus.dismissed => Icons.cancel_outlined,
+  };
 
   Future<void> _submitStatus(Report report, ReportStatus targetStatus) async {
     final user = ref.read(authStateProvider).value;
@@ -139,21 +146,25 @@ class _ModerationReportDetailSheetState
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Row(
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  Expanded(
-                    child: Text(
-                      'Detalle de Reporte',
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.bold,
-                      ),
+                  Text(
+                    'Detalle de Reporte',
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.bold,
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  Chip(
-                    key: const Key('moderation_report_detail_status'),
-                    label: Text(report.status.label),
+                  Semantics(
+                    label: 'Estado del reporte: ${report.status.label}',
+                    child: Chip(
+                      key: const Key('moderation_report_detail_status'),
+                      avatar: Icon(_statusIcon(report.status), size: 16),
+                      label: Text(report.status.label),
+                    ),
                   ),
                 ],
               ),
@@ -162,18 +173,21 @@ class _ModerationReportDetailSheetState
                 'Reporte ID: ${report.id}',
                 style: theme.textTheme.labelSmall?.copyWith(
                   fontFamily: 'monospace',
-                  color: colorScheme.outline,
+                  color: colorScheme.onSurfaceVariant,
                 ),
               ),
               const SizedBox(height: 4),
-              Row(
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  Expanded(
-                    child: Text(
-                      'Material ID: ${report.materialId}',
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        fontFamily: 'monospace',
-                      ),
+                  Text(
+                    'Material ID: ${report.materialId}',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      fontFamily: 'monospace',
+                      color: colorScheme.onSurfaceVariant,
                     ),
                   ),
                   TextButton.icon(
@@ -204,56 +218,75 @@ class _ModerationReportDetailSheetState
               ],
               const SizedBox(height: 16),
               if (resolutionState.errorMessage != null) ...[
-                Container(
-                  key: const Key('moderation_report_error_banner'),
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: colorScheme.errorContainer,
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        resolutionState.errorMessage!,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: colorScheme.onErrorContainer,
-                        ),
-                      ),
-                      if (resolutionState.hasStaleState) ...[
-                        const SizedBox(height: 8),
-                        Wrap(
-                          spacing: 8,
+                Semantics(
+                  liveRegion: true,
+                  child: Container(
+                    key: const Key('moderation_report_error_banner'),
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: colorScheme.errorContainer,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            OutlinedButton.icon(
-                              key: const Key('moderation_report_reload_button'),
-                              onPressed: isReloading
-                                  ? null
-                                  : () => ref
-                                        .read(
-                                          moderationReportResolutionProvider(
-                                            report.id,
-                                          ).notifier,
-                                        )
-                                        .reloadReport(report.id),
-                              icon: const Icon(Icons.refresh, size: 16),
-                              label: Text(
-                                isReloading
-                                    ? 'Recargando...'
-                                    : 'Reintentar recarga',
-                              ),
+                            Icon(
+                              Icons.error_outline,
+                              size: 18,
+                              color: colorScheme.onErrorContainer,
                             ),
-                            TextButton(
-                              key: const Key(
-                                'moderation_report_close_stale_button',
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                resolutionState.errorMessage!,
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: colorScheme.onErrorContainer,
+                                ),
                               ),
-                              onPressed: () => Navigator.of(context).pop(),
-                              child: const Text('Cerrar detalle'),
                             ),
                           ],
                         ),
+                        if (resolutionState.hasStaleState) ...[
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              OutlinedButton.icon(
+                                key: const Key(
+                                  'moderation_report_reload_button',
+                                ),
+                                onPressed: isReloading
+                                    ? null
+                                    : () => ref
+                                          .read(
+                                            moderationReportResolutionProvider(
+                                              report.id,
+                                            ).notifier,
+                                          )
+                                          .reloadReport(report.id),
+                                icon: const Icon(Icons.refresh, size: 16),
+                                label: Text(
+                                  isReloading
+                                      ? 'Recargando...'
+                                      : 'Reintentar recarga',
+                                ),
+                              ),
+                              TextButton(
+                                key: const Key(
+                                  'moderation_report_close_stale_button',
+                                ),
+                                onPressed: () => Navigator.of(context).pop(),
+                                child: const Text('Cerrar detalle'),
+                              ),
+                            ],
+                          ),
+                        ],
                       ],
-                    ],
+                    ),
                   ),
                 ),
                 const SizedBox(height: 12),
@@ -269,11 +302,23 @@ class _ModerationReportDetailSheetState
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        'Reporte cerrado (${report.status.label})',
-                        style: theme.textTheme.labelLarge?.copyWith(
-                          fontWeight: FontWeight.bold,
-                        ),
+                      Row(
+                        children: [
+                          Icon(
+                            _statusIcon(report.status),
+                            size: 18,
+                            color: colorScheme.primary,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'Reporte cerrado (${report.status.label})',
+                              style: theme.textTheme.labelLarge?.copyWith(
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                       if (report.resolutionNote != null &&
                           report.resolutionNote!.trim().isNotEmpty) ...[

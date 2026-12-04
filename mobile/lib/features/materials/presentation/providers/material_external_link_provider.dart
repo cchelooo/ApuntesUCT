@@ -5,5 +5,6 @@ import 'package:url_launcher/url_launcher.dart';
 typedef MaterialExternalLinkOpener = Future<bool> Function(Uri uri);
 
 final materialExternalLinkOpenerProvider = Provider<MaterialExternalLinkOpener>(
-  (_) => (uri) => launchUrl(uri, mode: LaunchMode.externalApplication),
+  (_) =>
+      (uri) => launchUrl(uri, mode: LaunchMode.externalApplication),
 );

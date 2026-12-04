@@ -58,10 +58,7 @@ class MaterialSearchController extends Notifier<MaterialSearchState> {
       );
     }
     await search(
-      state.query.copyWith(
-        sortBy: option.sortBy,
-        order: option.order,
-      ),
+      state.query.copyWith(sortBy: option.sortBy, order: option.order),
     );
   }
 

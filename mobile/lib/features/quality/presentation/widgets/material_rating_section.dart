@@ -7,13 +7,7 @@ import '../../../auth/data/mock_auth_repository.dart' show authStateProvider;
 import '../../../materials/presentation/widgets/material_rating_control.dart';
 import '../providers/material_rating_provider.dart';
 
-/// Sección conectada de calificación propia en el detalle del material (Issue #415 - S3-M28).
-///
-/// - Conecta [MaterialRatingControl] con [materialRatingProvider] y Quality Service vía Gateway.
-/// - Respeta elegibilidad (sesión activa, no ser el autor, material publicado), escala 1..5
-///   y actualización sobre la calificación propia confirmada.
-/// - Evita envíos simultáneos y permite reintentar ante fallos sin confirmar rechazos.
-/// - Tolera árboles aislados sin `ProviderScope` sin lanzar excepciones.
+/// Sección conectada de calificación propia en el detalle del material (Issue #415, #435).
 class MaterialRatingSection extends StatelessWidget {
   const MaterialRatingSection({
     super.key,
@@ -122,7 +116,6 @@ class _ConnectedMaterialRatingSectionState
 
   @override
   Widget build(BuildContext context) {
-    // Al iniciar sesión o cambiar de cuenta en el detalle, recarga automáticamente la calificación propia.
     ref.listen<int>(sessionRevisionProvider, (previous, next) {
       _scheduleLoadIfEligible();
     });
@@ -139,8 +132,7 @@ class _ConnectedMaterialRatingSectionState
 
     final activeUserId = state.activeUserId;
     final isAuthenticated = activeUserId != null;
-    final isAuthor =
-        _isAuthor(activeUserId) || state.isSelfRatingForbidden;
+    final isAuthor = _isAuthor(activeUserId) || state.isSelfRatingForbidden;
     final canInteract =
         widget.isPublished &&
         isAuthenticated &&
@@ -162,21 +154,35 @@ class _ConnectedMaterialRatingSectionState
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                Icon(Icons.star_rounded, size: 20, color: colorScheme.primary),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'Tu calificación',
-                    style: theme.textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w600,
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.star_rounded,
+                      size: 20,
+                      color: colorScheme.primary,
                     ),
-                  ),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        'Tu calificación',
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
                 if (state.confirmedScore != null)
                   Container(
-                    key: ValueKey('rating-confirmed-badge-${widget.materialId}'),
+                    key: ValueKey(
+                      'rating-confirmed-badge-${widget.materialId}',
+                    ),
                     padding: const EdgeInsets.symmetric(
                       horizontal: 8,
                       vertical: 3,
@@ -243,45 +249,61 @@ class _ConnectedMaterialRatingSectionState
             ],
             if (state.hasError) ...[
               const SizedBox(height: 10),
-              Container(
-                key: ValueKey('rating-error-banner-${widget.materialId}'),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 8,
-                ),
-                decoration: BoxDecoration(
-                  color: colorScheme.errorContainer,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    Icon(
-                      Icons.error_outline,
-                      size: 18,
-                      color: colorScheme.onErrorContainer,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        state.errorMessage!,
-                        style: TextStyle(
-                          color: colorScheme.onErrorContainer,
-                          fontSize: 12.5,
-                        ),
-                      ),
-                    ),
-                    if (state.canRetry)
-                      TextButton(
-                        key: ValueKey('rating-retry-${widget.materialId}'),
-                        onPressed: state.isSubmitting
-                            ? null
-                            : () => notifier.retry(
-                                uploaderId: widget.uploaderId,
+              Semantics(
+                liveRegion: true,
+                child: Container(
+                  key: ValueKey('rating-error-banner-${widget.materialId}'),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 8,
+                  ),
+                  decoration: BoxDecoration(
+                    color: colorScheme.errorContainer,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Icon(
+                            Icons.error_outline,
+                            size: 18,
+                            color: colorScheme.onErrorContainer,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              state.errorMessage!,
+                              style: TextStyle(
+                                color: colorScheme.onErrorContainer,
+                                fontSize: 12.5,
                               ),
-                        child: const Text('Reintentar'),
+                            ),
+                          ),
+                        ],
                       ),
-                  ],
+                      if (state.canRetry)
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: TextButton(
+                            key: ValueKey('rating-retry-${widget.materialId}'),
+                            onPressed: state.isSubmitting
+                                ? null
+                                : () => notifier.retry(
+                                    uploaderId: widget.uploaderId,
+                                  ),
+                            child: Text(
+                              'Reintentar',
+                              style: TextStyle(
+                                color: colorScheme.onErrorContainer,
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
               ),
             ],

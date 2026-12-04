@@ -429,7 +429,8 @@ class MaterialRatingNotifier extends Notifier<MaterialRatingState> {
     if (!isValidQualityMaterialUuid(materialId)) {
       state = state.copyWith(
         isSubmitting: false,
-        errorMessage: 'El identificador del material no es válido para calificar.',
+        errorMessage:
+            'El identificador del material no es válido para calificar.',
         statusCode: 400,
         errorCode: 'VALIDATION_ERROR',
         clearFailedScore: true,

@@ -188,16 +188,14 @@ class DioMaterialRepository implements MaterialRepository {
     final bytes = response.data ?? <int>[];
     if (bytes.isEmpty) {
       throw ApiException(
-        message:
-            'El archivo descargado está vacío o dañado. Intenta descargarlo nuevamente.',
+        message: 'El archivo descargado está vacío o dañado. Intenta descargarlo nuevamente.',
       );
     }
-    final normalizedMime =
-        (response.headers.value('content-type') ?? '')
-            .split(';')
-            .first
-            .trim()
-            .toLowerCase();
+    final normalizedMime = (response.headers.value('content-type') ?? '')
+        .split(';')
+        .first
+        .trim()
+        .toLowerCase();
     return MaterialDownload(
       bytes: bytes,
       fileName: _extractFilename(
@@ -219,7 +217,9 @@ class DioMaterialRepository implements MaterialRepository {
   }) => _guard('previsualización', () async {
     final normalizedId = materialId.trim();
     if (normalizedId.isEmpty) {
-      throw ArgumentError('El identificador del material no puede estar vacío.');
+      throw ArgumentError(
+        'El identificador del material no puede estar vacío.',
+      );
     }
     final path = admin
         ? '/materials/admin/${Uri.encodeComponent(normalizedId)}/preview'
@@ -227,8 +227,7 @@ class DioMaterialRepository implements MaterialRepository {
     final normalizedVersion = versionId?.trim();
     final response = await _apiClient.dio.get<List<int>>(
       path,
-      queryParameters:
-          (normalizedVersion == null || normalizedVersion.isEmpty)
+      queryParameters: (normalizedVersion == null || normalizedVersion.isEmpty)
           ? null
           : {'versionId': normalizedVersion},
       options: Options(responseType: ResponseType.bytes),
