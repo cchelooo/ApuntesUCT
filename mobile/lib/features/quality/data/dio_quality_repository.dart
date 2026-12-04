@@ -106,6 +106,28 @@ class DioQualityRepository implements QualityRepository {
   }
 
   @override
+  Future<double?> getAuthorReputationScore(
+    String authorId, {
+    CancelToken? cancelToken,
+  }) async {
+    _validateUuid(authorId, 'authorId');
+    try {
+      final response = await _apiClient.dio.get<dynamic>(
+        '/quality/users/$authorId/reputation',
+        cancelToken: cancelToken,
+      );
+      final payload = QualityJson.object(response.data);
+      if (QualityJson.requiredUuid(payload, 'authorId').toLowerCase() !=
+          authorId.toLowerCase()) {
+        throw const FormatException('La reputación corresponde a otro autor.');
+      }
+      return QualityJson.requiredNumber(payload, 'score', min: 0, max: 100);
+    } on DioException catch (e) {
+      _handleError(e);
+    }
+  }
+
+  @override
   Future<Rating?> getMyRating(
     String materialId, {
     CancelToken? cancelToken,

@@ -8,6 +8,7 @@ import 'package:apuntesuct_mobile/core/session/session_controller.dart';
 import 'package:apuntesuct_mobile/core/session/session_storage.dart';
 import 'package:apuntesuct_mobile/features/materials/domain/models/material_detail.dart';
 import 'package:apuntesuct_mobile/features/materials/domain/models/material_summary.dart';
+import 'package:apuntesuct_mobile/features/materials/presentation/screens/material_detail_route.dart';
 import 'package:apuntesuct_mobile/features/materials/presentation/screens/material_detail_screen.dart';
 import 'package:apuntesuct_mobile/features/materials/presentation/widgets/material_rating_control.dart';
 import 'package:apuntesuct_mobile/features/quality/presentation/providers/material_rating_provider.dart';
@@ -116,6 +117,87 @@ void main() {
     });
     return container;
   }
+
+  testWidgets(
+    'Issue #416: el detalle muestra indicadores confirmados por Quality',
+    (tester) async {
+      const summaryPath =
+          '/api/v1/quality/materials/$materialUuid/ratings/summary';
+      const ratingPath = '/api/v1/quality/materials/$materialUuid/ratings/me';
+      const reputationPath = '/api/v1/quality/users/$authorUuid/reputation';
+      var rated = false;
+      final adapter = _RatingGatewayAdapter();
+      adapter.handler = (options) async {
+        expect(options.uri.origin, 'https://gateway.example.test');
+        final path = options.uri.path;
+        if (path == '/api/v1/materials/$materialUuid') {
+          return adapter.jsonResponse({
+            'id': materialUuid,
+            'title': 'Material con indicadores',
+            'status': 'PUBLISHED',
+            'materialType': 'LINK',
+            'uploaderId': authorUuid,
+            'subjectId': '55555555-5555-4555-8555-555555555555',
+            'academicYear': 2026,
+            'createdAt': '2026-12-01T15:00:00.000Z',
+            'currentVersion': null,
+            'rating': 1,
+          }, 200);
+        }
+        if (path == summaryPath) {
+          return adapter.jsonResponse({
+            'materialId': materialUuid,
+            'count': rated ? 2 : 0,
+            'average': rated ? 3.75 : null,
+          }, 200);
+        }
+        if (path == reputationPath) {
+          if (!rated) {
+            return adapter.jsonResponse({'message': 'No disponible'}, 503);
+          }
+          return adapter.jsonResponse({
+            'authorId': authorUuid,
+            'score': 73.25,
+          }, 200);
+        }
+        if (options.method == 'PUT' && path == ratingPath) {
+          rated = true;
+          return adapter.jsonResponse(ratingJson(score: 5), 201);
+        }
+        return adapter.jsonResponse({'message': 'No encontrado'}, 404);
+      };
+
+      final container = await createContainer(adapter);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(
+            home: MaterialDetailRoute(materialId: materialUuid),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Aún sin calificaciones'), findsOneWidget);
+      expect(find.textContaining('Reputación del autor'), findsNothing);
+
+      final star = find.byTooltip('5 estrellas');
+      await tester.ensureVisible(star);
+      await tester.tap(star);
+      await tester.pumpAndSettle();
+      expect(find.text('3.75 de 5 · 2 calificaciones'), findsOneWidget);
+      expect(find.text('Reputación del autor: 73.25 de 100'), findsOneWidget);
+      expect(
+        adapter.requests.where((request) => request.uri.path == summaryPath),
+        hasLength(2),
+      );
+      expect(
+        adapter.requests.where((request) => request.uri.path == reputationPath),
+        hasLength(2),
+      );
+
+      await container.read(sessionControllerProvider).clear();
+    },
+  );
 
   group('Issue #415: Provider de calificación propia vía Gateway (S3-M28)', () {
     test(

@@ -25,6 +25,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 class MaterialDetailScreen extends StatelessWidget {
   final MaterialDetail? _detail;
   final String? _explicitId;
+  final Widget? qualityIndicators;
 
   /// Seam para tests: reemplaza el selector nativo de la hoja de subida
   /// sin usar MethodChannels.
@@ -34,6 +35,7 @@ class MaterialDetailScreen extends StatelessWidget {
     super.key,
     required MaterialDetail detail,
     this.versionPickFile,
+    this.qualityIndicators,
   }) : _detail = detail, // ignore: prefer_initializing_formals
        _explicitId = null;
 
@@ -42,6 +44,7 @@ class MaterialDetailScreen extends StatelessWidget {
     required String materialId,
     MaterialSummary? initialSummary,
     this.versionPickFile,
+    this.qualityIndicators,
   }) : _explicitId = materialId,
        _detail = initialSummary != null
            ? MaterialDetail(summary: initialSummary)
@@ -337,14 +340,6 @@ class MaterialDetailScreen extends StatelessWidget {
                     ),
                   ),
                   Expanded(
-                    child: _buildStatColumn(
-                      'Calificación',
-                      summary.rating.toStringAsFixed(1),
-                      Icons.star,
-                      Colors.amber.shade700,
-                    ),
-                  ),
-                  Expanded(
                     child: isLink
                         ? _buildStatColumn(
                             'Recurso',
@@ -377,6 +372,10 @@ class MaterialDetailScreen extends StatelessWidget {
             const SizedBox(height: 12),
           ],
           if (summary.isPublished) ...[
+            if (qualityIndicators case final indicators?) ...[
+              indicators,
+              const SizedBox(height: 16),
+            ],
             MaterialRatingSection(
               materialId: materialId,
               uploaderId: summary.uploaderId,
@@ -522,10 +521,7 @@ class MaterialDetailScreen extends StatelessWidget {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Icon(
-              Icons.description_outlined,
-              color: colorScheme.primary,
-            ),
+            Icon(Icons.description_outlined, color: colorScheme.primary),
             const SizedBox(width: 12),
             Expanded(
               child: Column(

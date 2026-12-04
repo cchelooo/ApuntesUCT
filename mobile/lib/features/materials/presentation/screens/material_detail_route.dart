@@ -1,3 +1,4 @@
+import 'package:apuntesuct_mobile/features/quality/presentation/widgets/material_quality_indicators.dart';
 import 'package:apuntesuct_mobile/core/widgets/empty_state.dart';
 import 'package:apuntesuct_mobile/core/errors/api_exception.dart';
 import 'package:apuntesuct_mobile/core/widgets/error_state.dart';
@@ -112,6 +113,10 @@ class MaterialDetailRoute extends ConsumerWidget {
         return MaterialDetailScreen(
           detail: detail,
           versionPickFile: versionPickFile,
+          qualityIndicators: MaterialQualityIndicators(
+            materialId: materialId,
+            authorId: detail.summary.uploaderId,
+          ),
         );
       },
     );

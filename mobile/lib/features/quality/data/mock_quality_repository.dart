@@ -110,6 +110,14 @@ class MockQualityRepository implements QualityRepository {
   }
 
   @override
+  Future<double?> getAuthorReputationScore(
+    String authorId, {
+    CancelToken? cancelToken,
+  }) async {
+    return null;
+  }
+
+  @override
   Future<Rating?> getMyRating(
     String materialId, {
     CancelToken? cancelToken,

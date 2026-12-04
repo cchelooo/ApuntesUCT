@@ -9,6 +9,7 @@ import '../../../auth/data/mock_auth_repository.dart' show authStateProvider;
 import '../../domain/models/quality_error.dart';
 import '../../domain/models/rating_model.dart';
 import 'favorites_provider.dart' show readActiveQualityUserId;
+import 'material_quality_indicators_provider.dart';
 import 'quality_repository_provider.dart';
 
 final _qualityUuidRegex = RegExp(
@@ -429,7 +430,8 @@ class MaterialRatingNotifier extends Notifier<MaterialRatingState> {
     if (!isValidQualityMaterialUuid(materialId)) {
       state = state.copyWith(
         isSubmitting: false,
-        errorMessage: 'El identificador del material no es válido para calificar.',
+        errorMessage:
+            'El identificador del material no es válido para calificar.',
         statusCode: 400,
         errorCode: 'VALIDATION_ERROR',
         clearFailedScore: true,
@@ -479,6 +481,12 @@ class MaterialRatingNotifier extends Notifier<MaterialRatingState> {
           ref.read(sessionRevisionProvider) != revision ||
           readActiveQualityUserId(ref) != userId) {
         return false;
+      }
+
+      ref.invalidate(materialRatingSummaryProvider(materialId));
+      final authorId = uploaderId?.trim();
+      if (authorId != null && authorId.isNotEmpty) {
+        ref.invalidate(authorReputationScoreProvider(authorId));
       }
 
       final wasUpdate = previousRating != null;
