@@ -7,7 +7,6 @@ del 02-12. La línea ideal de INT2 termina el 02-12 y la de INT4, el 03-12.
 
 El corte del **30-11-2026** usa las horas consultadas en GitHub Projects #2 el
 **01-12-2026** (`America/Santiago`). Se conservaron los cortes anteriores.
-El gráfico de Yaninna mantiene la distribución retrospectiva de `series.csv`.
 
 ## Equipos
 
