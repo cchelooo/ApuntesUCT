@@ -35,9 +35,7 @@ class _MaterialExternalLinkSectionState
     final recheck = validateMaterialExternalLink(uri.toString());
     if (!recheck.isSafe || recheck.uri == null) {
       setState(() {
-        _openError =
-            recheck.reason ??
-            'Este enlace no cumple las reglas de seguridad y no se puede abrir.';
+        _openError = recheck.reason ?? 'Este enlace no cumple las reglas de seguridad y no se puede abrir.';
       });
       return;
     }
@@ -55,8 +53,7 @@ class _MaterialExternalLinkSectionState
       } catch (_) {
         // Árbol aislado sin ProviderScope: evita cierres inesperados.
         setState(() {
-          _openError =
-              'No fue posible abrir el enlace externo en este momento. Puedes copiar la dirección.';
+          _openError = 'No fue posible abrir el enlace externo en este momento. Puedes copiar la dirección.';
         });
         return;
       }
@@ -65,15 +62,13 @@ class _MaterialExternalLinkSectionState
       if (!mounted) return;
       if (!launched) {
         setState(() {
-          _openError =
-              'No se encontró un navegador compatible para abrir este enlace. Puedes copiar la dirección y abrirla manualmente.';
+          _openError = 'No se encontró un navegador compatible para abrir este enlace. Puedes copiar la dirección y abrirla manualmente.';
         });
       }
     } catch (_) {
       if (!mounted) return;
       setState(() {
-        _openError =
-            'Ocurrió un error al intentar abrir el enlace externo. Puedes intentarlo nuevamente o copiar la dirección.';
+        _openError = 'Ocurrió un error al intentar abrir el enlace externo. Puedes intentarlo nuevamente o copiar la dirección.';
       });
     } finally {
       if (mounted) {
@@ -123,10 +118,7 @@ class _MaterialExternalLinkSectionState
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(
-                Icons.link_off_rounded,
-                color: colorScheme.onSurfaceVariant,
-              ),
+              Icon(Icons.link_off_rounded, color: colorScheme.onSurfaceVariant),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
@@ -159,18 +151,13 @@ class _MaterialExternalLinkSectionState
         key: ValueKey('external-link-blocked-${widget.materialId}'),
         elevation: 0,
         color: colorScheme.errorContainer,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-        ),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         child: Padding(
           padding: const EdgeInsets.all(14),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(
-                Icons.gpp_bad_outlined,
-                color: colorScheme.onErrorContainer,
-              ),
+              Icon(Icons.gpp_bad_outlined, color: colorScheme.onErrorContainer),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
@@ -185,8 +172,7 @@ class _MaterialExternalLinkSectionState
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      validation.reason ??
-                          'Este enlace no usa un esquema permitido y no se abrirá.',
+                      validation.reason ?? 'Este enlace no usa un esquema permitido y no se abrirá.',
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: colorScheme.onErrorContainer,
                       ),
@@ -267,43 +253,49 @@ class _MaterialExternalLinkSectionState
               ),
             ),
             const SizedBox(height: 12),
-            if (widget.isPrimaryLink)
-              SizedBox(
-                height: 48,
-                child: FilledButton.icon(
-                  key: ValueKey('open-external-link-${widget.materialId}'),
-                  onPressed: _opening ? null : () => _openExternalLink(uri),
-                  icon: _opening
-                      ? const SizedBox.square(
-                          dimension: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.open_in_new_rounded),
-                  label: Text(
-                    _opening ? 'Abriendo enlace...' : 'Abrir enlace externo',
-                  ),
-                ),
-              )
-            else
-              OutlinedButton.icon(
-                key: ValueKey('open-external-link-${widget.materialId}'),
-                onPressed: _opening ? null : () => _openExternalLink(uri),
-                icon: _opening
-                    ? const SizedBox.square(
-                        dimension: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.open_in_new_rounded),
-                label: Text(
-                  _opening ? 'Abriendo enlace...' : 'Abrir enlace externo',
-                ),
-              ),
+            ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 48),
+              child: widget.isPrimaryLink
+                  ? FilledButton.icon(
+                      key: ValueKey('open-external-link-${widget.materialId}'),
+                      onPressed: _opening ? null : () => _openExternalLink(uri),
+                      icon: _opening
+                          ? const SizedBox.square(
+                              dimension: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.open_in_new_rounded),
+                      label: Text(
+                        _opening
+                            ? 'Abriendo enlace...'
+                            : 'Abrir enlace externo',
+                      ),
+                    )
+                  : OutlinedButton.icon(
+                      key: ValueKey('open-external-link-${widget.materialId}'),
+                      onPressed: _opening ? null : () => _openExternalLink(uri),
+                      icon: _opening
+                          ? const SizedBox.square(
+                              dimension: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.open_in_new_rounded),
+                      label: Text(
+                        _opening
+                            ? 'Abriendo enlace...'
+                            : 'Abrir enlace externo',
+                      ),
+                    ),
+            ),
             const SizedBox(height: 8),
-            TextButton.icon(
-              key: ValueKey('copy-external-link-${widget.materialId}'),
-              onPressed: () => _copyExternalLink(uri),
-              icon: const Icon(Icons.copy_rounded, size: 18),
-              label: const Text('Copiar enlace'),
+            ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 48),
+              child: TextButton.icon(
+                key: ValueKey('copy-external-link-${widget.materialId}'),
+                onPressed: () => _copyExternalLink(uri),
+                icon: const Icon(Icons.copy_rounded, size: 18),
+                label: const Text('Copiar enlace'),
+              ),
             ),
             if (_openError != null) ...[
               const SizedBox(height: 8),

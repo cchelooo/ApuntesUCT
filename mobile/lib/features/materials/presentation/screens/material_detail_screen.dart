@@ -330,6 +330,7 @@ class MaterialDetailScreen extends StatelessWidget {
                 children: [
                   Expanded(
                     child: _buildStatColumn(
+                      context,
                       'Descargas',
                       '${summary.downloadCount}',
                       Icons.download,
@@ -338,6 +339,7 @@ class MaterialDetailScreen extends StatelessWidget {
                   ),
                   Expanded(
                     child: _buildStatColumn(
+                      context,
                       'Calificación',
                       summary.rating.toStringAsFixed(1),
                       Icons.star,
@@ -347,12 +349,14 @@ class MaterialDetailScreen extends StatelessWidget {
                   Expanded(
                     child: isLink
                         ? _buildStatColumn(
+                            context,
                             'Recurso',
                             'Enlace',
                             Icons.link_rounded,
                             colorScheme.secondary,
                           )
                         : _buildStatColumn(
+                            context,
                             'Tamaño',
                             _formatBytes(
                               currentVersion?.fileSizeBytes ??
@@ -394,9 +398,11 @@ class MaterialDetailScreen extends StatelessWidget {
           ],
           if (summary.canDownload) ...[
             if (contentKind == MaterialContentKind.pdfPreviewable) ...[
-              SizedBox(
-                width: double.infinity,
-                height: 48,
+              ConstrainedBox(
+                constraints: const BoxConstraints(
+                  minWidth: double.infinity,
+                  minHeight: 48,
+                ),
                 child: OutlinedButton.icon(
                   key: ValueKey('preview-pdf-detail-$materialId'),
                   onPressed: () => Navigator.of(context).push(
@@ -522,10 +528,7 @@ class MaterialDetailScreen extends StatelessWidget {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Icon(
-              Icons.description_outlined,
-              color: colorScheme.primary,
-            ),
+            Icon(Icons.description_outlined, color: colorScheme.primary),
             const SizedBox(width: 12),
             Expanded(
               child: Column(
@@ -554,30 +557,28 @@ class MaterialDetailScreen extends StatelessWidget {
   }
 
   Widget _buildStatColumn(
+    BuildContext context,
     String label,
     String value,
     IconData icon,
     Color iconColor,
   ) {
+    final colorScheme = Theme.of(context).colorScheme;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
         Icon(icon, color: iconColor, size: 20),
         const SizedBox(height: 4),
-        FittedBox(
-          fit: BoxFit.scaleDown,
-          child: Text(
-            value,
-            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
-          ),
+        Text(
+          value,
+          textAlign: TextAlign.center,
+          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
         ),
         const SizedBox(height: 2),
-        FittedBox(
-          fit: BoxFit.scaleDown,
-          child: Text(
-            label,
-            style: const TextStyle(fontSize: 11, color: Colors.grey),
-          ),
+        Text(
+          label,
+          textAlign: TextAlign.center,
+          style: TextStyle(fontSize: 11, color: colorScheme.onSurfaceVariant),
         ),
       ],
     );

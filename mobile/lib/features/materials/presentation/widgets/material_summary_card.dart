@@ -67,12 +67,16 @@ class MaterialSummaryCard extends StatelessWidget {
                             material.materialType.isEmpty
                                 ? 'SIN TIPO'
                                 : material.materialType.toUpperCase(),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                           ),
                           visualDensity: VisualDensity.compact,
                         ),
                         Chip(
                           label: Text(
                             material.academicYear?.toString() ?? 'Sin año',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                           ),
                           visualDensity: VisualDensity.compact,
                         ),
@@ -92,7 +96,6 @@ class MaterialSummaryCard extends StatelessWidget {
               const SizedBox(height: 6),
               MaterialPublicationBadges(material: material),
               const SizedBox(height: 8),
-              // Cuerpo: Ícono y Detalles del Contrato
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -123,7 +126,6 @@ class MaterialSummaryCard extends StatelessWidget {
                           overflow: TextOverflow.ellipsis,
                         ),
                         const SizedBox(height: 2),
-                        // Mostrar asignatura y carrera solo si están disponibles y no son genéricas vacías
                         if ((material.subjectName.isNotEmpty &&
                                 material.subjectName != 'General') ||
                             (material.careerName.isNotEmpty &&
@@ -138,7 +140,7 @@ class MaterialSummaryCard extends StatelessWidget {
                                 material.careerName,
                             ].join(' • '),
                             style: theme.textTheme.bodySmall?.copyWith(
-                              color: colorScheme.outline,
+                              color: colorScheme.onSurfaceVariant,
                             ),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
@@ -153,7 +155,7 @@ class MaterialSummaryCard extends StatelessWidget {
                               Icon(
                                 Icons.school_outlined,
                                 size: 13,
-                                color: colorScheme.outline,
+                                color: colorScheme.onSurfaceVariant,
                               ),
                               const SizedBox(width: 4),
                               Expanded(
@@ -162,7 +164,7 @@ class MaterialSummaryCard extends StatelessWidget {
                                       ? material.professor!
                                       : 'Prof. ${material.professor}',
                                   style: theme.textTheme.bodySmall?.copyWith(
-                                    color: colorScheme.outline,
+                                    color: colorScheme.onSurfaceVariant,
                                     fontStyle: FontStyle.italic,
                                   ),
                                   maxLines: 1,
@@ -189,60 +191,70 @@ class MaterialSummaryCard extends StatelessWidget {
                 ),
               ],
               const SizedBox(height: 10),
-              // Fila inferior: Autor y Metadatos de interacción
-              // Fila inferior: Autor y Metadatos de interacción
-              Row(
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  Icon(
-                    Icons.person_outline,
-                    size: 14,
-                    color: colorScheme.outline,
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.person_outline,
+                        size: 14,
+                        color: colorScheme.onSurfaceVariant,
+                      ),
+                      const SizedBox(width: 4),
+                      Flexible(
+                        child: Text(
+                          material.authorName,
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: colorScheme.onSurfaceVariant,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(width: 4),
-                  Expanded(
-                    child: Text(
-                      material.authorName,
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: colorScheme.outline,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                  if (material.rating > 0)
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.star_rounded,
+                          size: 15,
+                          color: isDark
+                              ? Colors.amber.shade300
+                              : Colors.amber.shade700,
+                        ),
+                        const SizedBox(width: 2),
+                        Text(
+                          material.rating.toStringAsFixed(1),
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ],
                     ),
-                  ),
-                  // OCULTAR RATING: Si es 0 o no hay valor real, no se muestra para evitar datos ficticios
-                  if (material.rating > 0) ...[
-                    const SizedBox(width: 6),
-                    Icon(
-                      Icons.star_rounded,
-                      size: 15,
-                      color: isDark
-                          ? Colors.amber.shade300
-                          : Colors.amber.shade700,
+                  if (material.downloadCount > 0)
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.download_rounded,
+                          size: 14,
+                          color: colorScheme.onSurfaceVariant,
+                        ),
+                        const SizedBox(width: 2),
+                        Text(
+                          '${material.downloadCount}',
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(width: 2),
-                    Text(
-                      material.rating.toStringAsFixed(1),
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ],
-                  // OCULTAR DESCARGAS: Si el contador es 0 o no está disponible, se omite por completo
-                  if (material.downloadCount > 0) ...[
-                    const SizedBox(width: 6),
-                    Icon(
-                      Icons.download_rounded,
-                      size: 14,
-                      color: colorScheme.outline,
-                    ),
-                    const SizedBox(width: 2),
-                    Text(
-                      '${material.downloadCount}',
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: colorScheme.outline,
-                      ),
-                    ),
-                  ],
                 ],
               ),
             ],
