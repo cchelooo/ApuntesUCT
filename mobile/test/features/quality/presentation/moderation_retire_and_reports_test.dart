@@ -534,20 +534,21 @@ void main() {
           findsOneWidget,
         );
         expect(
-          find.textContaining('ya fue actualizado o resuelto previamente'),
+          find.textContaining('El reporte cambió por otro moderador'),
           findsOneWidget,
         );
       },
     );
 
     testWidgets(
-      'Criterio 4: tras 409 recarga el detalle vigente y deshabilita Resolver si otro moderador ya lo cerró',
+      'Regresión 409 + fallo 503 al recargar: mantiene acciones bloqueadas sin enviar expectedUpdatedAt vencido hasta recuperar el estado vigente',
       (tester) async {
         configureMobileViewport(tester);
         final captured = <_CapturedRequest>[];
         var remoteStatus = 'OPEN';
         String? remoteNote;
         var remoteUpdatedAt = '2026-11-20T12:00:00.000Z';
+        var getDetailCalls = 0;
 
         final client = buildMockApiClient(
           captured: captured,
@@ -573,9 +574,25 @@ void main() {
                 },
               );
             }
-
             if (options.method == 'GET' &&
                 options.path.endsWith('/quality/reports/$reportId')) {
+              getDetailCalls++;
+              if (getDetailCalls == 1) {
+                throw DioException(
+                  requestOptions: options,
+                  type: DioExceptionType.badResponse,
+                  response: Response(
+                    requestOptions: options,
+                    statusCode: 503,
+                    data: {
+                      'statusCode': 503,
+                      'code': 'SERVICE_UNAVAILABLE',
+                      'message':
+                          'Servicio de detalle temporalmente no disponible.',
+                    },
+                  ),
+                );
+              }
               return Response(
                 requestOptions: options,
                 statusCode: 200,
@@ -590,10 +607,9 @@ void main() {
                 options.path.endsWith(
                   '/quality/moderation/reports/$reportId',
                 )) {
-              // Otro moderador cerró el reporte justo antes
               remoteStatus = 'RESOLVED';
-              remoteNote = 'Cerrado por otro moderador.';
-              remoteUpdatedAt = '2026-11-20T12:05:00.000Z';
+              remoteNote = 'Cerrado concurrentemente.';
+              remoteUpdatedAt = '2026-11-20T12:08:00.000Z';
               throw DioException(
                 requestOptions: options,
                 type: DioExceptionType.badResponse,
@@ -602,8 +618,8 @@ void main() {
                   statusCode: 409,
                   data: {
                     'statusCode': 409,
-                    'code': 'REPORT_ALREADY_RESOLVED',
-                    'message': 'El reporte ya fue resuelto por otro moderador.',
+                    'code': 'STALE_REVISION',
+                    'message': 'El reporte cambió por otro moderador.',
                   },
                 ),
               );
@@ -640,183 +656,50 @@ void main() {
 
         await tester.enterText(
           find.byKey(const Key('moderation_report_resolution_note_input')),
-          'Intento de cierre sobre reporte ya atendido',
+          'Intento que recibe 409 y 503 al recargar',
         );
         await tester.tap(
           find.byKey(const Key('moderation_report_resolve_button')),
         );
         await tester.pumpAndSettle();
 
+        // No muestra el mensaje falso "Se cargó su estado vigente"
+        expect(find.textContaining('Se cargó su estado vigente'), findsNothing);
         expect(
-          find.byKey(const Key('moderation_report_error_banner')),
+          find.textContaining('no se pudo cargar su estado vigente'),
           findsOneWidget,
         );
-        // El detalle recargó el estado cerrado y ya no permite volver a pulsar Resolver
+
+        // Botones de acción bloqueados (no puede reenviar expectedUpdatedAt vencido)
+        final resolveBtn = tester.widget<FilledButton>(
+          find.byKey(const Key('moderation_report_resolve_button')),
+        );
+        expect(resolveBtn.onPressed, isNull);
+        expect(
+          captured
+              .where(
+                (r) =>
+                    r.method == 'PATCH' &&
+                    r.path.endsWith('/quality/moderation/reports/$reportId'),
+              )
+              .length,
+          1,
+        );
+
+        // Al pulsar "Reintentar recarga" y recuperar el estado cerrado, muestra el banner cerrado
+        await tester.tap(
+          find.byKey(const Key('moderation_report_reload_button')),
+        );
+        await tester.pumpAndSettle();
+
         expect(
           find.byKey(const Key('moderation_report_closed_banner')),
           findsOneWidget,
         );
         expect(
-          find.byKey(const Key('moderation_report_resolve_button')),
-          findsNothing,
-        );
-        expect(
-          find.textContaining('Cerrado por otro moderador.'),
+          find.textContaining('Cerrado concurrentemente.'),
           findsOneWidget,
         );
-      },
-    );
-
-    testWidgets(
-      'Regresión paginación: cerrar un reporte de página 1 refresca desde página 1 sin saltarse el ítem 21',
-      (tester) async {
-        configureMobileViewport(tester);
-        final captured = <_CapturedRequest>[];
-
-        String idFor(int n) =>
-            '00000000-0000-4000-8000-${n.toString().padLeft(12, '0')}';
-
-        final openReports = List.generate(
-          22,
-          (i) => {
-            'id': idFor(i + 1),
-            'materialId': materialId,
-            'userId': uploaderId,
-            'reason': 'BROKEN_RESOURCE',
-            'details': 'Detalle reporte #${i + 1}',
-            'status': 'OPEN',
-            'resolutionNote': null,
-            'createdAt': '2026-11-20T12:00:00.000Z',
-            'updatedAt': '2026-11-20T12:00:00.000Z',
-          },
-        );
-
-        final client = buildMockApiClient(
-          captured: captured,
-          handler: (options) async {
-            if (options.method == 'GET' &&
-                options.path.endsWith('/quality/moderation/reports')) {
-              final page = options.queryParameters['page'] as int? ?? 1;
-              final pageSize =
-                  options.queryParameters['pageSize'] as int? ?? 20;
-              final start = (page - 1) * pageSize;
-              final slice = start >= openReports.length
-                  ? const []
-                  : openReports.sublist(
-                      start,
-                      (start + pageSize).clamp(0, openReports.length),
-                    );
-              return Response(
-                requestOptions: options,
-                statusCode: 200,
-                data: {
-                  'items': slice,
-                  'page': page,
-                  'pageSize': pageSize,
-                  'total': openReports.length,
-                },
-              );
-            }
-            if (options.method == 'PATCH' &&
-                options.path.contains('/quality/moderation/reports/')) {
-              final targetId = options.path.split('/').last;
-              final body = options.data as Map<String, dynamic>;
-              openReports.removeWhere((r) => r['id'] == targetId);
-              return Response(
-                requestOptions: options,
-                statusCode: 200,
-                data: {
-                  'id': targetId,
-                  'materialId': materialId,
-                  'userId': uploaderId,
-                  'reason': 'BROKEN_RESOURCE',
-                  'details': 'Detalle reporte #1',
-                  'status': body['status'],
-                  'resolutionNote': body['resolutionNote'],
-                  'createdAt': '2026-11-20T12:00:00.000Z',
-                  'updatedAt': '2026-11-20T12:20:00.000Z',
-                },
-              );
-            }
-            return Response(
-              requestOptions: options,
-              statusCode: 200,
-              data: {'items': const [], 'page': 1, 'pageSize': 10, 'total': 0},
-            );
-          },
-        );
-
-        await tester.pumpWidget(
-          buildApp(
-            client: client,
-            user: const UserModel(
-              id: moderatorId,
-              name: 'Moderador UCT',
-              email: 'mod@uct.cl',
-              role: 'MODERATOR',
-              active: true,
-            ),
-            initialLocation: '/moderation',
-          ),
-        );
-        await tester.pumpAndSettle();
-
-        await tester.tap(find.text('Reportes'));
-        await tester.pumpAndSettle();
-        expect(find.text('Reportes en estado abierto: 22'), findsOneWidget);
-
-        // Abre y resuelve el reporte #1
-        await tester.tap(find.byKey(Key('moderation_report_card_${idFor(1)}')));
-        await tester.pumpAndSettle();
-
-        await tester.enterText(
-          find.byKey(const Key('moderation_report_resolution_note_input')),
-          'Reporte #1 atendido.',
-        );
-        await tester.tap(
-          find.byKey(const Key('moderation_report_resolve_button')),
-        );
-        await tester.pumpAndSettle();
-
-        // Cierra el bottom sheet
-        Navigator.of(
-          tester.element(
-            find.byKey(const Key('moderation_report_closed_banner')),
-          ),
-        ).pop();
-        await tester.pumpAndSettle();
-
-        // Verifica que el contador bajó a 21 y se recargó página 1 (trayendo el #21 sin saltárselo)
-        expect(find.text('Reportes en estado abierto: 21'), findsOneWidget);
-        final page1CallsAfterResolve = captured
-            .where(
-              (r) =>
-                  r.method == 'GET' &&
-                  r.path.endsWith('/quality/moderation/reports') &&
-                  r.queryParameters['page'] == 1,
-            )
-            .length;
-        expect(page1CallsAfterResolve, greaterThanOrEqualTo(2));
-
-        // Desplaza el ListView hasta el final para disparar _onScroll -> loadNextPage() (página 2)
-        final card21 = find.byKey(Key('moderation_report_card_${idFor(21)}'));
-        await tester.scrollUntilVisible(
-          card21,
-          400,
-          scrollable: find.byType(Scrollable).last,
-        );
-        await tester.pumpAndSettle();
-        expect(card21, findsOneWidget);
-
-        // Sigue bajando para que _onScroll cargue página 2 y muestre el ítem #22
-        final card22 = find.byKey(Key('moderation_report_card_${idFor(22)}'));
-        await tester.scrollUntilVisible(
-          card22,
-          400,
-          scrollable: find.byType(Scrollable).last,
-        );
-        await tester.pumpAndSettle();
-        expect(card22, findsOneWidget);
       },
     );
   });

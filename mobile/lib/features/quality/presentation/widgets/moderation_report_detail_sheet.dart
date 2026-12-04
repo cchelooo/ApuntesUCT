@@ -82,6 +82,7 @@ class _ModerationReportDetailSheetState
     );
     final report = resolutionState.updatedReport ?? widget.initialReport;
     if (resolutionState.isConflict &&
+        !resolutionState.hasStaleState &&
         report.resolutionNote != null &&
         report.resolutionNote!.trim().isNotEmpty &&
         _noteController.text.trim() != report.resolutionNote!.trim()) {
@@ -89,6 +90,9 @@ class _ModerationReportDetailSheetState
     }
     final closed = _isClosed(report);
     final isSubmitting = resolutionState.isSubmitting;
+    final isReloading = resolutionState.isReloading;
+    final actionsLocked =
+        isSubmitting || isReloading || resolutionState.hasStaleState;
 
     return SafeArea(
       child: Padding(
@@ -175,11 +179,49 @@ class _ModerationReportDetailSheetState
                     color: colorScheme.errorContainer,
                     borderRadius: BorderRadius.circular(8),
                   ),
-                  child: Text(
-                    resolutionState.errorMessage!,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: colorScheme.onErrorContainer,
-                    ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        resolutionState.errorMessage!,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: colorScheme.onErrorContainer,
+                        ),
+                      ),
+                      if (resolutionState.hasStaleState) ...[
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 8,
+                          children: [
+                            OutlinedButton.icon(
+                              key: const Key('moderation_report_reload_button'),
+                              onPressed: isReloading
+                                  ? null
+                                  : () => ref
+                                        .read(
+                                          moderationReportResolutionProvider(
+                                            report.id,
+                                          ).notifier,
+                                        )
+                                        .reloadReport(report.id),
+                              icon: const Icon(Icons.refresh, size: 16),
+                              label: Text(
+                                isReloading
+                                    ? 'Recargando...'
+                                    : 'Reintentar recarga',
+                              ),
+                            ),
+                            TextButton(
+                              key: const Key(
+                                'moderation_report_close_stale_button',
+                              ),
+                              onPressed: () => Navigator.of(context).pop(),
+                              child: const Text('Cerrar detalle'),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ],
                   ),
                 ),
                 const SizedBox(height: 12),
@@ -218,7 +260,7 @@ class _ModerationReportDetailSheetState
                   controller: _noteController,
                   maxLines: 3,
                   maxLength: 500,
-                  enabled: !isSubmitting,
+                  enabled: !actionsLocked,
                   decoration: InputDecoration(
                     labelText: 'Nota de resolución (obligatoria al cerrar)',
                     hintText: 'Describe la verificación realizada o el motivo de cierre',
@@ -240,7 +282,7 @@ class _ModerationReportDetailSheetState
                     if (report.status == ReportStatus.open)
                       OutlinedButton.icon(
                         key: const Key('moderation_report_in_review_button'),
-                        onPressed: isSubmitting
+                        onPressed: actionsLocked
                             ? null
                             : () =>
                                   _submitStatus(report, ReportStatus.inReview),
@@ -249,7 +291,7 @@ class _ModerationReportDetailSheetState
                       ),
                     OutlinedButton.icon(
                       key: const Key('moderation_report_dismiss_button'),
-                      onPressed: isSubmitting
+                      onPressed: actionsLocked
                           ? null
                           : () => _submitStatus(report, ReportStatus.dismissed),
                       icon: const Icon(Icons.cancel_outlined, size: 18),
@@ -257,7 +299,7 @@ class _ModerationReportDetailSheetState
                     ),
                     FilledButton.icon(
                       key: const Key('moderation_report_resolve_button'),
-                      onPressed: isSubmitting
+                      onPressed: actionsLocked
                           ? null
                           : () => _submitStatus(report, ReportStatus.resolved),
                       icon: const Icon(Icons.check_circle_outline, size: 18),

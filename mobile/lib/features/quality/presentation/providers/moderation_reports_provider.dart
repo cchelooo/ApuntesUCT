@@ -247,17 +247,21 @@ class _ReportResolutionAttempt {
 
 class ModerationReportResolutionState {
   final bool isSubmitting;
+  final bool isReloading;
   final ReportStatus? activeTargetStatus;
   final Report? updatedReport;
   final String? errorMessage;
   final bool isConflict;
+  final bool hasStaleState;
 
   const ModerationReportResolutionState({
     this.isSubmitting = false,
+    this.isReloading = false,
     this.activeTargetStatus,
     this.updatedReport,
     this.errorMessage,
     this.isConflict = false,
+    this.hasStaleState = false,
   });
 }
 
@@ -279,12 +283,58 @@ class ModerationReportResolutionNotifier
     return const ModerationReportResolutionState();
   }
 
+  Future<Report?> reloadReport(String reportId) async {
+    if (state.isSubmitting || state.isReloading) return null;
+
+    final requestSession = _sessionGeneration;
+    state = ModerationReportResolutionState(
+      isReloading: true,
+      updatedReport: state.updatedReport,
+      errorMessage: state.errorMessage,
+      isConflict: state.isConflict,
+      hasStaleState: state.hasStaleState,
+    );
+
+    try {
+      final repo = ref.read(qualityRepositoryProvider);
+      final latestReport = await repo.getReportById(reportId);
+      if (!ref.mounted || requestSession != _sessionGeneration) return null;
+
+      await ref.read(moderationReportsProvider.notifier).refresh();
+      if (!ref.mounted || requestSession != _sessionGeneration) return null;
+
+      _lastAttempt = null;
+      state = ModerationReportResolutionState(
+        updatedReport: latestReport,
+        errorMessage: 'Se cargó el estado vigente del reporte. Revisa los datos antes de continuar.',
+        isConflict: true,
+        hasStaleState: false,
+      );
+      return latestReport;
+    } catch (error) {
+      if (!ref.mounted || requestSession != _sessionGeneration) return null;
+      final detailError =
+          error is QualityApiException && error.statusCode == 404
+          ? 'El reporte ya no existe o no está disponible.'
+          : 'No se pudo recuperar el estado vigente del reporte. Las acciones siguen bloqueadas hasta recargarlo.';
+      state = ModerationReportResolutionState(
+        updatedReport: state.updatedReport,
+        errorMessage: detailError,
+        isConflict: true,
+        hasStaleState: true,
+      );
+      return null;
+    }
+  }
+
   Future<Report?> resolveReport({
     required Report report,
     required ReportStatus targetStatus,
     String? resolutionNote,
   }) async {
-    if (state.isSubmitting) return null;
+    if (state.isSubmitting || state.isReloading || state.hasStaleState) {
+      return null;
+    }
 
     if (targetStatus != ReportStatus.inReview &&
         targetStatus != ReportStatus.resolved &&
@@ -312,19 +362,22 @@ class ModerationReportResolutionNotifier
       return null;
     }
 
-    final expectedUpdatedAtIso = report.updatedAt.toUtc().toIso8601String();
+    final effectiveReport = state.updatedReport ?? report;
+    final expectedUpdatedAtIso = effectiveReport.updatedAt
+        .toUtc()
+        .toIso8601String();
     final previousAttempt = _lastAttempt;
     final attempt =
         (previousAttempt != null &&
             previousAttempt.matches(
-              reportId: report.id,
+              reportId: effectiveReport.id,
               targetStatus: targetStatus,
               expectedUpdatedAtIso: expectedUpdatedAtIso,
               normalizedNote: normalizedNote,
             ))
         ? previousAttempt
         : _ReportResolutionAttempt(
-            reportId: report.id,
+            reportId: effectiveReport.id,
             targetStatus: targetStatus,
             expectedUpdatedAtIso: expectedUpdatedAtIso,
             normalizedNote: normalizedNote,
@@ -342,10 +395,10 @@ class ModerationReportResolutionNotifier
     try {
       final repo = ref.read(qualityRepositoryProvider);
       final updated = await repo.updateReportStatus(
-        report.id,
+        effectiveReport.id,
         ReportUpdate(
           status: targetStatus,
-          expectedUpdatedAt: report.updatedAt,
+          expectedUpdatedAt: effectiveReport.updatedAt,
           resolutionNote: normalizedNote,
         ),
         idempotencyKey: attempt.idempotencyKey,
@@ -372,7 +425,7 @@ class ModerationReportResolutionNotifier
       if (!ref.mounted || requestSession != _sessionGeneration) return null;
       return _handleError(
         error,
-        report: report,
+        report: effectiveReport,
         requestSession: requestSession,
       );
     }
@@ -392,31 +445,48 @@ class ModerationReportResolutionNotifier
           code == 'REPORT_ALREADY_RESOLVED' ||
           code == 'IDEMPOTENCY_CONFLICT';
 
-      Report? latestReport = state.updatedReport;
       if (isConflict) {
         _lastAttempt = null;
+        Report? latestReport;
+        var reloadSucceeded = false;
         try {
           final repo = ref.read(qualityRepositoryProvider);
           latestReport = await repo.getReportById(report.id);
+          reloadSucceeded = true;
         } catch (_) {
-          // Si no se puede recuperar el snapshot individual, se conserva el último conocido.
+          reloadSucceeded = false;
         }
         if (!ref.mounted || requestSession != _sessionGeneration) return null;
         await ref.read(moderationReportsProvider.notifier).refresh();
         if (!ref.mounted || requestSession != _sessionGeneration) return null;
+
+        if (reloadSucceeded && latestReport != null) {
+          state = ModerationReportResolutionState(
+            updatedReport: latestReport,
+            errorMessage: 'El reporte ya fue actualizado o resuelto previamente. Se cargó su estado vigente.',
+            isConflict: true,
+            hasStaleState: false,
+          );
+        } else {
+          state = ModerationReportResolutionState(
+            updatedReport: state.updatedReport,
+            errorMessage: 'El reporte cambió por otro moderador y no se pudo cargar su estado vigente. Las acciones están bloqueadas hasta recargarlo.',
+            isConflict: true,
+            hasStaleState: true,
+          );
+        }
+        return null;
       }
 
       final message = switch (error.statusCode) {
         401 => 'Tu sesión venció o no es válida. Vuelve a iniciar sesión para resolver el reporte.',
         403 => 'No tienes permisos para resolver reportes de moderación.',
         404 => 'El reporte ya no existe o no está disponible.',
-        409 => 'El reporte ya fue actualizado o resuelto previamente. Se cargó su estado vigente.',
         _ => error.message,
       };
       state = ModerationReportResolutionState(
-        updatedReport: latestReport,
+        updatedReport: state.updatedReport,
         errorMessage: message,
-        isConflict: isConflict,
       );
       return null;
     }
