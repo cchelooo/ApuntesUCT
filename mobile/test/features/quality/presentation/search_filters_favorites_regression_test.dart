@@ -7,6 +7,7 @@ import 'package:apuntesuct_mobile/core/session/session_controller.dart';
 import 'package:apuntesuct_mobile/core/session/session_storage.dart';
 import 'package:apuntesuct_mobile/core/theme/app_theme.dart';
 import 'package:apuntesuct_mobile/core/widgets/error_state.dart';
+import 'package:apuntesuct_mobile/features/home/presentation/home_screen.dart';
 import 'package:apuntesuct_mobile/features/materials/domain/models/material_detail.dart';
 import 'package:apuntesuct_mobile/features/materials/domain/models/material_requests.dart';
 import 'package:apuntesuct_mobile/features/materials/domain/models/material_summary.dart';
@@ -16,6 +17,7 @@ import 'package:apuntesuct_mobile/features/materials/presentation/screens/materi
 import 'package:apuntesuct_mobile/features/materials/presentation/screens/material_discovery_screen.dart';
 import 'package:apuntesuct_mobile/features/materials/presentation/widgets/material_summary_card.dart';
 import 'package:apuntesuct_mobile/features/quality/quality.dart';
+import 'package:apuntesuct_mobile/main.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -241,6 +243,27 @@ class _IntegratedGatewayRegressionAdapter implements HttpClientAdapter {
       }, 200);
     }
 
+    // 6. Endpoints de calificaciones en detalle (S3-M28 / #415)
+    final myRatingMatch = RegExp(
+      r'^/quality/materials/([0-9a-fA-F-]+)/ratings/me$',
+    ).firstMatch(options.path);
+    if (options.method == 'GET' && myRatingMatch != null) {
+      return _json({
+        'statusCode': 404,
+        'message': 'Sin calificación previa',
+      }, 404);
+    }
+    final summaryRatingMatch = RegExp(
+      r'^/quality/materials/([0-9a-fA-F-]+)/ratings/summary$',
+    ).firstMatch(options.path);
+    if (options.method == 'GET' && summaryRatingMatch != null) {
+      return _json({
+        'materialId': summaryRatingMatch.group(1)!,
+        'count': 0,
+        'average': null,
+      }, 200);
+    }
+
     throw StateError(
       'Ruta no esperada en regresión: ${options.method} ${options.path}',
     );
@@ -270,10 +293,7 @@ void main() {
     final dio = Dio(
       BaseOptions(
         baseUrl: 'https://gateway.example.test/api/v1',
-        headers: {
-          'Content-Type': 'application/json',
-          'Accept': 'application/json',
-        },
+        headers: {'Accept': 'application/json'},
       ),
     )..httpClientAdapter = adapter;
 
@@ -285,6 +305,7 @@ void main() {
 
     final container = ProviderContainer(
       overrides: [
+        sessionStorageProvider.overrideWithValue(storage),
         sessionControllerProvider.overrideWithValue(sessionController),
         apiclientProvider.overrideWithValue(apiClient),
       ],
@@ -735,6 +756,108 @@ void main() {
 
         expect(find.byType(ErrorState), findsNothing);
         expect(find.byType(MaterialSummaryCard), findsNWidgets(2));
+
+        unawaited(container.read(sessionControllerProvider).clear());
+        await tester.pumpAndSettle();
+      },
+    );
+
+    testWidgets(
+      'Recorrido completo MyApp + appRouter: Inicio -> Explorar materiales -> Orden -> Detalle -> Guardar favorito -> Guardados -> Quitar favorito sin Content-Type en mutaciones vacías',
+      (WidgetTester tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(390, 844);
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+          appRouter.go('/login');
+        });
+
+        final adapter = _IntegratedGatewayRegressionAdapter();
+        final container = await createAuthenticatedGatewayContainer(adapter);
+
+        appRouter.go('/');
+        await tester.pumpWidget(
+          UncontrolledProviderScope(container: container, child: const MyApp()),
+        );
+        await tester.pumpAndSettle();
+
+        // 1. Arranca en HomeScreen autenticado y entra a Explorar materiales (/materials)
+        expect(find.byType(HomeScreen), findsOneWidget);
+        await tester.tap(find.text('Explorar materiales'));
+        await tester.pumpAndSettle();
+        expect(find.byType(MaterialDiscoveryScreen), findsOneWidget);
+
+        // 2. Ordenar por "Título (Z-A)" y abrir el detalle real por ruta /materials/:id
+        await tester.tap(find.byKey(const Key('discovery_sort_button')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Título (Z-A)'));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('active_chip_sort')), findsOneWidget);
+
+        await tester.tap(find.text('Árboles AVL y Grafos'));
+        await tester.pumpAndSettle();
+
+        // 3. Guardar en favoritos verificando que PUT sin cuerpo no envía Content-Type
+        final detailFavBtn = find.byKey(
+          const ValueKey(
+            'favorite-toggle-detail-${_IntegratedGatewayRegressionAdapter.matAUuid}',
+          ),
+        );
+        await tester.ensureVisible(detailFavBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(detailFavBtn);
+        await tester.pumpAndSettle();
+        expect(find.text('Guardado en favoritos'), findsOneWidget);
+
+        final putReq = adapter.requests.lastWhere(
+          (r) =>
+              r.method == 'PUT' &&
+              r.path ==
+                  '/quality/materials/${_IntegratedGatewayRegressionAdapter.matAUuid}/favorite',
+        );
+        expect(putReq.contentType, isNull);
+        expect(putReq.headers['Content-Type'], isNull);
+
+        // 4. Regresar a Inicio y abrir pestaña "Guardados" -> /favorites (Mis Favoritos)
+        appRouter.pop();
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('active_chip_sort')), findsOneWidget);
+        expect(find.byIcon(Icons.bookmark_rounded), findsOneWidget);
+
+        appRouter.pop();
+        await tester.pumpAndSettle();
+        expect(find.byType(HomeScreen), findsOneWidget);
+
+        await tester.tap(find.text('Guardados'));
+        await tester.pumpAndSettle();
+        expect(find.text('Mis Favoritos'), findsOneWidget);
+        expect(find.byType(FavoriteCard), findsOneWidget);
+        expect(find.text('Árboles AVL y Grafos'), findsWidgets);
+
+        // 5. Quitar favorito desde Mis Favoritos verificando DELETE sin Content-Type
+        final compactRemoveBtn = find.descendant(
+          of: find.byType(FavoritesScreen),
+          matching: find.byKey(
+            const ValueKey(
+              'favorite-toggle-compact-${_IntegratedGatewayRegressionAdapter.matAUuid}',
+            ),
+          ),
+        );
+        await tester.tap(compactRemoveBtn);
+        await tester.pumpAndSettle();
+
+        expect(find.byType(FavoriteCard), findsNothing);
+        expect(find.text('Sin favoritos guardados'), findsOneWidget);
+
+        final deleteReq = adapter.requests.lastWhere(
+          (r) =>
+              r.method == 'DELETE' &&
+              r.path ==
+                  '/quality/materials/${_IntegratedGatewayRegressionAdapter.matAUuid}/favorite',
+        );
+        expect(deleteReq.contentType, isNull);
+        expect(deleteReq.headers['Content-Type'], isNull);
 
         unawaited(container.read(sessionControllerProvider).clear());
         await tester.pumpAndSettle();
