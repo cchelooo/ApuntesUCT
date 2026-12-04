@@ -13,7 +13,7 @@ import 'package:go_router/go_router.dart';
 
 enum _ModerationPanelTab { materials, reports }
 
-/// Vista privada para que personas moderadoras revisen materiales y reportes (#409, #421, #422).
+/// Vista privada para que personas moderadoras revisen materiales y reportes (#409, #421, #422, #435).
 class ModerationQueueScreen extends ConsumerStatefulWidget {
   final String? userRole;
 
@@ -60,6 +60,13 @@ class _ModerationQueueScreenState extends ConsumerState<ModerationQueueScreen> {
       builder: (_) => ModerationReportDetailSheet(initialReport: report),
     );
   }
+
+  IconData _reportStatusIcon(ReportStatus status) => switch (status) {
+    ReportStatus.open => Icons.flag_outlined,
+    ReportStatus.inReview => Icons.visibility_outlined,
+    ReportStatus.resolved => Icons.check_circle_outline,
+    ReportStatus.dismissed => Icons.cancel_outlined,
+  };
 
   @override
   Widget build(BuildContext context) {
@@ -123,6 +130,7 @@ class _ModerationQueueScreenState extends ConsumerState<ModerationQueueScreen> {
         actions: [
           IconButton(
             key: const Key('moderation_refresh_button'),
+            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
             icon: const Icon(Icons.refresh_rounded),
             tooltip: 'Actualizar cola',
             onPressed:
@@ -140,7 +148,8 @@ class _ModerationQueueScreenState extends ConsumerState<ModerationQueueScreen> {
       ),
       body: Column(
         children: [
-          Padding(
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
             child: SegmentedButton<_ModerationPanelTab>(
               key: const Key('moderation_panel_section_tabs'),
@@ -164,7 +173,8 @@ class _ModerationQueueScreenState extends ConsumerState<ModerationQueueScreen> {
             ),
           ),
           if (isMaterialsTab) ...[
-            Padding(
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
               child: SegmentedButton<QualityMaterialStatus>(
                 key: const Key('moderation_status_filter'),
@@ -349,7 +359,7 @@ class _ModerationQueueScreenState extends ConsumerState<ModerationQueueScreen> {
                 key: Key('pending_material_id_${item.materialId}'),
                 style: Theme.of(context).textTheme.labelSmall?.copyWith(
                   fontFamily: 'monospace',
-                  color: Theme.of(context).colorScheme.outline,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
                 ),
               ),
             ),
@@ -423,35 +433,59 @@ class _ModerationQueueScreenState extends ConsumerState<ModerationQueueScreen> {
         return Card(
           key: Key('moderation_report_card_${report.id}'),
           margin: const EdgeInsets.only(bottom: 10),
-          child: ListTile(
-            title: Text(
-              report.reason.label,
-              style: const TextStyle(fontWeight: FontWeight.w600),
-            ),
-            subtitle: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (report.details != null && report.details!.trim().isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 4),
-                    child: Text(
+          child: InkWell(
+            borderRadius: BorderRadius.circular(12),
+            onTap: () => _openReportDetail(report),
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text(
+                        report.reason.label,
+                        style: Theme.of(context).textTheme.titleSmall
+                            ?.copyWith(fontWeight: FontWeight.w600),
+                      ),
+                      Semantics(
+                        label: 'Estado del reporte: ${report.status.label}',
+                        child: Chip(
+                          visualDensity: VisualDensity.compact,
+                          avatar: Icon(
+                            _reportStatusIcon(report.status),
+                            size: 15,
+                          ),
+                          label: Text(report.status.label),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (report.details != null &&
+                      report.details!.trim().isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Text(
                       report.details!,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodyMedium,
+                    ),
+                  ],
+                  const SizedBox(height: 6),
+                  Text(
+                    'Material: ${report.materialId}',
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      fontFamily: 'monospace',
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
                     ),
                   ),
-                Padding(
-                  padding: const EdgeInsets.only(top: 4),
-                  child: Text(
-                    'Material: ${report.materialId}',
-                    style: Theme.of(context).textTheme.labelSmall
-                        ?.copyWith(fontFamily: 'monospace'),
-                  ),
-                ),
-              ],
+                ],
+              ),
             ),
-            trailing: Chip(label: Text(report.status.label)),
-            onTap: () => _openReportDetail(report),
           ),
         );
       },

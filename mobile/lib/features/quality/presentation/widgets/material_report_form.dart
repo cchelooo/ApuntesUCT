@@ -7,15 +7,7 @@ import '../../domain/models/report_model.dart';
 import '../../domain/models/report_motive.dart';
 import '../providers/material_report_provider.dart';
 
-/// Formulario de reporte de materiales con estados de carga, confirmación y error (#398, #406, #407).
-///
-/// Cumple con los criterios de aceptación de S3-M19 y S3-M20:
-/// - Muestra estado de carga y deshabilita controles mientras la solicitud está pendiente.
-/// - Muestra vista de confirmación únicamente después de recibir la respuesta exitosa del servidor.
-/// - Conserva el motivo seleccionado y el texto ingresado ante errores y permite reintentar cuando corresponda.
-/// - Tras un `401` que limpia la sesión, conserva lo escrito, no ofrece `Reintentar` sin sesión
-///   y exige reautenticación antes de permitir reenviar.
-/// - Bloquea toques repetidos de forma síncrona y asíncrona para evitar solicitudes duplicadas.
+/// Formulario de reporte de materiales con estados de carga, confirmación y error (#398, #406, #407, #435).
 class MaterialReportForm extends ConsumerStatefulWidget {
   final String materialId;
   final String materialTitle;
@@ -174,6 +166,8 @@ class _MaterialReportFormState extends ConsumerState<MaterialReportForm> {
       );
     }
 
+    final colorScheme = Theme.of(context).colorScheme;
+
     return Form(
       key: _formKey,
       child: Column(
@@ -193,51 +187,61 @@ class _MaterialReportFormState extends ConsumerState<MaterialReportForm> {
           const SizedBox(height: 16),
 
           if (effectiveError != null) ...[
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: Theme.of(context).colorScheme.errorContainer,
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Icon(
-                        Icons.error_outline,
-                        size: 20,
-                        color: Theme.of(context).colorScheme.onErrorContainer,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          effectiveError,
-                          style: TextStyle(
-                            color: Theme.of(context)
-                                .colorScheme
-                                .onErrorContainer,
+            Semantics(
+              liveRegion: true,
+              child: Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: colorScheme.errorContainer,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Icon(
+                          Icons.error_outline,
+                          size: 20,
+                          color: colorScheme.onErrorContainer,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            effectiveError,
+                            style: TextStyle(
+                              color: colorScheme.onErrorContainer,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (!effectiveSubmitting &&
+                        !requiresReauth &&
+                        _selectedMotive != null) ...[
+                      const SizedBox(height: 8),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: TextButton.icon(
+                          onPressed: () =>
+                              _submit(effectiveSubmitting, requiresReauth),
+                          icon: Icon(
+                            Icons.refresh,
+                            size: 18,
+                            color: colorScheme.onErrorContainer,
+                          ),
+                          label: Text(
+                            'Reintentar',
+                            style: TextStyle(
+                              color: colorScheme.onErrorContainer,
+                            ),
                           ),
                         ),
                       ),
                     ],
-                  ),
-                  if (!effectiveSubmitting &&
-                      !requiresReauth &&
-                      _selectedMotive != null) ...[
-                    const SizedBox(height: 8),
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: TextButton.icon(
-                        onPressed: () =>
-                            _submit(effectiveSubmitting, requiresReauth),
-                        icon: const Icon(Icons.refresh, size: 18),
-                        label: const Text('Reintentar'),
-                      ),
-                    ),
                   ],
-                ],
+                ),
               ),
             ),
             const SizedBox(height: 16),
@@ -251,8 +255,20 @@ class _MaterialReportFormState extends ConsumerState<MaterialReportForm> {
               labelText: 'Motivo del reporte *',
               border: OutlineInputBorder(),
             ),
+            selectedItemBuilder: (context) => ReportMotive.values
+                .map(
+                  (motive) => Text(
+                    motive.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                )
+                .toList(),
             items: ReportMotive.values.map((motive) {
-              return DropdownMenuItem(value: motive, child: Text(motive.label));
+              return DropdownMenuItem(
+                value: motive,
+                child: Text(motive.label, softWrap: true),
+              );
             }).toList(),
             onChanged: effectiveSubmitting
                 ? null
@@ -293,29 +309,38 @@ class _MaterialReportFormState extends ConsumerState<MaterialReportForm> {
           ),
           const SizedBox(height: 24),
 
-          ElevatedButton(
-            onPressed: (effectiveSubmitting || requiresReauth)
-                ? null
-                : () => _submit(effectiveSubmitting, requiresReauth),
-            child: effectiveSubmitting
-                ? const Row(
-                    mainAxisSize: MainAxisSize.min,
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      SizedBox(
-                        height: 20,
-                        width: 20,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      ),
-                      SizedBox(width: 10),
-                      Text('Enviando reporte...'),
-                    ],
-                  )
-                : Text(
-                    requiresReauth
-                        ? 'Inicia sesión para enviar'
-                        : 'Enviar Reporte',
-                  ),
+          ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 48),
+            child: ElevatedButton(
+              onPressed: (effectiveSubmitting || requiresReauth)
+                  ? null
+                  : () => _submit(effectiveSubmitting, requiresReauth),
+              child: effectiveSubmitting
+                  ? const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        SizedBox(
+                          height: 20,
+                          width: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        ),
+                        SizedBox(width: 10),
+                        Flexible(
+                          child: Text(
+                            'Enviando reporte...',
+                            textAlign: TextAlign.center,
+                          ),
+                        ),
+                      ],
+                    )
+                  : Text(
+                      requiresReauth
+                          ? 'Inicia sesión para enviar'
+                          : 'Enviar Reporte',
+                      textAlign: TextAlign.center,
+                    ),
+            ),
           ),
         ],
       ),
@@ -374,10 +399,13 @@ class _ReportConfirmationView extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 20),
-        FilledButton.icon(
-          onPressed: onClose,
-          icon: const Icon(Icons.check_rounded),
-          label: const Text('Cerrar'),
+        ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48),
+          child: FilledButton.icon(
+            onPressed: onClose,
+            icon: const Icon(Icons.check_rounded),
+            label: const Text('Cerrar'),
+          ),
         ),
       ],
     );

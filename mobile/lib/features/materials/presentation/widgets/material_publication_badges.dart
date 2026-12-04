@@ -12,20 +12,27 @@ class MaterialPublicationBadges extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final state = material.reviewStatus;
-    final (background, foreground) = switch (state) {
+    final (background, foreground, statusIcon) = switch (state) {
       MaterialStatus.published => (
         colors.primaryContainer,
         colors.onPrimaryContainer,
+        Icons.check_circle_outline,
       ),
       MaterialStatus.pendingReview => (
         colors.tertiaryContainer,
         colors.onTertiaryContainer,
+        Icons.schedule_outlined,
       ),
       MaterialStatus.rejected || MaterialStatus.withdrawn => (
         colors.errorContainer,
         colors.onErrorContainer,
+        Icons.cancel_outlined,
       ),
-      _ => (colors.surfaceContainerHighest, colors.onSurfaceVariant),
+      _ => (
+        colors.surfaceContainerHighest,
+        colors.onSurfaceVariant,
+        Icons.info_outline,
+      ),
     };
     Widget badge(
       String label,
@@ -33,26 +40,34 @@ class MaterialPublicationBadges extends StatelessWidget {
       Color fg, {
       Key? key,
       IconData? icon,
-    }) => Container(
-      key: key,
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.circular(6),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (icon != null) ...[
-            Icon(icon, size: 14, color: fg),
-            const SizedBox(width: 4),
+      String? semanticsLabel,
+    }) => Semantics(
+      label: semanticsLabel ?? label,
+      child: Container(
+        key: key,
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (icon != null) ...[
+              Icon(icon, size: 14, color: fg),
+              const SizedBox(width: 4),
+            ],
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.labelSmall
+                    ?.copyWith(color: fg, fontWeight: FontWeight.bold),
+              ),
+            ),
           ],
-          Text(
-            label,
-            style: Theme.of(context).textTheme.labelSmall
-                ?.copyWith(color: fg, fontWeight: FontWeight.bold),
-          ),
-        ],
+        ),
       ),
     );
     return Wrap(
@@ -64,6 +79,8 @@ class MaterialPublicationBadges extends StatelessWidget {
           background,
           foreground,
           key: const Key('material_status_badge'),
+          icon: statusIcon,
+          semanticsLabel: 'Estado de publicación: ${state.label}',
         ),
         badge(
           material.verified ? 'Verificado' : 'Sin verificación',
@@ -73,6 +90,9 @@ class MaterialPublicationBadges extends StatelessWidget {
           icon: material.verified
               ? Icons.verified_outlined
               : Icons.help_outline,
+          semanticsLabel: material.verified
+              ? 'Verificación: Verificado'
+              : 'Verificación: Sin verificación',
         ),
       ],
     );
