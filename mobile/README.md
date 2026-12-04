@@ -7,7 +7,7 @@ Aplicación móvil de ApuntesUCT desarrollada con Flutter y Dart.
 - [Flutter SDK](https://docs.flutter.dev/install) en el canal `stable` y disponible en el `PATH`.
 - Flutter 3.47.2 con Dart 3.13.2, versiones con las que se creó y verificó el proyecto.
 - Un dispositivo físico conectado o un emulador configurado.
-- Para Android: Android Studio y Android SDK.
+- Para Android: Android Studio, Android SDK y `adb` de Android SDK Platform-Tools en el `PATH` para instalar el APK desde terminal.
 - Para iOS: macOS con Xcode y CocoaPods.
 
 Comprueba el entorno antes de ejecutar la aplicación:
@@ -44,22 +44,26 @@ Si solo hay uno disponible, ejecuta:
 flutter run
 ```
 
-Si hay varios, selecciona uno mediante su identificador:
+Si hay varios, usa el identificador que mostró `flutter devices`. Por ejemplo:
 
 ```bash
-flutter run -d <device-id>
+flutter run -d emulator-5554
 ```
 
-Para consultar o iniciar un emulador configurado:
+Para iniciar un emulador, consulta su identificador con `flutter emulators`.
+El ejemplo usa un emulador configurado con el nombre `Medium_Phone`.
 
 ```bash
 flutter emulators
-flutter emulators --launch <emulator-id>
+flutter emulators --launch Medium_Phone
 ```
 
 ## Configuración de red y conexión con API Gateway
 
-La aplicación móvil utiliza el **API Gateway** (`:3000`) como única entrada HTTP. Auth, Catalog y el listado de Material comparten `apiclientProvider`, su configuración e interceptores. `CATALOG_SERVICE_URL` ya no configura Mobile.
+La aplicación móvil usa el **API Gateway** como única entrada HTTP. Auth,
+Catalog, Material, Search y Quality comparten `apiclientProvider` y sus
+interceptores. El Gateway local escucha en el puerto `3000`. El entorno
+integrado usa HTTPS. Configura la URL base con el sufijo `/api/v1`.
 
 `materialListingRepositoryProvider` consume `GET /materials?page=...&pageSize=...` y `materialListProvider(page)` expone carga, datos y error. El listado interpreta el estado `PUBLISHED` del Backend. Tanto este repositorio como el de Catalog se pueden reemplazar por un fake mediante overrides de Riverpod.
 
@@ -83,10 +87,11 @@ Las operaciones concretas admiten cancelación y las transferencias, progreso.
 Todo pasa por el cliente central y Gateway, sin recurrir a puertos de servicios.
 Las pruebas de contrato no necesitan Docker ni crean datos reales.
 
-La pantalla `/materials` usa `DioMaterialsDiscoveryRepository`: sin filtros
-consulta Material y con texto o filtros consulta Search mediante Gateway. Las
-tarjetas abren `/materials/:id` y obtienen el detalle HTTP. Los mocks requieren
-un override explícito de pruebas; un fallo HTTP se muestra como error.
+La pantalla `/materials` usa `DioMaterialsDiscoveryRepository`. El listado
+general consulta Material. Con texto, filtros o un orden elegido se consulta
+Search mediante Gateway. Las tarjetas abren `/materials/:id` y obtienen el
+detalle por HTTP. Los mocks requieren un override explícito de pruebas. Un
+fallo HTTP se muestra como error.
 La subida permanece pendiente de revisión: no es descargable mediante el
 endpoint público hasta que el material esté publicado.
 
@@ -125,36 +130,58 @@ Las URLs base se resuelven mediante la clase `ApiConfig` (`lib/core/config/api_c
 | Variable | Valor por defecto | Descripción |
 |---|---|---|
 | `API_GATEWAY_URL` | Android: `http://10.0.2.2:3000/api/v1`<br>iOS Simulator/Desktop/Web: `http://localhost:3000/api/v1` | Única URL base HTTP de Mobile. |
-| `AUTH_DEMO_MODE` | `false` | Si se define en `true`, activa `MockAuthRepository` para demostraciones o desarrollo offline sin requerir el backend levantado. |
+| `AUTH_DEMO_MODE` | `false` | Con `true`, activa la autenticación simulada para demostraciones. Para probar el inicio de sesión de Auth, usa `false`. |
 
 ### Ejemplos de ejecución según entorno
 
 > **Nota sobre emuladores Android:** La dirección `127.0.0.1` o `localhost` dentro de un emulador apunta al propio emulador. Para acceder al localhost de tu máquina host se utiliza el alias especial `10.0.2.2`.
 
-#### 1. Emulador Android (valores por defecto o explícitos)
+#### 1. Gateway HTTPS integrado
+
+Desde `mobile/`, selecciona el dispositivo con `flutter devices`. En el
+ejemplo, cambia `emulator-5554` por el identificador de tu dispositivo.
+
+```bash
+device_id=emulator-5554
+flutter run -d "$device_id" \
+  --dart-define=API_GATEWAY_URL=https://apuntesuct-api.inf.uct.cl/api/v1 \
+  --dart-define=AUTH_DEMO_MODE=false
+```
+
+Puedes comprobar el acceso al Gateway y a Auth desde una terminal antes de
+ejecutar la app. Ambos endpoints de salud deben responder HTTP `200`.
+
+```bash
+curl --fail --show-error https://apuntesuct-api.inf.uct.cl/health
+curl --fail --show-error https://apuntesuct-api.inf.uct.cl/api/v1/auth/health
+```
+
+#### 2. Emulador Android con Gateway local
 
 ```bash
 flutter run \
   --dart-define=API_GATEWAY_URL=http://10.0.2.2:3000/api/v1
 ```
 
-#### 2. Simulador iOS / Escritorio / Localhost / Web
+#### 3. Simulador iOS / Escritorio / Web con Gateway local
 
 ```bash
 flutter run \
   --dart-define=API_GATEWAY_URL=http://localhost:3000/api/v1
 ```
 
-#### 3. Dispositivo físico (misma red Wi-Fi / LAN)
+#### 4. Dispositivo físico con Gateway local en la misma red
 
-Reemplaza `192.168.1.X` con la dirección IP local de tu computador en la red Wi-Fi (asegúrate de que el puerto 3000 no esté bloqueado por el firewall):
+Usa la dirección IP local de tu computador y el identificador del teléfono.
+El dispositivo debe poder acceder al puerto `3000` del host.
 
 ```bash
-flutter run -d <device-id> \
+device_id='identificador-de-flutter-devices'
+flutter run -d "$device_id" \
   --dart-define=API_GATEWAY_URL=http://192.168.1.50:3000/api/v1
 ```
 
-#### 4. Autenticación de demostración
+#### 5. Autenticación de demostración
 
 Para simular únicamente la autenticación de Mobile:
 
@@ -162,9 +189,11 @@ Para simular únicamente la autenticación de Mobile:
 flutter run --dart-define=AUTH_DEMO_MODE=true
 ```
 
-Este flag no simula Catalog, Material ni Search: esas pantallas siguen
-necesitando Gateway. Con el flag desactivado, el login usa HTTP, pero el
-endpoint de Auth del Sprint 2 también devuelve una autenticación simulada.
+El modo de demostración solo sustituye Auth. Catalog, Material, Search y
+Quality siguen consultando el Gateway configurado. Con el flag desactivado,
+Mobile inicia sesión mediante `POST /api/v1/auth/login` y usa el token de esa
+respuesta para las solicitudes autenticadas. Consulta la
+[guía de sesión Mobile](docs/auth-session.md) para ver el alcance de las pruebas.
 
 ## APK Android de pruebas con Gateway HTTPS
 
@@ -190,33 +219,45 @@ desde `2855439e35c786cb63d4744b5dc9c90683cf0df2`. Su SHA-256 es
 La firma debug, la URL incorporada y el arranque en el emulador Android
 `Medium_Phone` se verificaron.
 
-### Prueba conjunta de estudiante y moderación
+### Cuentas de prueba por rol
 
-Antes de la sesión, confirmar con INT2 una cuenta `STUDENT`, una
-`MODERATOR`, un material publicado para favoritos, calificaciones y reportes,
-y otro pendiente de revisión. Compartir las credenciales de prueba por
-el canal acordado con INT2.
+Solicita a INT2 las cuentas del entorno integrado y los IDs de materiales de
+prueba antes de la sesión. Usa el canal privado acordado con el equipo para
+recibir las credenciales. El registro institucional sirve para probar el flujo
+de estudiante. La cuenta moderadora debe estar provisionada con el rol
+`MODERATOR` en ese entorno.
 
-1. Con la cuenta estudiante, iniciar sesión, buscar y abrir el material.
-   Cuando Quality esté disponible en la aplicación, agregar y quitar un
-   favorito, calificar y crear un reporte. Recargar para comprobar que cada
-   operación se refleja una sola vez.
-2. Con la cuenta moderadora, abrir el material pendiente, enviar una decisión
-   y comprobar el estado confirmado antes de continuar. Revisar el reporte
-   del paso anterior. Con la cuenta estudiante, comprobar que las operaciones
-   protegidas de moderación rechazan el acceso.
-3. Registrar versión, commit, fecha, rol, ID del material o reporte y resultado.
-   Si falla una solicitud, registrar el método, la ruta, el código HTTP y el
-   `requestId` cuando esté disponible.
+| Rol | Recorrido Android | Datos de prueba |
+|---|---|---|
+| `STUDENT` | Inicia sesión, busca, abre el detalle, previsualiza y descarga un PDF publicado. Cuando Quality esté disponible, agrega y quita un favorito y verifica el resultado al recargar. | Material publicado de otra cuenta. |
+| `MODERATOR` | Abre la cola privada y el detalle del material pendiente. Comprueba la descarga autorizada y el rechazo del acceso a esa ruta con la cuenta estudiante. | Material en `PENDING_REVIEW` y una versión con archivo. |
 
-El 28-11-2026, `GET /health` y `GET /api/v1/auth/health` devolvieron
-`200` en el host público. Las consultas a `GET /api/v1/quality/favorites/me`
-y a la ruta pública de resumen de calificaciones devolvieron `404`
-(`Cannot GET`). Quedó pendiente la publicación de las rutas de Quality
-([#458](https://github.com/cchelooo/ApuntesUCT/issues/458) y
-[#467](https://github.com/cchelooo/ApuntesUCT/issues/467)) y la confirmación
-de las cuentas y materiales con INT2
-([#480](https://github.com/cchelooo/ApuntesUCT/issues/480)).
+Registra fecha, versión, commit, dispositivo, rol, ID del material y resultado.
+Si falla una solicitud, registra método, ruta, código HTTP y `requestId` cuando
+esté disponible. Omite credenciales y tokens de los registros y capturas.
+La coordinación de cuentas y recorridos se sigue en
+[#480](https://github.com/cchelooo/ApuntesUCT/issues/480).
+
+### Limitaciones verificadas
+
+- **Gateway integrado.** El 29-11-2026, `GET /health` y
+  `GET /api/v1/auth/health` respondieron `200`. El listado de favoritos y
+  el resumen público de calificaciones devolvieron `404 Cannot GET`.
+  Las pruebas automatizadas de Quality se ejecutan con transporte HTTP
+  controlado. El recorrido Android contra el Gateway compartido queda
+  pendiente de la actualización del despliegue
+  ([#473](https://github.com/cchelooo/ApuntesUCT/issues/473)).
+- **Moderación.** La aplicación incorpora la cola y el detalle privado.
+  La aplicación de decisiones desde la interfaz está en
+  [#411](https://github.com/cchelooo/ApuntesUCT/issues/411).
+- **Visor PDF.** Al probar dos PDFs con figuras vectoriales, el visor cambió
+  sus colores, tamaños y posiciones. Un cuadrado rojo y una línea azul se
+  dibujaron junto al borde superior izquierdo en tonos oscuros. El segundo
+  archivo tenía el cuadrado desplazado, pero la vista mantuvo la misma
+  posición. Si el material ofrece descarga, usa **Descargar Material** y
+  **Abrir archivo** para consultarlo en un visor del dispositivo.
+  El seguimiento de previsualización está en
+  [#429](https://github.com/cchelooo/ApuntesUCT/issues/429).
 
 ## Validación integrada en Android e iOS
 
@@ -327,7 +368,8 @@ las pruebas normales `flutter test` no ejecutan esta suite nativa.
 Para ejecutar la aplicación normalmente contra el mismo entorno:
 
 ```bash
-flutter run -d <device-id> --dart-define=API_GATEWAY_URL="$GATEWAY_URL"
+device_id=emulator-5554
+flutter run -d "$device_id" --dart-define=API_GATEWAY_URL="$GATEWAY_URL"
 ```
 
 Usar `androidGateway` en Android Emulator y `gateway` en iOS Simulator. En un
@@ -335,12 +377,13 @@ dispositivo físico se necesita la IP LAN del host o una URL HTTPS accesible;
 `localhost` apunta al propio teléfono. No se verificó un dispositivo físico en
 esta corrida.
 
-Las rutas `/search` y `/library` siguen siendo pantallas pendientes; la búsqueda
+Las rutas `/search` y `/library` son pantallas pendientes. La búsqueda
 integrada está en `/materials`. Inicio y Perfil conservan datos de ejemplo.
-Registro/logout mantienen operaciones simuladas mientras falten sus endpoints.
-El smoke prueba descarga y guardado, sin abrir un visor externo; la comprobación
-separada `material_download_native_test.dart` usa transporte controlado y valida
-los plugins de guardado/apertura, no un backend real.
+Registro y recuperación llaman a Auth por el Gateway. Cerrar sesión elimina
+la sesión local.
+La prueba nativa descrita arriba verifica descarga y guardado. La comprobación
+separada `material_download_native_test.dart` usa transporte controlado y
+verifica los plugins de guardado y apertura.
 
 ## Comandos básicos de desarrollo
 
@@ -457,7 +500,13 @@ frontera de guardado/apertura de archivos se sustituye por memoria para evitar
 plugins en la suite HTTP. Estas pruebas no validan un servidor desplegado ni
 la ejecución nativa en Android/iOS.
 
-### Descarga y apertura de materiales
+### Previsualización, descarga y apertura de materiales
+
+**Previsualizar PDF** consulta `GET /materials/:id/preview` a través del
+Gateway. Cuando se abre una versión del historial, se envía su `versionId`.
+El visor muestra errores de sesión, permisos y disponibilidad del archivo.
+La descarga sigue disponible como acción independiente cuando el contrato
+del material la permite.
 
 El detalle HTTP adapta `currentVersion`, `originalFilename` y `fileSize`
 (cadena decimal de bytes) del DTO de INT2. La descarga incluye `versionId`
@@ -473,7 +522,8 @@ La caché es temporal: el sistema puede eliminarla y requerir otra descarga.
 Para comprobar los plugins reales en un emulador o simulador:
 
 ```bash
-flutter test integration_test/material_download_native_test.dart -d <device-id>
+device_id=emulator-5554
+flutter test integration_test/material_download_native_test.dart -d "$device_id"
 ```
 
 Esta prueba usa transporte HTTP controlado con un PDF válido y un nombre con
@@ -519,9 +569,9 @@ para activar el caso de archivo. Sin estos parámetros las pruebas se omiten.
 ```bash
 flutter test --dart-define=RUN_MATERIAL_UPLOAD_SMOKE=true \
   --dart-define=API_GATEWAY_URL=http://localhost:3000/api/v1 \
-  --dart-define=MATERIAL_TEST_SUBJECT_ID=<uuid-asignatura> \
-  --dart-define=MATERIAL_TEST_CAREER_ID=<uuid-carrera> \
-  --dart-define=MATERIAL_TEST_PDF_PATH=<ruta-pdf-valido> \
+  --dart-define=MATERIAL_TEST_SUBJECT_ID='uuid-de-asignatura' \
+  --dart-define=MATERIAL_TEST_CAREER_ID='uuid-de-carrera' \
+  --dart-define=MATERIAL_TEST_PDF_PATH='/ruta/al/documento.pdf' \
   test/integration/material_upload_live_test.dart
 ```
 
