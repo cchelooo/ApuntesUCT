@@ -3,12 +3,17 @@ import 'package:apuntesuct_mobile/core/widgets/error_state.dart';
 import 'package:apuntesuct_mobile/core/widgets/loading_state.dart';
 import 'package:apuntesuct_mobile/features/materials/presentation/widgets/material_summary_card.dart';
 import 'package:apuntesuct_mobile/features/quality/domain/models/moderation_model.dart';
+import 'package:apuntesuct_mobile/features/quality/domain/models/report_model.dart';
 import 'package:apuntesuct_mobile/features/quality/presentation/providers/moderation_queue_provider.dart';
+import 'package:apuntesuct_mobile/features/quality/presentation/providers/moderation_reports_provider.dart';
+import 'package:apuntesuct_mobile/features/quality/presentation/widgets/moderation_report_detail_sheet.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-/// Vista privada para que personas moderadoras revisen y verifiquen materiales (#409, #421).
+enum _ModerationPanelTab { materials, reports }
+
+/// Vista privada para que personas moderadoras revisen materiales y reportes (#409, #421, #422).
 class ModerationQueueScreen extends ConsumerStatefulWidget {
   final String? userRole;
 
@@ -21,6 +26,7 @@ class ModerationQueueScreen extends ConsumerStatefulWidget {
 
 class _ModerationQueueScreenState extends ConsumerState<ModerationQueueScreen> {
   final ScrollController _scrollController = ScrollController();
+  _ModerationPanelTab _activeTab = _ModerationPanelTab.materials;
 
   @override
   void initState() {
@@ -38,8 +44,21 @@ class _ModerationQueueScreenState extends ConsumerState<ModerationQueueScreen> {
     if (!_scrollController.hasClients) return;
     if (_scrollController.position.pixels >=
         _scrollController.position.maxScrollExtent - 150) {
-      ref.read(moderationQueueProvider.notifier).loadNextPage();
+      if (_activeTab == _ModerationPanelTab.materials) {
+        ref.read(moderationQueueProvider.notifier).loadNextPage();
+      } else {
+        ref.read(moderationReportsProvider.notifier).loadNextPage();
+      }
     }
+  }
+
+  void _openReportDetail(Report report) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => ModerationReportDetailSheet(initialReport: report),
+    );
   }
 
   @override
@@ -91,7 +110,9 @@ class _ModerationQueueScreenState extends ConsumerState<ModerationQueueScreen> {
       );
     }
 
+    final isMaterialsTab = _activeTab == _ModerationPanelTab.materials;
     final state = ref.watch(moderationQueueProvider);
+    final reportsState = ref.watch(moderationReportsProvider);
     final isPendingFilter =
         state.statusFilter == QualityMaterialStatus.pendingReview;
 
@@ -104,63 +125,156 @@ class _ModerationQueueScreenState extends ConsumerState<ModerationQueueScreen> {
             key: const Key('moderation_refresh_button'),
             icon: const Icon(Icons.refresh_rounded),
             tooltip: 'Actualizar cola',
-            onPressed: state.isLoading
+            onPressed:
+                (isMaterialsTab ? state.isLoading : reportsState.isLoading)
                 ? null
-                : () => ref.read(moderationQueueProvider.notifier).refresh(),
+                : () {
+                    if (isMaterialsTab) {
+                      ref.read(moderationQueueProvider.notifier).refresh();
+                    } else {
+                      ref.read(moderationReportsProvider.notifier).refresh();
+                    }
+                  },
           ),
         ],
       ),
       body: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
-            child: SegmentedButton<QualityMaterialStatus>(
-              key: const Key('moderation_status_filter'),
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
+            child: SegmentedButton<_ModerationPanelTab>(
+              key: const Key('moderation_panel_section_tabs'),
               segments: const [
-                ButtonSegment<QualityMaterialStatus>(
-                  value: QualityMaterialStatus.pendingReview,
-                  icon: Icon(Icons.pending_actions_outlined),
-                  label: Text('Pendientes'),
+                ButtonSegment<_ModerationPanelTab>(
+                  value: _ModerationPanelTab.materials,
+                  icon: Icon(Icons.folder_open_outlined),
+                  label: Text('Materiales'),
                 ),
-                ButtonSegment<QualityMaterialStatus>(
-                  value: QualityMaterialStatus.published,
-                  icon: Icon(Icons.verified_outlined),
-                  label: Text('Publicados'),
+                ButtonSegment<_ModerationPanelTab>(
+                  value: _ModerationPanelTab.reports,
+                  icon: Icon(Icons.flag_outlined),
+                  label: Text('Reportes'),
                 ),
               ],
-              selected: {state.statusFilter},
-              onSelectionChanged: state.isLoading
-                  ? null
-                  : (selection) {
-                      if (selection.isEmpty) return;
-                      ref
-                          .read(moderationQueueProvider.notifier)
-                          .setStatusFilter(selection.first);
-                    },
+              selected: {_activeTab},
+              onSelectionChanged: (selection) {
+                if (selection.isEmpty) return;
+                setState(() => _activeTab = selection.first);
+              },
             ),
           ),
-          if (!state.isLoading &&
-              state.errorMessage == null &&
-              state.items.isNotEmpty)
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              color: Theme.of(context).colorScheme.surfaceContainerHighest,
-              child: Text(
-                isPendingFilter
-                    ? 'Pendientes por revisar: ${state.total}'
-                    : 'Publicados disponibles para verificación: ${state.total}',
-                style: Theme.of(context).textTheme.labelMedium
-                    ?.copyWith(fontWeight: FontWeight.w600),
+          if (isMaterialsTab) ...[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
+              child: SegmentedButton<QualityMaterialStatus>(
+                key: const Key('moderation_status_filter'),
+                segments: const [
+                  ButtonSegment<QualityMaterialStatus>(
+                    value: QualityMaterialStatus.pendingReview,
+                    icon: Icon(Icons.pending_actions_outlined),
+                    label: Text('Pendientes'),
+                  ),
+                  ButtonSegment<QualityMaterialStatus>(
+                    value: QualityMaterialStatus.published,
+                    icon: Icon(Icons.verified_outlined),
+                    label: Text('Publicados'),
+                  ),
+                ],
+                selected: {state.statusFilter},
+                onSelectionChanged: state.isLoading
+                    ? null
+                    : (selection) {
+                        if (selection.isEmpty) return;
+                        ref
+                            .read(moderationQueueProvider.notifier)
+                            .setStatusFilter(selection.first);
+                      },
               ),
             ),
-          Expanded(
-            child: RefreshIndicator(
-              onRefresh: () =>
-                  ref.read(moderationQueueProvider.notifier).refresh(),
-              child: _buildBody(context, state),
+            if (!state.isLoading &&
+                state.errorMessage == null &&
+                state.items.isNotEmpty)
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 8,
+                ),
+                color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                child: Text(
+                  isPendingFilter
+                      ? 'Pendientes por revisar: ${state.total}'
+                      : 'Publicados disponibles para verificación: ${state.total}',
+                  style: Theme.of(context).textTheme.labelMedium
+                      ?.copyWith(fontWeight: FontWeight.w600),
+                ),
+              ),
+            Expanded(
+              child: RefreshIndicator(
+                onRefresh: () =>
+                    ref.read(moderationQueueProvider.notifier).refresh(),
+                child: _buildBody(context, state),
+              ),
             ),
-          ),
+          ] else ...[
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
+              child: SegmentedButton<ReportStatus>(
+                key: const Key('moderation_reports_status_filter'),
+                segments: const [
+                  ButtonSegment<ReportStatus>(
+                    value: ReportStatus.open,
+                    label: Text('Abiertos'),
+                  ),
+                  ButtonSegment<ReportStatus>(
+                    value: ReportStatus.inReview,
+                    label: Text('En revisión'),
+                  ),
+                  ButtonSegment<ReportStatus>(
+                    value: ReportStatus.resolved,
+                    label: Text('Resueltos'),
+                  ),
+                  ButtonSegment<ReportStatus>(
+                    value: ReportStatus.dismissed,
+                    label: Text('Desestimados'),
+                  ),
+                ],
+                selected: {reportsState.statusFilter ?? ReportStatus.open},
+                onSelectionChanged: reportsState.isLoading
+                    ? null
+                    : (selection) {
+                        if (selection.isEmpty) return;
+                        ref
+                            .read(moderationReportsProvider.notifier)
+                            .setStatusFilter(selection.first);
+                      },
+              ),
+            ),
+            if (!reportsState.isLoading &&
+                reportsState.errorMessage == null &&
+                reportsState.items.isNotEmpty)
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 8,
+                ),
+                color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                child: Text(
+                  'Reportes en estado ${(reportsState.statusFilter ?? ReportStatus.open).label.toLowerCase()}: ${reportsState.total}',
+                  style: Theme.of(context).textTheme.labelMedium
+                      ?.copyWith(fontWeight: FontWeight.w600),
+                ),
+              ),
+            Expanded(
+              child: RefreshIndicator(
+                onRefresh: () =>
+                    ref.read(moderationReportsProvider.notifier).refresh(),
+                child: _buildReportsBody(context, reportsState),
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -246,6 +360,99 @@ class _ModerationQueueScreenState extends ConsumerState<ModerationQueueScreen> {
               ),
             ),
           ],
+        );
+      },
+    );
+  }
+
+  Widget _buildReportsBody(BuildContext context, ModerationReportsState state) {
+    if (state.isLoading) {
+      return const LoadingState(message: 'Cargando reportes...');
+    }
+
+    if (state.errorMessage != null) {
+      return Center(
+        child: SingleChildScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          child: ErrorState.fromMessage(
+            error: state.error,
+            message: state.errorMessage!,
+            onRetry: () =>
+                ref.read(moderationReportsProvider.notifier).refresh(),
+          ),
+        ),
+      );
+    }
+
+    if (state.items.isEmpty) {
+      return const Center(
+        child: SingleChildScrollView(
+          physics: AlwaysScrollableScrollPhysics(),
+          child: Padding(
+            padding: EdgeInsets.all(24),
+            child: EmptyState(
+              title: 'Sin reportes en este estado',
+              subtitle:
+                  'No hay reportes registrados bajo el filtro seleccionado.',
+            ),
+          ),
+        ),
+      );
+    }
+
+    return ListView.builder(
+      controller: _scrollController,
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      itemCount: state.items.length + (state.isLoadingMore ? 1 : 0),
+      itemBuilder: (context, index) {
+        if (index == state.items.length) {
+          return const Padding(
+            padding: EdgeInsets.symmetric(vertical: 16),
+            child: Center(
+              child: SizedBox(
+                width: 24,
+                height: 24,
+                child: CircularProgressIndicator(strokeWidth: 2.5),
+              ),
+            ),
+          );
+        }
+
+        final report = state.items[index];
+        return Card(
+          key: Key('moderation_report_card_${report.id}'),
+          margin: const EdgeInsets.only(bottom: 10),
+          child: ListTile(
+            title: Text(
+              report.reason.label,
+              style: const TextStyle(fontWeight: FontWeight.w600),
+            ),
+            subtitle: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (report.details != null && report.details!.trim().isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      report.details!,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(
+                    'Material: ${report.materialId}',
+                    style: Theme.of(context).textTheme.labelSmall
+                        ?.copyWith(fontFamily: 'monospace'),
+                  ),
+                ),
+              ],
+            ),
+            trailing: Chip(label: Text(report.status.label)),
+            onTap: () => _openReportDetail(report),
+          ),
         );
       },
     );

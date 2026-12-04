@@ -125,6 +125,7 @@ class ModerationDecisionNotifier extends Notifier<ModerationDecisionState> {
       ModerationAction.reject,
       ModerationAction.verify,
       ModerationAction.revokeVerification,
+      ModerationAction.retire,
     };
 
     if (!supportedActions.contains(action)) {
@@ -145,6 +146,8 @@ class ModerationDecisionNotifier extends Notifier<ModerationDecisionState> {
       final missingReasonMessage = switch (action) {
         ModerationAction.revokeVerification =>
           'Debes indicar un motivo para revocar la verificación del material.',
+        ModerationAction.retire =>
+          'Debes indicar un motivo para retirar el material.',
         _ => 'Debes indicar un motivo para rechazar el material.',
       };
       state = ModerationDecisionState(

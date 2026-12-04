@@ -47,11 +47,13 @@ class _ModerationDecisionDialogState extends State<ModerationDecisionDialog> {
 
   bool get _requiresReason =>
       widget.action == ModerationAction.reject ||
-      widget.action == ModerationAction.revokeVerification;
+      widget.action == ModerationAction.revokeVerification ||
+      widget.action == ModerationAction.retire;
 
   bool get _isDestructive =>
       widget.action == ModerationAction.reject ||
-      widget.action == ModerationAction.revokeVerification;
+      widget.action == ModerationAction.revokeVerification ||
+      widget.action == ModerationAction.retire;
 
   bool get _canConfirm {
     if (!_requiresReason) return true;
@@ -107,6 +109,13 @@ class _ModerationDecisionDialogState extends State<ModerationDecisionDialog> {
         'Nota de verificación (opcional)',
         'Comentario opcional sobre la revisión académica o técnica',
         'Verificar',
+      ),
+      ModerationAction.retire => (
+        'Confirmar retiro de material',
+        'El material dejará de estar publicado y pasará a estado RETIRADO. Debes registrar un motivo obligatorio.',
+        'Motivo de retiro *',
+        'Ej. Material duplicado, con infracción de derechos o contenido incorrecto',
+        'Confirmar retiro',
       ),
       ModerationAction.revokeVerification => (
         'Revocar verificación de material',

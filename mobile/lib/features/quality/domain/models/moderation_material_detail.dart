@@ -61,6 +61,10 @@ class ModerationMaterialDetail {
 
   bool get canRevokeVerification => isPublished && verified;
 
+  bool get isRetired => normalizedStatus == 'RETIRED';
+
+  bool get canRetire => isPublished;
+
   bool get isExternalLink => materialType.trim().toUpperCase() == 'LINK';
 
   /// Valida que el enlace externo use únicamente esquema `http` o `https`.
