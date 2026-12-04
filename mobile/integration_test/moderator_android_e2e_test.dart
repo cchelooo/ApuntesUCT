@@ -1,14 +1,12 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:apuntesuct_mobile/core/network/api_client.dart';
-import 'package:apuntesuct_mobile/features/materials/domain/models/material_status.dart';
-//import 'package:apuntesuct_mobile/features/quality/domain/models/moderation_model.dart';
+import 'package:apuntesuct_mobile/core/session/session_controller.dart';
+import 'package:apuntesuct_mobile/features/quality/domain/models/moderation_material_detail.dart';
 import 'package:apuntesuct_mobile/features/quality/domain/models/report_model.dart';
 import 'package:apuntesuct_mobile/features/quality/presentation/providers/moderation_queue_provider.dart';
 import 'package:apuntesuct_mobile/features/quality/presentation/providers/quality_repository_provider.dart';
-import 'package:apuntesuct_mobile/features/quality/presentation/screens/moderation_queue_screen.dart';
-import 'package:apuntesuct_mobile/features/quality/presentation/screens/moderation_review_screen.dart';
-import 'package:apuntesuct_mobile/features/quality/presentation/widgets/moderation_report_detail_sheet.dart';
 import 'package:apuntesuct_mobile/main.dart' as app;
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
@@ -19,9 +17,9 @@ import 'package:integration_test/integration_test.dart';
 void main() {
   final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   const enabled = bool.fromEnvironment('RUN_ANDROID_MODERATION_E2E');
-  const modEmail = String.fromEnvironment('QA_MOD_EMAIL');
+  const modUsername = String.fromEnvironment('QA_MOD_USERNAME');
   const modPassword = String.fromEnvironment('QA_MOD_PASSWORD');
-  const studentEmail = String.fromEnvironment('QA_STUDENT_EMAIL');
+  const studentUsername = String.fromEnvironment('QA_STUDENT_USERNAME');
   const studentPassword = String.fromEnvironment('QA_STUDENT_PASSWORD');
   const approveMatId = String.fromEnvironment('QA_APPROVE_MAT_ID');
   const rejectMatId = String.fromEnvironment('QA_REJECT_MAT_ID');
@@ -30,21 +28,33 @@ void main() {
   const reportId = String.fromEnvironment('QA_REPORT_ID');
 
   testWidgets(
-    'Recorrido completo del moderador en Android y bloqueo a cuenta sin permisos (#433)',
+    'Recorrido del moderador en Android y bloqueo de estudiante (#433)',
     (tester) async {
-      expect(Platform.isAndroid, isTrue, reason: 'Debe ejecutarse en Android');
-      expect(modEmail, isNotEmpty);
-      expect(modPassword, isNotEmpty);
-      expect(studentEmail, isNotEmpty);
-      expect(studentPassword, isNotEmpty);
-      expect(approveMatId, isNotEmpty);
-      expect(rejectMatId, isNotEmpty);
-      expect(verifyMatId, isNotEmpty);
-      expect(retireMatId, isNotEmpty);
-      expect(reportId, isNotEmpty);
+      expect(Platform.isAndroid, isTrue);
+      for (final entry in const {
+        'QA_MOD_USERNAME': modUsername,
+        'QA_MOD_PASSWORD': modPassword,
+        'QA_STUDENT_USERNAME': studentUsername,
+        'QA_STUDENT_PASSWORD': studentPassword,
+        'QA_APPROVE_MAT_ID': approveMatId,
+        'QA_REJECT_MAT_ID': rejectMatId,
+        'QA_VERIFY_MAT_ID': verifyMatId,
+        'QA_RETIRE_MAT_ID': retireMatId,
+        'QA_REPORT_ID': reportId,
+      }.entries) {
+        expect(entry.value.isNotEmpty, isTrue, reason: entry.key);
+      }
 
       final container = ProviderContainer();
+      addTearDown(container.dispose);
       final client = container.read(apiclientProvider);
+      final gateway = Uri.parse(client.dio.options.baseUrl);
+      expect(gateway.scheme, 'http');
+      expect(
+        gateway.host,
+        '10.0.2.2',
+        reason: 'Usar el Gateway desechable de QA',
+      );
       final responses = <String>[];
       client.dio.interceptors.add(
         InterceptorsWrapper(
@@ -55,21 +65,16 @@ void main() {
             );
             handler.next(response);
           },
-          onError: (err, handler) {
-            final req = err.requestOptions;
+          onError: (error, handler) {
+            final req = error.requestOptions;
             responses.add(
-              '${req.method} ${req.uri.path} ${err.response?.statusCode ?? 'ERR'}',
+              '${req.method} ${req.uri.path} ${error.response?.statusCode ?? 'ERR'}',
             );
-            handler.next(err);
+            handler.next(error);
           },
         ),
       );
-      addTearDown(() {
-        client.dio.close(force: true);
-        container.dispose();
-      });
 
-      // 1. Inicio de sesión real como MODERATOR en app Android
       app.appRouter.go('/login');
       await tester.pumpWidget(
         UncontrolledProviderScope(
@@ -77,224 +82,234 @@ void main() {
           child: const app.MyApp(),
         ),
       );
-      await tester.pumpAndSettle();
+      await _waitForWidget(tester, find.byType(TextFormField).first);
 
-      await tester.enterText(find.byType(TextFormField).at(0), modEmail);
-      await tester.enterText(find.byType(TextFormField).at(1), modPassword);
-      FocusManager.instance.primaryFocus?.unfocus();
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Ingresar'));
-      await _waitFor(
-        tester,
-        () => find.text('Explorar materiales').evaluate().isNotEmpty,
-      );
+      Future<void> signIn(String username, String password, String role) async {
+        await tester.enterText(find.byType(TextFormField).at(0), username);
+        await tester.enterText(find.byType(TextFormField).at(1), password);
+        FocusManager.instance.primaryFocus?.unfocus();
+        await tester.pumpAndSettle();
+        await _tap(tester, find.text('Ingresar'));
+        await _waitForWidget(tester, find.text('Explorar materiales'));
+        expect(
+          container.read(sessionControllerProvider).current?.user.role,
+          role,
+        );
+      }
+
+      await signIn(modUsername, modPassword, 'MODERATOR');
       expect(responses, contains('POST /api/v1/auth/login 200'));
+      await _tap(tester, find.byKey(const Key('home_moderation_queue_button')));
+      await _waitForWidget(tester, find.text('Cola de Moderación'));
 
-      // 2. Cola privada y consulta del archivo pendiente
       final modRepo = container.read(qualityModerationRepositoryProvider);
-      final queuePage = await modRepo.listPendingModeration(
-        page: 1,
-        pageSize: 20,
-      );
+      final queue = await modRepo.listPendingModeration(page: 1, pageSize: 20);
       expect(
-        queuePage.items.map((item) => item.materialId),
+        queue.items.map((item) => item.materialId),
         containsAll([approveMatId, rejectMatId]),
       );
-
-      final pendingDetail = await modRepo.getPendingMaterialDetail(approveMatId);
-      expect(pendingDetail.materialId, approveMatId);
-      expect(pendingDetail.status, 'PENDING_REVIEW');
-
-      final pendingDownload = await modRepo.downloadPendingMaterial(approveMatId);
+      final pendingDetail = await modRepo.getPendingMaterialDetail(
+        approveMatId,
+      );
+      expect(pendingDetail.normalizedStatus, 'PENDING_REVIEW');
+      final versionId =
+          pendingDetail.currentVersion?.id ?? pendingDetail.currentVersionId;
+      expect(versionId, isNotNull);
+      final pendingDownload = await modRepo.downloadPendingMaterial(
+        approveMatId,
+        versionId: versionId,
+      );
       expect(pendingDownload.mimeType, contains('application/pdf'));
       expect(pendingDownload.bytes.take(5), '%PDF-'.codeUnits);
 
-      await tester.pumpWidget(
-        UncontrolledProviderScope(
-          container: container,
-          child: const MaterialApp(
-            home: ModerationQueueScreen(userRole: 'MODERATOR'),
+      Future<ModerationMaterialDetail> decide({
+        required String id,
+        required String action,
+        required String status,
+        required bool verified,
+        String? note,
+      }) async {
+        app.appRouter.go('/moderation/materials/$id');
+        await _tap(tester, find.byKey(Key('moderation_${action}_button')));
+        final confirm = find.byKey(
+          const Key('moderation_decision_confirm_button'),
+        );
+        await _waitForWidget(tester, confirm);
+        if (note != null) {
+          expect(tester.widget<FilledButton>(confirm).onPressed, isNull);
+          final input = find.byKey(
+            const Key('moderation_decision_reason_input'),
+          );
+          await tester.ensureVisible(input);
+          await tester.enterText(input, note);
+          FocusManager.instance.primaryFocus?.unfocus();
+          await tester.pumpAndSettle();
+        }
+        await _tap(tester, confirm);
+        await _waitFor(
+          tester,
+          () => responses.contains(
+            'POST /api/v1/quality/moderation/materials/$id/decisions 202',
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(find.text('Cola de Moderación'), findsOneWidget);
+          reason: 'decisión $action aceptada por Quality',
+        );
 
-      // 3. Aprobación desde UI de revisión en Android
-      await tester.pumpWidget(
-        UncontrolledProviderScope(
-          container: container,
-          child: MaterialApp(home: ModerationReviewScreen(detail: pendingDetail)),
-        ),
-      );
-      await tester.pumpAndSettle();
-      final approveBtn = find.byKey(const Key('moderation_approve_button'));
-      await tester.scrollUntilVisible(
-        approveBtn,
-        200,
-        scrollable: find.byType(Scrollable).first,
-      );
-      await tester.tap(approveBtn);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Confirmar Aprobación'));
-      await _waitFor(
-        tester,
-        () => responses.contains(
-          'POST /api/v1/quality/moderation/materials/$approveMatId/decisions 202',
-        ),
-      );
+        var latest = await modRepo.getPendingMaterialDetail(id);
+        await _waitFor(tester, () async {
+          if (latest.normalizedStatus == status &&
+              latest.verified == verified) {
+            return true;
+          }
+          latest = await modRepo.getPendingMaterialDetail(id);
+          return false;
+        }, reason: 'efecto de $action persistido en Quality');
+        return latest;
+      }
 
-      // 4. Rechazo de material pendiente desde UI en Android
-      final rejectDetail = await modRepo.getPendingMaterialDetail(rejectMatId);
-      await tester.pumpWidget(
-        UncontrolledProviderScope(
-          container: container,
-          child: MaterialApp(home: ModerationReviewScreen(detail: rejectDetail)),
-        ),
+      final approved = await decide(
+        id: approveMatId,
+        action: 'approve',
+        status: 'PUBLISHED',
+        verified: false,
       );
-      await tester.pumpAndSettle();
-      final rejectBtn = find.byKey(const Key('moderation_reject_button'));
-      await tester.scrollUntilVisible(
-        rejectBtn,
-        200,
-        scrollable: find.byType(Scrollable).first,
+      final rejected = await decide(
+        id: rejectMatId,
+        action: 'reject',
+        status: 'REJECTED',
+        verified: false,
+        note: 'Documento ilegible en páginas finales',
       );
-      await tester.tap(rejectBtn);
-      await tester.pumpAndSettle();
-      await tester.enterText(
-        find.byKey(const Key('moderation_reject_reason_input')),
-        'Documento ilegible en páginas finales',
+      final verified = await decide(
+        id: verifyMatId,
+        action: 'verify',
+        status: 'PUBLISHED',
+        verified: true,
       );
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Confirmar Rechazo'));
-      await _waitFor(
-        tester,
-        () => responses.contains(
-          'POST /api/v1/quality/moderation/materials/$rejectMatId/decisions 202',
-        ),
+      final retired = await decide(
+        id: retireMatId,
+        action: 'retire',
+        status: 'RETIRED',
+        verified: false,
+        note: 'El material ya no está vigente',
       );
 
-      // 5. Verificación y retiro según el contrato
-      final verifyDetail = await modRepo.getPendingMaterialDetail(verifyMatId);
-      expect(verifyDetail.materialId, verifyMatId);
-
-      final retireDetail = await modRepo.getPendingMaterialDetail(retireMatId);
-      expect(retireDetail.materialId, retireMatId);
-      expect(MaterialStatus.withdrawn.code, 'WITHDRAWN');
-
-      // 6. Consulta y resolución de reportes desde hoja de moderación
-      final qualityRepo = container.read(qualityRepositoryProvider);
-      final openReports = await qualityRepo.listModerationReports(
-        status: ReportStatus.open,
-        page: 1,
-        pageSize: 20,
-      );
-      final targetReport = openReports.items.firstWhere((r) => r.id == reportId);
-      await tester.pumpWidget(
-        UncontrolledProviderScope(
-          container: container,
-          child: MaterialApp(
-            home: Scaffold(
-              body: ModerationReportDetailSheet(initialReport: targetReport),
-            ),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      final noteField = find.byKey(
+      app.appRouter.go('/moderation');
+      await _tap(tester, find.text('Reportes'));
+      await _tap(tester, find.byKey(Key('moderation_report_card_$reportId')));
+      const note = 'Reporte revisado y resuelto en Android QA #433';
+      final reportNote = find.byKey(
         const Key('moderation_report_resolution_note_input'),
       );
-      await tester.ensureVisible(noteField);
-      await tester.enterText(
-        noteField,
-        'Reporte revisado y resuelto en Android QA #433',
-      );
+      await _waitForWidget(tester, reportNote);
+      await tester.ensureVisible(reportNote);
+      await tester.enterText(reportNote, note);
+      FocusManager.instance.primaryFocus?.unfocus();
       await tester.pumpAndSettle();
-      final resolveBtn = find.byKey(
-        const Key('moderation_report_resolve_button'),
-      );
-      await tester.ensureVisible(resolveBtn);
-      await tester.tap(resolveBtn);
-      await _waitFor(
+      await _tap(
         tester,
-        () => responses.contains(
-          'PATCH /api/v1/quality/moderation/reports/$reportId 200',
-        ),
+        find.byKey(const Key('moderation_report_resolve_button')),
       );
+      final closed = find.byKey(const Key('moderation_report_closed_banner'));
+      await _waitForWidget(tester, closed);
+      final qualityRepo = container.read(qualityRepositoryProvider);
+      final resolved = await qualityRepo.getReportById(reportId);
+      expect(resolved.status, ReportStatus.resolved);
+      expect(resolved.resolutionNote, note);
+      expect(
+        responses,
+        contains('PATCH /api/v1/quality/moderation/reports/$reportId 200'),
+      );
+      Navigator.of(tester.element(closed)).pop();
+      await tester.pumpAndSettle();
 
-      // 7. Contraste con cuenta sin permisos (STUDENT)
-      final unauthClient = ApiClient(baseUrl: client.dio.options.baseUrl);
-      final studentLogin = await unauthClient.dio.post(
-        '/auth/login',
-        data: {'email': studentEmail, 'password': studentPassword},
+      app.appRouter.go('/');
+      await _tap(tester, find.byTooltip('Cerrar sesión'));
+      await _waitForWidget(tester, find.byType(TextFormField).first);
+      await signIn(studentUsername, studentPassword, 'STUDENT');
+      expect(
+        find.byKey(const Key('home_moderation_queue_button')),
+        findsNothing,
       );
-      expect(studentLogin.statusCode, 200);
-      final studentToken =
-          (studentLogin.data as Map<String, dynamic>)['accessToken'] as String;
-      final authHeaders = Options(
-        headers: {'Authorization': 'Bearer $studentToken'},
+      app.appRouter.go('/moderation');
+      await _waitForWidget(tester, find.text('Acceso restringido'));
+      final forbidden = throwsA(
+        isA<DioException>().having((e) => e.response?.statusCode, 'HTTP', 403),
       );
-
+      const queuePath = '/quality/moderation/materials';
+      final decisionPath = '$queuePath/$approveMatId/decisions';
+      const apiPrefix = '/api/v1';
+      await expectLater(client.dio.get(queuePath), forbidden);
       await expectLater(
-        () => unauthClient.dio.get(
-          '/quality/moderation/materials',
-          options: authHeaders,
-        ),
-        throwsA(
-          isA<DioException>().having(
-            (e) => e.response?.statusCode,
-            'status',
-            403,
+        client.dio.post(
+          decisionPath,
+          data: {'action': 'VERIFY', 'expectedRevision': approved.revision},
+          options: Options(
+            headers: {
+              'Idempotency-Key': '15645c4b-02fe-4cf1-8ea1-b0160f408af4',
+            },
           ),
         ),
+        forbidden,
       );
-      await expectLater(
-        () => unauthClient.dio.post(
-          '/quality/moderation/materials/$approveMatId/decisions',
-          data: {'action': 'APPROVE', 'revision': 1},
-          options: authHeaders,
-        ),
-        throwsA(
-          isA<DioException>().having(
-            (e) => e.response?.statusCode,
-            'status',
-            403,
-          ),
-        ),
+      expect(
+        responses,
+        containsAll([
+          'GET $apiPrefix$queuePath 403',
+          'POST $apiPrefix$decisionPath 403',
+        ]),
       );
-      unauthClient.dio.close(force: true);
 
+      expect(tester.takeException(), isNull);
       binding.reportData = {
-        ...?binding.reportData,
         'issue': 433,
         'platform': 'android',
         'osVersion': Platform.operatingSystemVersion,
-        'gateway': client.dio.options.baseUrl,
-        'moderatorRole': 'MODERATOR',
-        'unauthorizedRole': 'STUDENT',
-        'approvedMaterialId': approveMatId,
-        'rejectedMaterialId': rejectMatId,
-        'verifiedMaterialId': verifyMatId,
-        'retiredMaterialId': retireMatId,
-        'resolvedReportId': reportId,
-        'unauthorizedQueueStatus': 403,
-        'unauthorizedDecisionStatus': 403,
+        'pendingPdf': pendingDownload.mimeType,
+        'approved': {
+          'id': approved.materialId,
+          'status': approved.normalizedStatus,
+        },
+        'rejected': {
+          'id': rejected.materialId,
+          'status': rejected.normalizedStatus,
+        },
+        'verified': {'id': verified.materialId, 'verified': verified.verified},
+        'retired': {
+          'id': retired.materialId,
+          'status': retired.normalizedStatus,
+        },
+        'report': {'id': resolved.id, 'status': resolved.status.name},
         'responses': responses,
       };
-      expect(tester.takeException(), isNull);
     },
     skip: !enabled,
   );
 }
 
-Future<void> _waitFor(WidgetTester tester, bool Function() ready) async {
+Future<void> _tap(WidgetTester tester, Finder finder) async {
+  await _waitForWidget(tester, finder);
+  await tester.ensureVisible(finder);
+  await tester.pumpAndSettle();
+  await tester.tap(finder);
+  await tester.pump();
+}
+
+Future<void> _waitForWidget(WidgetTester tester, Finder finder) => _waitFor(
+  tester,
+  () => finder.evaluate().isNotEmpty,
+      reason: finder.describeMatch(Plurality.one),
+);
+
+Future<void> _waitFor(
+  WidgetTester tester,
+  FutureOr<bool> Function() ready, {
+  required String reason,
+}) async {
   final deadline = DateTime.now().add(const Duration(seconds: 30));
   do {
-    await tester.pump(const Duration(milliseconds: 100));
-    if (ready()) {
-      await tester.pumpAndSettle();
-      return;
-    }
+    await tester.pump(const Duration(milliseconds: 200));
+    if (await ready()) return;
+    await Future<void>.delayed(const Duration(milliseconds: 100));
   } while (DateTime.now().isBefore(deadline));
-  fail('El estado esperado no apareció en 30 segundos.');
+  fail('No se observó $reason en 30 segundos.');
 }
