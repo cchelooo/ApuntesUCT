@@ -1,4 +1,4 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class SearchProfessorDto {
   @ApiProperty()
@@ -55,6 +55,24 @@ export class SearchResultDto {
 
   @ApiProperty()
   verified: boolean;
+
+  @ApiPropertyOptional({ type: 'integer', minimum: 0 })
+  ratingCount?: number;
+
+  @ApiPropertyOptional({
+    type: Number,
+    nullable: true,
+    minimum: 1,
+    maximum: 5,
+  })
+  ratingAverage?: number | null;
+
+  @ApiPropertyOptional({
+    type: Number,
+    minimum: 0,
+    maximum: 100,
+  })
+  authorReputation?: number;
 
   @ApiProperty({ nullable: true, type: String })
   subjectId: string | null;

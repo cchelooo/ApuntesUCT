@@ -8,5 +8,5 @@ export interface QualitySignal {
   authorReputation: number;
 }
 export abstract class QualityPort {
-  abstract signals(): Promise<Map<string, QualitySignal>>;
+  abstract signals(timeoutMs?: number): Promise<Map<string, QualitySignal>>;
 }

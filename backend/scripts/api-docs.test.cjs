@@ -41,7 +41,14 @@ test('Material provides all five operations and usable multipart fields', () => 
 test('Search documents real enums and filter dependencies', () => {
   const operation = spec.paths['/api/v1/search'].get;
   const parameters = Object.fromEntries(operation.parameters.map((p) => [p.name, p]));
-  assert.deepEqual(parameters.sortBy.schema.enum, ['createdAt', 'title', 'year', 'rating', 'verified', 'reputation']);
+  assert.deepEqual(parameters.sortBy.schema.enum, [
+    'createdAt',
+    'title',
+    'year',
+    'rating',
+    'verified',
+    'reputation',
+  ]);
   assert.ok(!parameters.type.schema.enum);
   assert.match(parameters.careerId.description, /universityId/);
   assert.match(parameters.professorId.description, /subjectId.*careerId.*universityId/);
@@ -89,4 +96,34 @@ test('all OpenAPI schema references resolve', () => {
     for (const value of Object.values(object)) walk(value);
   };
   walk(spec);
+});
+
+test('Search snapshots document optional Quality metrics consistently', () => {
+  const qualitySpec = require('../../docs/api/search-quality.openapi.json');
+  for (const document of [spec, qualitySpec]) {
+    const resolveSchema = (ref) => document.components.schemas[ref.split('/').at(-1)];
+    const response = resolveSchema(
+      document.paths['/api/v1/search'].get.responses['200'].content['application/json'].schema.$ref,
+    );
+    const result = resolveSchema(response.properties.results.items.$ref);
+    assert.deepEqual(result.properties.ratingCount, { type: 'integer', minimum: 0 });
+    assert.deepEqual(result.properties.ratingAverage, {
+      type: 'number',
+      nullable: true,
+      minimum: 1,
+      maximum: 5,
+    });
+    assert.deepEqual(result.properties.authorReputation, {
+      type: 'number',
+      minimum: 0,
+      maximum: 100,
+    });
+    for (const field of ['ratingCount', 'ratingAverage', 'authorReputation'])
+      assert.ok(!result.required.includes(field));
+    assert.match(document.paths['/api/v1/search'].get.description, /1500 ms/);
+  }
+  assert.equal(
+    find('GET', 'api/v1/search').request.description,
+    spec.paths['/api/v1/search'].get.description,
+  );
 });

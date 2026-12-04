@@ -20,7 +20,7 @@ function unavailable(): never {
 }
 @Injectable()
 export class QualityHttpAdapter extends QualityPort {
-  async signals(): Promise<Map<string, QualitySignal>> {
+  async signals(timeoutMs = 10000): Promise<Map<string, QualitySignal>> {
     let origin: URL;
     try {
       origin = new URL(process.env.QUALITY_SERVICE_URL ?? 'http://127.0.0.1:3004');
@@ -38,7 +38,7 @@ export class QualityHttpAdapter extends QualityPort {
     )
       unavailable();
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 10000);
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
 
     let text = '';
 

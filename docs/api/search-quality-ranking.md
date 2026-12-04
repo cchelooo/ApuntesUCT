@@ -8,9 +8,9 @@ Extiende Sprint 2 y S3-04 sin sustituir filtros, texto ni paginación. Contrato 
 
 | sortBy | Valor comparado | Dependencia Quality |
 | --- | --- | --- |
-| createdAt | Fecha de creación; predeterminado DESC | No |
-| title | Título normalizado, sin tildes ni mayúsculas | No |
-| year | Año académico | No |
+| createdAt | Fecha de creación; predeterminado DESC | Opcional, para mostrar métricas |
+| title | Título normalizado, sin tildes ni mayúsculas | Opcional, para mostrar métricas |
+| year | Año académico | Opcional, para mostrar métricas |
 | rating | Promedio del material, 1..5, redondeado a dos decimales como S3-52 | Sí |
 | verified | Booleano vigente: DESC pone true primero; ASC pone false primero | Sí |
 | reputation | Puntaje 0..100 del autor, fórmula ratings-verification-v1 de S3-53 | Sí |
@@ -22,12 +22,12 @@ Todos admiten `order=asc|desc`, por defecto desc. Rating sin notas es null y sie
 1. Search valida la jerarquía académica antes de consultar dependencias.
 2. Reutiliza Catalog y el recorrido REST público de Material existente (100 páginas de 100, límite de 10000 publicados). El listado predeterminado sin filtros mantiene su ruta rápida original.
 3. Aplica los filtros y texto mediante `matches()` existente, sin reimplementarlos.
-4. Sólo para rating/verified/reputation con coincidencias, hace UNA petición `GET /api/v1/quality/search/signals`.
+4. Para rating/verified/reputation con coincidencias, hace UNA petición `GET /api/v1/quality/search/signals` y reutiliza el lote para la respuesta. En órdenes clásicos consulta el mismo lote una vez si la página contiene resultados, con plazo opcional de 1500 ms; no consulta por material.
 5. Quality obtiene de Material la proyección completa PUBLISHED, agrupa las calificaciones en SU base y reutiliza `calculateReputation()` por autor. Revalida la proyección y reintenta una vez si cambió.
-6. Search excluye las coincidencias ausentes de la proyección pública de Quality. Si updatedAt cambió en un material aún publicado, devuelve 503 para reintentar; no ordena metadatos antiguos contra indicadores nuevos.
+6. En órdenes de calidad, Search excluye las coincidencias ausentes de la proyección pública de Quality. Si updatedAt cambió en un material aún publicado, devuelve 503 para reintentar; no ordena metadatos antiguos contra indicadores nuevos.
 7. Ordena todas las coincidencias elegibles y después aplica el mismo slice, page/pageSize, total y context existentes. Nunca ordena solamente la página solicitada.
 
-La respuesta Search conserva `query`, `page`, `pageSize`, `total`, `results` y `context`. No añade campos obligatorios a los resultados. En nuevos órdenes, verified se toma de la señal vigente de Quality. Los promedios y reputación se usan internamente para ordenar; los endpoints existentes de resumen/reputación siguen disponibles para interfaces que quieran mostrarlos.
+La respuesta Search conserva `query`, `page`, `pageSize`, `total`, `results` y `context`. No añade campos obligatorios a los resultados. En nuevos órdenes, verified se toma de la señal vigente de Quality. Todos los órdenes pueden incluir `ratingCount` (entero >= 0), `ratingAverage` (número 1..5 o null sin valoraciones) y `authorReputation` (número 0..100). Los tres son opcionales: solo se adjuntan si existe una señal cuyo `updatedAt` coincide con Material. En órdenes clásicos, una señal ausente o desactualizada omite las métricas de ese resultado; un fallo de Quality omite las métricas de toda la página sin alterar total, filtros, orden ni paginación. Cero y null solo se devuelven si provienen de Quality, nunca como sustitutos de un fallo. `verified` usa la señal vigente cuando existe y en otro caso conserva el valor de Material.
 
 ## Contrato por lote y propiedad de datos
 
@@ -52,14 +52,14 @@ No existe una transacción distribuida ni snapshot entre solicitudes de páginas
 | Situación | Respuesta |
 | --- | --- |
 | Quality caído, conexión cortada o timeout (incluido cuerpo tras cabeceras) | 503 para órdenes de calidad |
-| JSON completo inválido, señales incoherentes, duplicadas o incompletas | 502 |
-| Quality indica fallo de Material/BD o exceso de límite | 503 |
-| Quality devuelve 502 por contrato Material inválido | 502 |
-| Quality caído con createdAt/title/year | Funciona por el flujo anterior; no consulta Quality |
+| JSON completo inválido, señales incoherentes, duplicadas o incompletas | 502 en órdenes de calidad; métricas omitidas en clásicos |
+| Quality indica fallo de Material/BD o exceso de límite | 503 en órdenes de calidad; métricas omitidas en clásicos |
+| Quality devuelve 502 por contrato Material inválido | 502 en órdenes de calidad; métricas omitidas en clásicos |
+| Quality caído con createdAt/title/year | 200 sin métricas; consulta opcional acotada a 1500 ms |
 | Filtros sin coincidencias con un nuevo orden | 200 vacío; no requiere señales |
 | Material/Catalog caídos | Se conserva el manejo de errores previo; no se conceden resultados ocultos |
 
-No hay fallback silencioso a createdAt, valores cero inventados ni cache antiguo. Search y las dos proyecciones usan Cache-Control:no-store para sus respuestas exitosas; Quality también lo establece en errores. HTTP Quality tiene timeout total de 10 segundos, incluyendo cuerpo, para permitir el reintento interno. Quality→Material tiene 1500 ms por solicitud; a lo sumo 4 llamadas y 2 agregaciones. No se hacen llamadas por resultado/autor. Los nuevos clientes rechazan redirects, credenciales/rutas/query en el origen y HTTP en producción.
+No hay fallback silencioso a createdAt, valores cero inventados ni cache antiguo. Search y las dos proyecciones usan Cache-Control:no-store para sus respuestas exitosas; Quality también lo establece en errores. HTTP Quality tiene timeout total de 10 segundos en órdenes de calidad, incluyendo cuerpo, para permitir el reintento interno. El enriquecimiento clásico limita esa misma lectura a 1500 ms y cancela la conexión al vencer el plazo. Quality→Material tiene 1500 ms por solicitud; a lo sumo 4 llamadas y 2 agregaciones. No se hacen llamadas por resultado/autor. Los nuevos clientes rechazan redirects, credenciales/rutas/query en el origen y HTTP en producción.
 
 El límite de 10000 coincide con el recorrido Search ya existente. Superarlo requiere un diseño futuro de índices/snapshots paginados, no un ranking de una muestra parcial. No hay tablas, migraciones, dependencias npm nuevas ni caché.
 
@@ -74,3 +74,5 @@ El timeout propio del Gateway sigue siendo 502 si Search no responde dentro de
 Este margen no garantiza búsquedas arbitrariamente lentas en Material/Catalog;
 sus consultas previas también consumen el presupuesto del proxy.
 La integración prueba estos casos con el Gateway real, sin simular sus temporizadores.
+
+Para órdenes clásicos, la espera adicional por Quality es como máximo 1500 ms de E/S, incluyendo el cuerpo. Se mantiene el proxy de 15 segundos sin ampliar su timeout. El recorrido previo de Material/Catalog aún puede consumir ese presupuesto, especialmente con muchas páginas; no se garantiza un plazo global para búsquedas arbitrariamente lentas.

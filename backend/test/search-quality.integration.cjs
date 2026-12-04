@@ -282,6 +282,36 @@ test(
           assert.equal(entry.verified, mat.verified);
         }
       });
+      const assertMetrics = async (result) => {
+        assert.equal(result.status, 200, JSON.stringify(result.body));
+        assert.ok(result.body.results.length > 0);
+        for (const entry of result.body.results) {
+          const rating = await summary(entry.id);
+          const mat = await m.material.findUniqueOrThrow({ where: { id: entry.id } });
+          const reputation = await http(`/users/${mat.uploaderId}/reputation`);
+          assert.equal(rating.status, 200);
+          assert.equal(reputation.status, 200);
+          assert.equal(entry.ratingCount, rating.body.count);
+          assert.equal(entry.ratingAverage, rating.body.average);
+          assert.equal(entry.authorReputation, reputation.body.score);
+          assert.equal(entry.updatedAt, mat.updatedAt.toISOString());
+          assert.equal(entry.verified, mat.verified);
+        }
+      };
+      const assertNoMetrics = (result) => {
+        assert.equal(result.status, 200, JSON.stringify(result.body));
+        assert.ok(result.body.results.length > 0);
+        for (const entry of result.body.results)
+          for (const field of ['ratingCount', 'ratingAverage', 'authorReputation'])
+            assert.ok(!Object.hasOwn(entry, field), field);
+      };
+      await t.test('Gateway entrega métricas reales en todos los órdenes y páginas', async () => {
+        await assertMetrics(await search());
+        for (const sortBy of ['createdAt', 'title', 'year', 'rating', 'verified', 'reputation'])
+          for (const order of ['asc', 'desc'])
+            for (const page of [1, 2, 3])
+              await assertMetrics(await search({ q: 'algebra', sortBy, order, page, pageSize: 1 }));
+      });
       await t.test(
         'ordena globalmente más de una página Material, no sólo la página de salida',
         async () => {
@@ -383,6 +413,8 @@ test(
             list.body.results.map((x) => x.id),
             [high.id, material.id, unrated.id],
           );
+          await assertMetrics(list);
+          await assertMetrics(await search({ q: 'algebra' }));
           await m.material.delete({ where: { id: outside.id } });
         },
       );
@@ -394,7 +426,9 @@ test(
             (await search({ q: 'algebra', sortBy: 'rating' })).body.results[0].id,
             material.id,
           );
+          await assertMetrics(await search({ q: 'algebra' }));
           await del(high.id, student);
+          await assertMetrics(await search({ q: 'algebra', sortBy: 'rating' }));
           assert.equal(
             (await signalList()).body.items.find((x) => x.materialId === high.id).ratingAverage,
             null,
@@ -469,6 +503,7 @@ test(
               const result = await search({ q: 'algebra', sortBy: 'rating' });
               assert.equal(result.status, mode === '503' ? 503 : 502);
               assert.ok(!('results' in result.body));
+              assertNoMetrics(await search({ q: 'algebra' }));
             } finally {
               process.env.QUALITY_SERVICE_URL = original;
               server.closeAllConnections();
@@ -512,12 +547,19 @@ test(
               const result = await search({ q: 'algebra', sortBy: 'rating' });
               const elapsed = performance.now() - started;
               assert.ok(received);
-              assert.equal(result.status, mode === 'slow-success' ? 200 : 503,
-                JSON.stringify(result.body));
+              assert.equal(
+                result.status,
+                mode === 'slow-success' ? 200 : 503,
+                JSON.stringify(result.body),
+              );
               assert.ok(elapsed >= (mode === 'slow-success' ? 5400 : 9500));
               if (mode === 'slow-success') assert.ok(result.body.results.length > 0);
               else assert.ok(!('results' in result.body));
               if (mode === 'timeout-body') assert.ok(headersSent);
+              const classicStarted = performance.now();
+              assertNoMetrics(await search({ q: 'algebra' }));
+              const classicElapsed = performance.now() - classicStarted;
+              assert.ok(classicElapsed >= 1400 && classicElapsed < 5000, String(classicElapsed));
             } finally {
               if (original === undefined) delete process.env.QUALITY_SERVICE_URL;
               else process.env.QUALITY_SERVICE_URL = original;
@@ -553,6 +595,12 @@ test(
           ].schema,
         );
         assert.deepEqual(op.parameters, contract.paths['/api/v1/search'].get.parameters);
+        for (const snapshot of [contract, require('../../docs/api/apuntesuct.openapi.json')])
+          assert.deepEqual(
+            spec.components.schemas.SearchResultDto,
+            snapshot.components.schemas.SearchResultDto ??
+              snapshot.components.schemas.SearchService_SearchResultDto,
+          );
         assert.equal(
           (await search({ q: 'algebra', sortBy: 'rating' })).headers.get('cache-control'),
           'no-store',
@@ -565,8 +613,8 @@ test(
           for (const sortBy of ['rating', 'verified', 'reputation'])
             assert.equal((await search({ q: 'algebra', sortBy })).status, 503);
           for (const sortBy of ['createdAt', 'title', 'year'])
-            assert.equal((await search({ q: 'algebra', sortBy })).status, 200);
-          assert.equal((await search()).status, 200);
+            assertNoMetrics(await search({ q: 'algebra', sortBy }));
+          assertNoMetrics(await search());
           const empty = await search({ q: 'sin coincidencias', sortBy: 'rating' });
           assert.equal(empty.status, 200);
           assert.equal(empty.body.total, 0);
